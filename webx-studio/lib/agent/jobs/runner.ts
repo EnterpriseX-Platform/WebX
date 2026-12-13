@@ -1,0 +1,229 @@
+// Runs one slice of a background job: re-checks the owner, runs the engine as
+// that owner under the job's lease, checkpoints every turn, and maps how the
+// slice ended onto the job's state. Storage, identity and tools are injected,
+// so tests drive it with in-memory fakes and the worker wires in Strapi and
+// governance.
+import { applyInput, fitCheckpoint, parseCheckpoint, startRun } from "../engine/checkpoint";
+import { runSlice } from "../engine/loop";
+import type { EngineClock, EngineDeps, RunCheckpoint, SaveAt, SliceLimits, SliceResult } from "../engine/types";
+import type { AgentEvent } from "../types";
+import type { AgentJobRow, JobEvent, JobFinish, JobOwner, JobProgress, JobStore, OwnerRefusal } from "./types";
+
+const CHECKPOINT_MAX_BYTES = 256 * 1024;
+const RETRY_LATER_MS = 60_000;
+
+class LeaseLost extends Error {
+  constructor() {
+    super("The job's lease was lost to another worker");
+    this.name = "LeaseLost";
+  }
+}
+
+export type RunnerDeps = {
+  store: JobStore;
+  clock: EngineClock;
+  limits: SliceLimits;
+  /** Runs `fn` as the job's owner, or says why the job may no longer act as them. */
+  asOwner<T>(job: AgentJobRow, fn: (owner: JobOwner) => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; reason: OwnerRefusal }>;
+  /** The model, tools and system prompt for this owner. */
+  engineDeps(job: AgentJobRow, owner: JobOwner, emit: (e: AgentEvent) => void): Pick<EngineDeps, "chat" | "tools" | "systemPrompt"> & Partial<Pick<EngineDeps, "random" | "strictProtocol" | "afterTool" | "checkPlan">>;
+  /** Repeats `fn` every `ms` until the returned function is called (the heartbeat during long model calls). */
+  every?: (ms: number, fn: () => void) => () => void;
+  /** True when the worker is shutting down: the slice stops at the next turn and the job is requeued. */
+  shouldYield?: () => boolean;
+  heartbeatMs?: number;
+  /** A write only starts if the lease was confirmed this recently. */
+  leaseFreshMs?: number;
+};
+
+export type SliceOutcome = { state: JobFinish["runState"] | "lease_lost"; stop?: string; reason?: string };
+
+export function progressOf(cp: RunCheckpoint): JobProgress {
+  return {
+    turns: cp.counters.turns,
+    toolCalls: cp.counters.toolCalls,
+    tokens: cp.counters.promptTokens + cp.counters.completionTokens,
+    applied: cp.ledger.applied.length,
+    proposals: cp.ledger.proposals.length,
+    plan: cp.plan?.items ?? null,
+    question: cp.waiting ? { question: cp.waiting.question, options: cp.waiting.options } : null,
+    lastStop: cp.lastStop ?? null,
+  };
+}
+
+const tokensOf = (cp: RunCheckpoint) => cp.counters.promptTokens + cp.counters.completionTokens;
+
+/** Each entry the job wrote, once (creating a draft and then editing it are two writes to one entry). */
+function uniqueApplied(applied: RunCheckpoint["ledger"]["applied"]) {
+  const seen = new Set<string>();
+  return applied.filter((a) => {
+    const key = `${a.uid} ${a.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function storable(cp: RunCheckpoint): RunCheckpoint | null {
+  // Jobs keep reasoning (a slice resumes mid-turn), unless it is what doesn't fit.
+  return fitCheckpoint(cp, CHECKPOINT_MAX_BYTES) ?? fitCheckpoint(cp, CHECKPOINT_MAX_BYTES, { stripReasoning: true });
+}
+
+function overBudget(cp: RunCheckpoint, job: AgentJobRow): boolean {
+  const b = job.budget;
+  if (!b) return false;
+  if (b.maxTokens && tokensOf(cp) >= b.maxTokens) return true;
+  return Boolean(b.maxMinutes && cp.counters.ms >= b.maxMinutes * 60_000);
+}
+
+/** How a slice's stop maps onto the job's state. */
+export function finishFor(r: Pick<SliceResult, "stop" | "stopMessage">, now: number, yielded = false): JobFinish {
+  switch (r.stop) {
+    case "slice_end":
+      return { runState: "queued" };
+    case "retry_later":
+      return { runState: "queued", stateReason: "retry_later", notBefore: new Date(now + RETRY_LATER_MS).toISOString() };
+    case "waiting_input":
+      return { runState: "paused", stateReason: "needs_input" };
+    case "paused":
+      return yielded ? { runState: "queued" } : { runState: "paused", stateReason: "user" };
+    case "cancelled":
+      return { runState: "cancelled", stateReason: "user" };
+    case "budget":
+      return { runState: "done", outcome: "partial_budget" };
+    case "text":
+    case "done":
+      return { runState: "done", outcome: "completed" };
+    case "done_incomplete":
+      return { runState: "done", outcome: "incomplete", stateReason: r.stopMessage || undefined };
+    case "stuck":
+      return { runState: "done", outcome: "partial_stuck", stateReason: r.stopMessage || undefined };
+    case "policy":
+      return { runState: "paused", stateReason: "policy_changed" };
+    case "llm_error":
+      return { runState: "failed", lastError: "The AI request failed." };
+    default:
+      return { runState: "failed", lastError: `Stopped unexpectedly (${r.stop}).` };
+  }
+}
+
+export async function runJobSlice(job: AgentJobRow, d: RunnerDeps): Promise<SliceOutcome> {
+  const id = job.documentId;
+  const lease = job.leaseToken;
+  if (!lease) throw new Error(`Job ${id} is not leased`);
+  const heartbeatMs = d.heartbeatMs ?? 20_000;
+  const leaseFreshMs = d.leaseFreshMs ?? 30_000;
+
+  const ac = new AbortController();
+  const flags = { cancel: false, pause: false, leaseLost: false, yielded: false };
+  let lastBeat = d.clock.now();
+  let eventSeq = job.eventSeq ?? 0;
+  let checkpointSeq = job.checkpointSeq ?? 0;
+  let latest: RunCheckpoint | null = null;
+  const pending: JobEvent[] = [];
+
+  const emit = (e: AgentEvent) => {
+    pending.push({ ...e, seq: ++eventSeq, at: new Date(d.clock.now()).toISOString() } as JobEvent);
+  };
+
+  const beat = async () => {
+    let r: Awaited<ReturnType<JobStore["heartbeat"]>>;
+    try {
+      r = await d.store.heartbeat(id, lease);
+    } catch {
+      return; // unreachable for a moment; the next beat tries again, and writes check freshness
+    }
+    if (!r.ok) {
+      flags.leaseLost = true;
+      ac.abort();
+      return;
+    }
+    lastBeat = d.clock.now();
+    if (r.cancelRequested) flags.cancel = true;
+    if (r.pauseRequested) flags.pause = true;
+  };
+  const stopHeartbeat = d.every ? d.every(heartbeatMs, () => void beat()) : () => {};
+
+  try {
+    const owned = await d.asOwner(job, async (owner) => {
+      const saved = parseCheckpoint(job.checkpoint);
+      let cp = saved ?? startRun({
+        runId: id, threadId: job.threadId || "", jobId: id, mode: "job", lang: job.lang ?? owner.lang,
+        ref: { kind: "none" }, model: owner.policy.model, message: job.goal,
+      });
+      const fixedPlan = job.params?.plan;
+      if (!saved && Array.isArray(fixedPlan) && fixedPlan.length) {
+        // The template set the checklist when the job was created (jobs/templates.ts).
+        cp.plan = { items: structuredClone(fixedPlan), locked: true, nudges: 0 };
+        emit({ type: "plan", items: cp.plan.items });
+      }
+      const answering = Boolean(job.pendingAnswer && !cp.inflight);
+      if (answering) cp = applyInput(cp, { kind: "answer", text: job.pendingAnswer! });
+      if (owner.policy.model) cp.model = owner.policy.model;
+      latest = cp;
+
+      const save = async (c: RunCheckpoint, at: SaveAt) => {
+        latest = c;
+        if (at === "pre_write" && d.clock.now() - lastBeat > leaseFreshMs) {
+          await beat();
+          if (flags.leaseLost || d.clock.now() - lastBeat > leaseFreshMs) throw new LeaseLost();
+        }
+        const ok = await d.store.checkpoint(id, lease, {
+          at, checkpoint: storable(c), checkpointSeq: ++checkpointSeq, eventSeq,
+          events: pending.splice(0), progress: progressOf(c), tokensUsed: tokensOf(c), clearAnswer: answering,
+        });
+        if (!ok) {
+          flags.leaseLost = true;
+          ac.abort();
+          throw new LeaseLost();
+        }
+      };
+
+      const control = async (): Promise<"run" | "pause" | "cancel" | "budget"> => {
+        await beat();
+        if (flags.leaseLost || flags.cancel) return "cancel";
+        if (d.shouldYield?.()) {
+          flags.yielded = true;
+          return "pause";
+        }
+        if (flags.pause) return "pause";
+        if (latest && overBudget(latest, job)) return "budget";
+        return "run";
+      };
+
+      return runSlice(
+        cp,
+        { ...d.engineDeps(job, owner, emit), clock: d.clock, emit, save, control, onQuestion: job.onQuestion ?? "wait" },
+        d.limits,
+        ac.signal,
+      );
+    });
+
+    if (!owned.ok) {
+      const ok = await d.store.finish(id, lease, { runState: "paused", stateReason: owned.reason, eventSeq, events: pending.splice(0) });
+      return ok ? { state: "paused", reason: owned.reason } : { state: "lease_lost" };
+    }
+
+    const r = owned.value;
+    if (flags.leaseLost) return { state: "lease_lost", stop: r.stop };
+    const f = finishFor(r, d.clock.now(), flags.yielded);
+    const ok = await d.store.finish(id, lease, {
+      ...f,
+      checkpoint: storable(r.checkpoint),
+      checkpointSeq: ++checkpointSeq,
+      eventSeq,
+      events: pending.splice(0),
+      progress: progressOf(r.checkpoint),
+      tokensUsed: tokensOf(r.checkpoint),
+      result: { finalText: r.finalText, stopMessage: r.stopMessage, applied: uniqueApplied(r.checkpoint.ledger.applied), proposals: r.checkpoint.ledger.proposals.length },
+    });
+    return ok ? { state: f.runState, stop: r.stop, reason: f.stateReason } : { state: "lease_lost", stop: r.stop };
+  } catch (e) {
+    if (e instanceof LeaseLost || flags.leaseLost) return { state: "lease_lost" };
+    // Anything else (the store or an owner lookup unreachable, a crash) leaves
+    // the lease to expire; the job is reclaimed with backoff.
+    throw e;
+  } finally {
+    stopHeartbeat();
+  }
+}

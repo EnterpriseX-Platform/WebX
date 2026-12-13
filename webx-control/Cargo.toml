@@ -1,0 +1,26 @@
+[package]
+name = "webx-control"
+version = "0.1.0"
+edition = "2021"
+description = "WebX control plane: tenant registry, bookkeeping, identity tokens, job queue and the visitors' runtime routes (docs/target-architecture.md, tracks C2-C5)"
+
+[dependencies]
+axum = { version = "0.7", features = ["multipart"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+# decision D3: SQLite (development, CI) and Postgres (production) through one API, src/db.rs
+sqlx = { version = "=0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "sqlite"] }
+sha2 = "0.10"
+# HMAC (derived keys, recovery codes) and SHA-1 (TOTP, RFC 6238's default, what every authenticator app uses): C4 steps 3 and 4
+hmac = "0.12"
+sha1 = "0.10"
+getrandom = "0.2"
+ed25519-dalek = "2"
+base64 = "0.22"
+aes-gcm = "0.10"
+lettre = { version = "0.11.24", default-features = false, features = ["smtp-transport", "builder", "rustls-tls"] }
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+
+[profile.release]
+opt-level = 3
+strip = true

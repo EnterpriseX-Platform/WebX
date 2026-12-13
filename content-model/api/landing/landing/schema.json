@@ -1,0 +1,107 @@
+{
+  "kind": "collectionType",
+  "collectionName": "landings",
+  "info": {
+    "singularName": "landing",
+    "pluralName": "landings",
+    "displayName": "Landing",
+    "description": "หน้า Landing/Splash สร้างแบบ no-code ด้วยการวางบล็อก (Dynamic Zone)"
+  },
+  "options": {
+    "draftAndPublish": true
+  },
+  "pluginOptions": {
+    "i18n": {
+      "localized": true
+    }
+  },
+  "attributes": {
+    "title": {
+      "type": "string",
+      "required": true,
+      "pluginOptions": { "i18n": { "localized": true } }
+    },
+    "slug": {
+      "type": "uid",
+      "targetField": "title",
+      "required": true,
+      "pluginOptions": { "i18n": { "localized": true } }
+    },
+    "active": {
+      "type": "boolean",
+      "default": true,
+      "pluginOptions": { "i18n": { "localized": false } }
+    },
+    "seoDescription": {
+      "type": "text",
+      "pluginOptions": { "i18n": { "localized": true } }
+    },
+    "enterSiteLabel": {
+      "type": "string",
+      "description": "ข้อความปุ่มเข้าสู่เว็บหลัก",
+      "pluginOptions": { "i18n": { "localized": true } }
+    },
+    "enterSiteUrl": {
+      "type": "string",
+      "default": "index.html",
+      "pluginOptions": { "i18n": { "localized": false } }
+    },
+    "publishStart": {
+      "type": "datetime",
+      "description": "ตั้งเวลาเริ่มแสดง Landing",
+      "pluginOptions": { "i18n": { "localized": false } }
+    },
+    "publishEnd": {
+      "type": "datetime",
+      "description": "ตั้งเวลาสิ้นสุดแสดง Landing",
+      "pluginOptions": { "i18n": { "localized": false } }
+    },
+    "blocks": {
+      "pluginOptions": { "i18n": { "localized": true } },
+      "type": "dynamiczone",
+      "components": [
+        "block.hero",
+        "block.richtext",
+        "block.image",
+        "block.cta-banner",
+        "block.feature-grid",
+        "block.custom",
+        "block.embed",
+        "block.collection-list",
+        "block.form",
+        "block.testimonials",
+        "block.logo-cloud",
+        "block.spacer",
+        "block.blockquote",
+        "block.team-grid",
+        "block.tabs",
+        "block.comparison"
+      ]
+    },
+    "abEnabled": {
+      "type": "boolean",
+      "default": false,
+      "description": "เปิดการทดสอบ A/B (เสิร์ฟ variant A หรือ B แบบสุ่มต่อผู้เข้าชม)",
+      "pluginOptions": { "i18n": { "localized": false } }
+    },
+    "abSplit": {
+      "type": "integer",
+      "default": 50,
+      "min": 0,
+      "max": 100,
+      "description": "เปอร์เซ็นต์ทราฟฟิกที่เสิร์ฟ variant B (ที่เหลือเป็น A)",
+      "pluginOptions": { "i18n": { "localized": false } }
+    },
+    "variantBlocks": {
+      "type": "json",
+      "description": "บล็อกของ variant B (เก็บเป็น JSON เพื่อ render บนเว็บจริงเหมือน blocks หลัก)",
+      "pluginOptions": { "i18n": { "localized": true } }
+    },
+    "tenant": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::tenant.tenant",
+      "pluginOptions": { "i18n": { "localized": false } }
+    }
+  }
+}

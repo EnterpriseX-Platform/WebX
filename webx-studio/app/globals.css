@@ -1,0 +1,1141 @@
+/* ============================================================
+   WebX Studio — design system (ported from the approved demo)
+   Tokens drive theme (light/dark) + per-tenant accent swap.
+   ============================================================ */
+:root{
+  /* IBM Plex Sans Thai carries both scripts, so there is no per-language face swap */
+  --sans:'IBM Plex Sans Thai','Kanit',system-ui,sans-serif;
+  --mono:'IBM Plex Mono','JetBrains Mono',ui-monospace,monospace;
+  /* one accent, no gradient — --accent2 kept as an alias so no rule breaks */
+  --accent:#2F54EB; --accent2:var(--accent); --accent-soft:#2F54EB1F; --on-accent:#FFFFFF;
+  --r-sm:8px; --r:10px; --r-lg:14px; --r-xl:20px;
+  --t:.22s cubic-bezier(.2,.7,.2,1);
+  --ok:#1F8A4C; --warn:#A16A0B; --bad:#C0392B;
+}
+html[data-theme="dark"]{
+  --bg:#0F1117; --bg2:#141821; --panel:#161A23; --panel2:#1B202B; --sunk:#0B0D12;
+  --line:#242A38; --line2:#313848; --ink:#E6E9F0; --ink2:#B3B9C9; --mut:#7E869B;
+  --shadow:0 18px 50px -22px rgba(0,0,0,.8),0 2px 8px -4px rgba(0,0,0,.6);
+  --accent:#7A96FF; --accent-soft:#7A96FF29; --on-accent:#0F1117;
+  --ok:#5FC08F; --warn:#E5B567; --bad:#F2877F;
+  /* rail */
+  --sb:#12151D; --sb-ink:#E1E5EE; --sb-ink2:#AEB6CB; --sb-mut:#7F889E; --sb-line:rgba(255,255,255,.07); --sb-on:rgba(122,150,255,.14);
+}
+html[data-theme="light"]{
+  --bg:#F5F7FB; --bg2:#FFFFFF; --panel:#FFFFFF; --panel2:#F8FAFE; --sunk:#EEF2F9;
+  --line:#E4E8F1; --line2:#D4DAE7; --ink:#141826; --ink2:#4A5166; --mut:#7C849A;
+  --shadow:0 14px 34px -22px rgba(20,30,60,.30),0 1px 3px -1px rgba(20,30,60,.12);
+  /* rail is white in light mode — the tool, not a dark app chrome */
+  --sb:#FFFFFF; --sb-ink:#242A3B; --sb-ink2:#4A5166; --sb-mut:#8A91A6; --sb-line:#E4E8F1; --sb-on:#EAEFFF;
+}
+html[lang="th"] body{ line-height:1.6; }
+
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font-family:var(--sans);background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font-family:inherit;cursor:pointer}
+a{color:inherit;text-decoration:none}
+/* a11y: visible keyboard focus (WCAG 2.4.7) — keyboard only, not on mouse click */
+button:focus-visible,a:focus-visible,select:focus-visible,[tabindex]:focus-visible,[contenteditable]:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+svg{display:block;width:18px;height:18px;flex:none}
+.mono{font-family:var(--mono);font-feature-settings:"tnum" 1}
+.gw{color:var(--accent)}
+::selection{background:var(--accent);color:#fff}
+
+/* shell */
+.shell{display:flex;height:100vh}
+.sb{width:248px;flex:none;background:var(--sb);border-right:1px solid var(--sb-line);display:flex;flex-direction:column;color:var(--sb-ink2)}
+/* top padding matches the topbar's own 8px centering offset for its
+   40px-tall search button (56px bar, centered) so the tenant switcher
+   lines up with it across the sidebar/main-content divide (found live). */
+.sb-top{padding:8px 16px 8px}
+.brand-mark{width:30px;height:30px;border-radius:var(--r-sm);background:var(--accent);display:grid;place-items:center;font-weight:700;color:var(--on-accent);font-size:15px;box-shadow:0 6px 16px -8px var(--accent)}
+.ten{position:relative}
+.ten-row{display:flex;align-items:center;gap:8px}
+.ten-btn{flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:var(--sb);border:none;border-radius:var(--r);padding:9px 10px;transition:background var(--t);color:inherit}
+.ten-btn:hover{background:color-mix(in srgb,var(--sb-on) 70%,var(--sb-ink) 10%)}
+.ten-dot{width:22px;height:22px;border-radius:7px;background:var(--accent);flex:none;display:grid;place-items:center;font-size:11px;font-weight:700;color:var(--on-accent)}
+.ten-meta{flex:1;text-align:left;min-width:0}
+.ten-meta b{display:block;font-size:12.5px;color:var(--sb-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ten-pop{position:absolute;top:calc(100% + 6px);left:0;right:0;background:var(--panel);border:1px solid var(--line2);border-radius:12px;padding:6px;box-shadow:var(--shadow);z-index:30}
+.ten-item{width:100%;display:flex;align-items:center;gap:10px;padding:8px;border-radius:8px;transition:background var(--t);color:var(--ink);background:none;border:none;text-align:left;font-family:inherit;cursor:pointer}
+.ten-item:hover{background:var(--panel2)}
+.ten-item b{font-size:12.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ten-item .ten-check{font-size:10px;color:var(--mut);margin-left:auto;flex:none}
+.nav{flex:1;overflow:auto;padding:4px 10px}
+.nav-h{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--sb-mut);padding:14px 8px 6px;font-weight:600}
+/* the first group's own label (WORKSPACE) sits right under the tenant
+   switcher with no other section above it to separate from — the 14px
+   top padding is only needed as breathing room between two group labels,
+   so drop it just here to pull the label up and reclaim vertical space
+   for the nav items below (found live — the sidebar's nav list is long). */
+.nav > div:first-child > .nav-h{padding-top:4px}
+.nav a{display:flex;align-items:center;gap:11px;padding:8.5px 10px;border-radius:var(--r-sm);color:var(--sb-ink2);font-size:13.5px;font-weight:500;transition:all var(--t);margin-bottom:1px;position:relative}
+.nav a:hover{background:var(--sb-on);color:var(--sb-ink)}
+.nav a.on{background:var(--sb-on);color:var(--sb-ink)}
+.nav a.on::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:3px;background:var(--accent)}
+.nav a svg{width:17px;height:17px;opacity:.9}
+.nav a .kn{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--sb-mut);border:1px solid var(--sb-line);border-radius:5px;padding:0 5px}
+
+.main{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--bg)}
+.tb{height:56px;flex:none;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 18px;background:var(--bg2)}
+.searchbtn{flex:1;max-width:440px;display:flex;align-items:center;gap:9px;background:var(--sunk);border:1px solid var(--line);border-radius:10px;padding:8px 12px;color:var(--mut);transition:border var(--t)}
+.searchbtn:hover{border-color:var(--line2)}
+.searchbtn svg{width:15px;height:15px}
+.searchbtn .ph{font-size:13px;flex:1;text-align:left}
+.searchbtn .kbd{font-family:var(--mono);font-size:10.5px;border:1px solid var(--line2);border-radius:5px;padding:1px 6px}
+.tb-sp{flex:1}
+.ic-btn{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;color:var(--ink2);transition:all var(--t);border:none;background:none}
+.ic-btn:hover{background:var(--panel);color:var(--ink)}
+.lang-tg{display:flex;background:var(--sunk);border:1px solid var(--line);border-radius:9px;padding:2px}
+.lang-tg button{padding:4px 10px;border-radius:7px;font-size:12px;font-weight:600;color:var(--mut);transition:all var(--t);border:none;background:none}
+.lang-tg button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.demo-pill{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:700;letter-spacing:.05em;color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 40%,transparent);background:color-mix(in srgb,var(--ok) 12%,transparent);border-radius:999px;padding:4px 10px}
+.demo-pill i{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.avatar{width:34px;height:34px;border-radius:var(--r);background:var(--accent);display:grid;place-items:center;font-weight:700;font-size:13px;color:var(--on-accent)}
+
+/* .body is the flex row holding .page + the docked AgentPanel (.ag) side
+   by side — .page alone used to be the direct flex:1 child of .main
+   (column direction); the agent panel needed a sibling column of its own
+   next to it, not stacked underneath. */
+.body{flex:1;min-height:0;display:flex}
+.page{flex:1;min-width:0;overflow:auto;padding:26px 30px 60px}
+.vh{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap}
+.vh h1{font-size:25px;font-weight:700;letter-spacing:-.03em;margin:0}
+.vh p{font-size:13.5px;color:var(--ink2);margin:3px 0 0}
+/* Wraps rather than overflowing: the Builder's own action row is the
+   longest in the app (page picker, new page, panel + device + undo groups,
+   A/B, Schedule, History, Preview, Save, Publish) and used to clip Publish
+   off the right edge once the toolbox toggle joined it. */
+.vh-act{display:flex;gap:9px;flex-wrap:wrap;justify-content:flex-end}
+
+.btn{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;padding:9px 15px;border-radius:10px;transition:all var(--t);border:1px solid transparent;white-space:nowrap}
+.btn svg{width:15px;height:15px}
+.btn--p{background:var(--accent);color:var(--on-accent);box-shadow:0 8px 22px -10px var(--accent)}
+.btn--p:hover{transform:translateY(-1px)}
+.btn--g{background:var(--panel);border-color:var(--line2);color:var(--ink)}
+.btn--g:hover{background:var(--panel2)}
+
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px}
+.panel-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.panel-h h3{font-size:14px;font-weight:700;margin:0}
+.panel-h .sub{font-size:11.5px;color:var(--mut)}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:18px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:16px 18px;transition:border var(--t),transform var(--t)}
+.kpi:hover{border-color:var(--line2);transform:translateY(-2px)}
+.kpi .lab{font-size:11.5px;color:var(--mut);font-weight:500;display:flex;align-items:center;gap:7px}
+.kpi .lab svg{width:14px;height:14px;color:var(--accent)}
+.kpi .val{font-size:27px;font-weight:700;letter-spacing:-.03em;margin-top:9px}
+.kpi .dl{font-size:11.5px;font-weight:600;margin-top:4px}
+.up{color:var(--ok)}.down{color:var(--bad)}
+.two{display:grid;grid-template-columns:1.5fr 1fr;gap:16px}
+.bars{display:flex;align-items:flex-end;gap:8px;height:170px;padding-top:10px}
+.bar{flex:1;background:linear-gradient(180deg,var(--accent),color-mix(in srgb,var(--accent) 40%,transparent));border-radius:6px 6px 0 0;min-height:4px;transition:height .8s cubic-bezier(.2,.7,.2,1)}
+.bar-x{display:flex;gap:8px;margin-top:8px}
+.bar-x span{flex:1;text-align:center;font-size:10px;color:var(--mut);font-family:var(--mono)}
+
+/* a .tbl wider than its .panel (narrow viewport, or just a wide table)
+   used to overflow the whole .page, so reaching a cut-off column (e.g.
+   UsersTable's own "Remove" button) meant scrolling the ENTIRE page
+   sideways — found live at 375px. Contain the scroll to the panel
+   itself instead, across all 8 call sites in one rule. */
+.panel:has(.tbl){overflow-x:auto}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);font-weight:600;padding:0 12px 11px;border-bottom:1px solid var(--line)}
+.tbl td{padding:13px 12px;border-bottom:1px solid var(--line);color:var(--ink2)}
+.tbl tr:last-child td{border-bottom:none}
+.tbl tr.row{transition:background var(--t);cursor:pointer}
+.tbl tr.row:hover{background:var(--panel2)}
+.tbl td b{color:var(--ink);font-weight:600}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px}
+.b-ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,transparent)}
+.b-warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent)}
+.b-mut{color:var(--mut);background:color-mix(in srgb,var(--mut) 16%,transparent)}
+.b-acc{color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,transparent)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.muted{color:var(--mut);font-size:12.5px}
+.notice{font-size:11.5px;color:var(--mut);margin-top:18px;display:flex;align-items:center;gap:7px}
+
+/* Per-tenant "require MFA" — MfaRequirement.tsx, Shell.tsx, Security.tsx */
+.mfa-banner{display:flex;align-items:center;gap:10px;padding:9px 22px;background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--ink);font-size:13px;border-bottom:1px solid var(--line)}
+.mfa-banner svg{width:16px;height:16px;color:var(--warn);flex:none}
+.mfa-banner span{flex:1;min-width:0}
+.mfa-nag{margin-bottom:16px}
+.mfa-nag--overdue .badge{white-space:normal;text-align:left}
+.mfa-block{display:flex;align-items:flex-start;justify-content:center;padding:48px 16px;overflow:auto}
+.mfa-block-inner{max-width:480px;width:100%}
+.mfa-block-h{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.mfa-block-h svg{width:20px;height:20px;color:var(--warn);flex:none}
+.mfa-block-h h2{margin:0;font-size:19px;font-weight:700}
+.mfa-block-inner>.lead{color:var(--mut);font-size:13.5px;margin:0 0 18px}
+.notice svg{width:14px;height:14px}
+.stub{display:grid;place-items:center;height:60vh;text-align:center}
+.stub .ic{width:54px;height:54px;border-radius:15px;background:var(--accent-soft);display:grid;place-items:center;margin:0 auto 16px}
+.stub .ic svg{width:26px;height:26px;color:var(--accent)}
+.stub h2{font-size:20px;font-weight:700;margin:0 0 6px}
+.stub p{color:var(--ink2);font-size:13.5px;max-width:420px}
+
+/* login */
+.auth{
+  display:grid;place-items:center;height:100vh;position:relative;overflow:hidden;
+  background:
+    radial-gradient(46% 38% at 50% 0%,var(--accent-soft),transparent 65%),
+    radial-gradient(32% 26% at 100% 100%,var(--accent-soft),transparent 65%),
+    var(--bg);
+}
+/* a faint fixed dot grid gives the ground some texture without competing
+   with the card — a single hairline-weight radial repeated, not an image */
+.auth::before{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background-image:radial-gradient(circle,var(--line2) 1px,transparent 1px);
+  background-size:28px 28px;
+  -webkit-mask-image:radial-gradient(65% 55% at 50% 38%,#000,transparent 72%);
+  mask-image:radial-gradient(65% 55% at 50% 38%,#000,transparent 72%);
+  opacity:.5;
+}
+.auth-card{position:relative;width:min(400px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-xl);padding:34px 32px;box-shadow:var(--shadow)}
+.auth-logo{display:flex;align-items:center;gap:11px;margin-bottom:24px}
+.auth-logo .brand-mark{width:38px;height:38px;font-size:18px;box-shadow:0 6px 16px -8px var(--accent),inset 0 1px 0 rgba(255,255,255,.18)}
+.auth h1{font-size:20px;font-weight:700;margin:0;letter-spacing:-.02em}
+.auth .sub{color:var(--ink2);font-size:13px;margin:3px 0 22px;line-height:1.5}
+.auth-seg{display:flex;gap:2px;padding:3px;background:var(--sunk);border:1px solid var(--line2);border-radius:11px;margin-bottom:18px}
+.auth-seg button{flex:1;padding:8px 0;border-radius:8px;border:none;background:none;font-size:12.5px;font-weight:600;color:var(--ink2);transition:background var(--t),color var(--t);cursor:pointer;font-family:inherit}
+.auth-seg button[aria-selected="true"]{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.16)}
+.auth-seg button:not([aria-selected="true"]):hover{color:var(--ink)}
+.fld{margin-bottom:14px}
+.fld label{display:block;font-size:12px;font-weight:600;color:var(--ink2);margin-bottom:6px}
+.fld input,.fld select{width:100%;background:var(--sunk);border:1px solid var(--line2);border-radius:10px;padding:11px 13px;font-size:14px;color:var(--ink);font-family:inherit;transition:border-color var(--t)}
+.fld input:focus,.fld select:focus{outline:none;border-color:var(--accent)}
+.fld select{cursor:pointer}
+.fld.ic{position:relative}
+.fld.ic svg{position:absolute;left:13px;top:38px;width:16px;height:16px;color:var(--mut);pointer-events:none}
+.fld.ic input{padding-left:39px}
+.auth .btn--p{width:100%;justify-content:center;padding:12px;margin-top:6px}
+.auth .btn--p .ic-arrow{transition:transform var(--t)}
+.auth .btn--p:hover .ic-arrow{transform:translateX(3px)}
+.auth-err{color:var(--bad);font-size:12.5px;min-height:18px;margin-bottom:6px}
+.auth-foot{margin-top:20px;font-size:11.5px;color:var(--mut);display:flex;align-items:center;gap:7px;justify-content:center}
+
+/* drawer / entry editor */
+.scrim{position:fixed;inset:0;background:rgba(5,6,10,.55);backdrop-filter:blur(3px);z-index:60}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(580px,96vw);background:var(--bg2);border-left:1px solid var(--line2);z-index:61;display:flex;flex-direction:column;box-shadow:var(--shadow);animation:slidein-r .3s cubic-bezier(.2,.7,.2,1)}
+@keyframes slidein-r{from{transform:translateX(40px);opacity:.4}to{transform:none;opacity:1}}
+.ovhead{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.ovhead h3{font-size:15px;font-weight:700;flex:1;margin:0}
+.ovhead .meta{font-size:11px;color:var(--mut);font-family:var(--mono)}
+.ovbody{flex:1;overflow:auto;padding:20px}
+.ovbody .fld textarea{width:100%;background:var(--sunk);border:1px solid var(--line2);border-radius:10px;padding:11px 13px;font-size:13.5px;color:var(--ink);min-height:120px;resize:vertical;line-height:1.6;font-family:inherit}
+.ovbody .fld textarea:focus{outline:none;border-color:var(--accent)}
+.ai-row{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.ai-chip{font-size:11.5px;font-weight:600;color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);border-radius:999px;padding:5px 11px;display:inline-flex;align-items:center;gap:6px;transition:all var(--t)}
+.ai-chip svg{width:13px;height:13px}
+.ai-chip:hover{background:color-mix(in srgb,var(--accent) 20%,transparent)}
+.ai-chip:disabled{opacity:.55}
+.ai-menu-wrap{position:relative;flex:none}
+.ai-menu{position:absolute;right:0;top:calc(100% + 5px);z-index:30;min-width:170px;background:var(--panel);border:1px solid var(--line2);border-radius:11px;box-shadow:0 14px 40px rgba(0,0,0,.3);padding:5px;display:flex;flex-direction:column;animation:drwin .14s ease}
+.ai-menu button{text-align:left;font-size:12.5px;color:var(--ink);background:none;border:none;border-radius:7px;padding:8px 10px;cursor:pointer}
+.ai-menu button:hover{background:var(--accent-soft);color:var(--accent)}
+.ai-chip:disabled{opacity:.5}
+.ovfoot{padding:14px 20px;border-top:1px solid var(--line);display:flex;gap:9px;align-items:center}
+.ovfoot .sp{flex:1;font-size:11.5px;color:var(--mut)}
+.drawer .toast-in{font-size:12px;font-weight:600}
+.toast-in.ok{color:var(--ok)} .toast-in.bad{color:var(--bad)}
+
+/* content browser */
+.cgrid{display:grid;grid-template-columns:230px 1fr;gap:16px}
+.ctypes{display:flex;flex-direction:column;gap:3px;max-height:70vh;overflow:auto;padding-right:4px}
+.ctype{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:9px;font-size:13px;font-weight:500;color:var(--ink2);background:none;border:1px solid transparent;text-align:left;transition:all var(--t)}
+.ctype:hover{background:var(--panel2);color:var(--ink)}
+.ctype.on{background:var(--accent-soft);color:var(--ink);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+.ctype svg{width:15px;height:15px;color:var(--accent);opacity:.8}
+.ctype span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* AI search */
+.ss-box{display:flex;gap:10px;margin-bottom:16px}
+.ss-box input{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line2);border-radius:13px;padding:14px 18px;font-size:15px;color:var(--ink);font-family:inherit}
+.ss-box input:focus{outline:none;border-color:var(--accent)}
+.ss-chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.ss-chip{font-size:12.5px;color:var(--ink2);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 14px;transition:all var(--t)}
+.ss-chip:hover{border-color:var(--accent);color:var(--accent)}
+.ss-ans{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 8%,var(--panel)),var(--panel));border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line));border-radius:var(--r-lg);padding:20px;margin-bottom:16px}
+.ss-ans .ai-h{display:flex;align-items:center;gap:9px;font-size:12.5px;font-weight:700;color:var(--accent);margin-bottom:11px}
+.ss-ans .ai-h svg{width:15px;height:15px}
+.ss-ans .txt{font-size:14.5px;line-height:1.65;color:var(--ink)}
+.ss-src{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.src{display:flex;align-items:center;gap:8px;background:var(--sunk);border:1px solid var(--line);border-radius:9px;padding:8px 12px;font-size:12px;color:var(--ink2)}
+.src svg{width:14px;height:14px;color:var(--accent)}
+
+/* branding */
+.brand-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.swatches{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.sw{width:40px;height:40px;border-radius:11px;cursor:pointer;border:2px solid transparent;transition:transform var(--t);position:relative}
+.sw:hover{transform:scale(1.08)}
+.sw.on{border-color:var(--ink)}
+.sw.on::after{content:"✓";position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-weight:700;font-size:14px}
+.tmpls{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.tmpl{border:2px solid var(--line);border-radius:11px;overflow:hidden;cursor:pointer;transition:all var(--t);background:var(--sunk)}
+.tmpl.on{border-color:var(--accent)}
+.tmpl-pv{height:58px;display:flex;flex-direction:column;gap:3px;padding:8px}
+.tmpl-pv i{display:block;border-radius:3px;background:var(--line2)}
+.tmpl b{display:block;font-size:11.5px;padding:7px 9px;color:var(--ink2)}
+.tmpl.on b{color:var(--accent)}
+.preview-site{border:1px solid var(--line2);border-radius:var(--r-lg);overflow:hidden}
+.psite-bar{height:34px;background:var(--sunk);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px;padding:0 12px}
+.psite-bar i{width:9px;height:9px;border-radius:50%;background:var(--line2)}
+.psite-url{margin-left:8px;font-family:var(--mono);font-size:10.5px;color:var(--mut)}
+/* the live-preview mockup shows the TENANT's public-site colour — its own
+   token, --psite-accent (set inline by Branding.tsx), never the admin's own
+   --accent. The two must stay independent or picking a site colour re-themes
+   the surrounding admin chrome as a side effect (found live — see Branding.tsx). */
+.psite-nav{height:42px;background:var(--psite-accent,var(--accent));display:flex;align-items:center;padding:0 16px;gap:14px}
+.psite-nav b{color:#fff;font-weight:700;font-size:13px}
+.psite-nav span{color:rgba(255,255,255,.85);font-size:10.5px}
+.psite-hero{padding:26px 18px;background:linear-gradient(135deg,color-mix(in srgb,var(--psite-accent,var(--accent)) 16%,var(--panel)),var(--panel));text-align:center;position:relative}
+.psite-hero h4{font-size:18px;font-weight:700;margin:0}
+.psite-hero p{font-size:11.5px;color:var(--ink2);margin:6px 0 12px}
+.psite-hero .pbtn{display:inline-block;background:var(--psite-accent,var(--accent));color:#fff;font-size:11px;font-weight:700;padding:7px 16px;border-radius:8px}
+.wm.on .psite-hero::after{content:attr(data-wm);position:absolute;font-size:38px;font-weight:700;color:var(--psite-accent,var(--accent));opacity:.08;transform:rotate(-18deg);pointer-events:none;letter-spacing:.1em;top:30%;left:30%}
+.color-in{display:flex;align-items:center;gap:10px;margin-top:12px}
+.color-in input[type=color]{width:42px;height:34px;border:1px solid var(--line2);border-radius:8px;background:none;cursor:pointer;padding:2px}
+.color-in input[type=text]{width:120px;background:var(--sunk);border:1px solid var(--line2);border-radius:8px;padding:8px 10px;font-family:var(--mono);font-size:13px;color:var(--ink)}
+
+/* media + relations in editor */
+.ed-media{display:flex;align-items:center;gap:14px}
+.ed-img{width:120px;height:78px;object-fit:cover;border-radius:10px;border:1px solid var(--line2);background:var(--sunk)}
+.ed-img--none{display:grid;place-items:center;font-size:11px;color:var(--mut)}
+.relchips{display:flex;flex-wrap:wrap;gap:7px}
+.relchip{font-size:12px;color:var(--ink2);background:var(--sunk);border:1px solid var(--line);border-radius:999px;padding:5px 11px}
+
+/* visual builder (WYSIWYG) */
+.vb-sel{background:var(--sunk);border:1px solid var(--line2);border-radius:9px;padding:8px 11px;font-size:13px;color:var(--ink);font-family:inherit;max-width:200px}
+.seg button svg{width:16px;height:16px}
+/* Design-tool layout: toolbox (what you place) on the left, canvas in the
+   middle, inspector (properties of what's selected) on the right — the
+   arrangement every visual editor this tool is measured against uses. The
+   toolbox rail collapses, and both rails disappear in preview mode. */
+.vb2{display:grid;grid-template-columns:1fr 340px;gap:16px;align-items:start}
+.vb2.tbx-open{grid-template-columns:272px 1fr 340px}
+/* Visual order is toolbox → canvas → inspector; DOM order keeps the
+   inspector first (unchanged from before the toolbox existed) so keyboard
+   and screen-reader order don't shift for anyone already used to it. */
+.vb2 .vb-tbpane{order:1}
+.vb2 .vb-stage{order:2}
+.vb2 .vb-insp{order:3}
+.vb-insp{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px;max-height:calc(100vh - 190px);overflow:auto;position:sticky;top:0}
+.vb-insp-h{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);font-weight:600;padding:4px 6px 10px;display:flex;gap:8px;align-items:center}
+.vb-block{border:1px solid var(--line);border-radius:11px;margin-bottom:8px;overflow:hidden;transition:border var(--t)}
+.vb-block.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.vb-block-h{display:flex;align-items:center;gap:9px;padding:10px 11px;cursor:pointer}
+.vb-block-h:hover{background:var(--panel2)}
+.vb-block-h svg{width:15px;height:15px;color:var(--accent)}
+.vb-block-h b{flex:1;font-size:12.5px;font-weight:600}
+.vb-block-a{display:flex;gap:3px}
+.vb-block-a button{width:24px;height:24px;border-radius:6px;border:1px solid var(--line2);background:var(--sunk);color:var(--ink2);font-size:11px;display:grid;place-items:center}
+.vb-block-a button:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.vb-block-a button:disabled{opacity:.3}
+.vb-block-a .rm:hover{border-color:var(--bad);color:var(--bad)}
+.vb-block-a svg{width:13px;height:13px}
+.vb-block-b{padding:11px;border-top:1px solid var(--line);background:var(--bg2)}
+.vb-add{margin-top:12px;padding:12px;border:1px dashed var(--line2);border-radius:11px}
+.vb-add-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.vb-add-btn{display:flex;align-items:center;gap:7px;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--sunk);color:var(--ink2);font-size:12px;font-weight:500;transition:all var(--t)}
+.vb-add-btn:hover{border-color:var(--accent);color:var(--accent)}
+.vb-add-btn svg{width:14px;height:14px;color:var(--accent)}
+.vb-search{display:flex;align-items:center;gap:7px;background:var(--sunk);border:1px solid var(--line2);border-radius:9px;padding:7px 10px;margin-bottom:10px}
+.vb-search svg{width:14px;height:14px;color:var(--mut);flex:none}
+.vb-search input{flex:1;background:none;border:none;color:var(--ink);font-size:12.5px;font-family:inherit;min-width:0}
+.vb-search input:focus{outline:none}
+.vb-search button{flex:none;width:18px;height:18px;border-radius:50%;background:var(--line2);color:var(--ink2);display:grid;place-items:center}
+.vb-search button svg{width:10px;height:10px;color:inherit}
+.vb-cat-label{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:14px 0 7px}
+.vb-cat-label:first-child{margin-top:0}
+
+/* Full-screen (distraction-free) builder — covers the app shell entirely.
+   z-index sits below the modals/scrim (81) so History, Schedule, the block
+   designer and the template dialogs still layer on top of it correctly. */
+.vb-full{position:fixed;inset:0;z-index:70;background:var(--bg);padding:14px 18px 18px;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.vb-full .vh{margin-bottom:0}
+.vb-full .vh h1{font-size:19px}
+.vb-full .vb2{flex:1;min-height:0}
+/* The two rails and the canvas get the reclaimed height — the non-fullscreen
+   values budget for the shell's topbar and this page's own header. */
+.vb-full .vb-insp,.vb-full .vb-tbpane{max-height:calc(100vh - 118px)}
+.vb-full .vb-stage{min-height:calc(100vh - 118px)}
+
+/* ---- Toolbox (components/Toolbox.tsx) ---- */
+.vb-tbpane{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px;max-height:calc(100vh - 190px);position:sticky;top:0;display:flex;flex-direction:column;overflow:hidden}
+.tbx{display:flex;flex-direction:column;flex:1;min-height:0}
+.tbx-tabs{margin-bottom:10px}
+.tbx-tabs button{flex:1;justify-content:center;gap:5px;font-size:11.5px;padding:7px 6px}
+.tbx-tabs button svg{width:13px;height:13px}
+.tbx-search{margin-bottom:8px}
+.tbx-scroll{flex:1;min-height:0;overflow:auto;margin:0 -2px;padding:0 2px 2px}
+.tbx-grid-tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.tbx-tile{display:flex;flex-direction:column;padding:0;border-radius:10px;border:1px solid var(--line);background:var(--sunk);overflow:hidden;text-align:left;transition:border var(--t),box-shadow var(--t);cursor:grab}
+.tbx-tile:hover{border-color:var(--accent);box-shadow:0 3px 12px -4px rgba(0,0,0,.45)}
+.tbx-tile:active{cursor:grabbing}
+.tbx-tile-l{display:flex;align-items:center;gap:6px;padding:7px 8px;font-size:11px;font-weight:600;color:var(--ink2);border-top:1px solid var(--line);background:var(--panel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tbx-tile-l svg{width:12px;height:12px;color:var(--accent);flex:none}
+/* Schematic silhouettes — see Toolbox.tsx's header on why these aren't
+   live renders. Primitives only: bar, box, pill, field, dot, band. */
+.tbx-th{height:62px;padding:9px;display:flex;flex-direction:column;gap:4px;justify-content:center;background:var(--bg2);overflow:hidden}
+.tbx-bar{display:block;background:var(--line2);border-radius:2px;flex:none}
+.tbx-box{display:block;background:var(--line2);border-radius:3px;height:15px;width:100%}
+.tbx-box.g{flex:1;min-height:24px}
+.tbx-pill{display:block;width:26px;height:8px;border-radius:99px;background:var(--accent);opacity:.7;flex:none}
+.tbx-grid{display:grid;gap:4px;align-content:center}
+.tbx-row{display:flex;align-items:center;gap:8px}
+.tbx-col{flex:1;display:flex;flex-direction:column;gap:4px;min-width:0}
+.tbx-field{display:block;height:9px;border-radius:3px;border:1px solid var(--line2);flex:none}
+.tbx-dot{width:13px;height:13px;border-radius:50%;background:var(--line2);flex:none}
+.tbx-quote{font-size:19px;line-height:11px;color:var(--accent);opacity:.6;font-weight:700}
+.tbx-code .tbx-bar{background:var(--accent);opacity:.35}
+.tbx-tpl{gap:3px;justify-content:flex-start}
+.tbx-band{display:block;height:6px;border-radius:2px;background:var(--line2);flex:none}
+.tbx-band.t{height:14px;background:var(--accent);opacity:.5}
+.tbx-tile-tpl{cursor:default}
+.tbx-tpl-drag{cursor:grab;display:flex;flex-direction:column;min-width:0}
+.tbx-tpl-drag:active{cursor:grabbing}
+.tbx-tpl-a{display:flex;align-items:center;gap:6px;padding:5px 8px;border-top:1px solid var(--line);background:var(--panel)}
+.tbx-count{flex:1;font-size:10px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tbx-tpl-a button{flex:none;font-size:10.5px;font-weight:700;color:var(--accent);padding:3px 7px;border:1px solid var(--line2);border-radius:6px;background:var(--sunk);font-family:inherit}
+.tbx-tpl-a button:hover{border-color:var(--accent)}
+.tbx-empty{font-size:11.5px;color:var(--mut);padding:16px 4px;text-align:center}
+.tbx-foot{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;display:flex;flex-direction:column;gap:8px}
+.tbx-foot-b{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.tbx-foot-b .vb-add-btn{font-size:11px;padding:7px 8px}
+/* Compact = inside the canvas's insert-between popover */
+.tbx-compact{width:290px;max-height:340px}
+.tbx-compact .tbx-th{height:48px}
+.tbx-compact .tbx-grid-tiles{gap:6px}
+.vb-stage{background:var(--sunk);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px;min-height:60vh;display:flex;justify-content:center}
+.vb-frame{width:100%;background:var(--panel);border:1px solid var(--line2);border-radius:12px;overflow:hidden;box-shadow:var(--shadow);align-self:flex-start;transition:max-width .35s}
+.vb-frame-bar{height:34px;background:var(--bg2);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px;padding:0 12px}
+.vb-frame-bar i{width:9px;height:9px;border-radius:50%;background:var(--line2)}
+.vb-dev-tag{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--mut);text-transform:capitalize}
+.vb-canvas{margin:0 auto;background:#fff;transition:max-width .35s}
+html[data-theme="dark"] .vb-canvas{background:#0f1117}
+.vbk-nav{height:44px;background:var(--accent);display:flex;align-items:center;gap:16px;padding:0 18px}
+.vbk-nav b{color:#fff;font-weight:700;font-size:13px}.vbk-nav span{color:rgba(255,255,255,.85);font-size:11px}
+.vbk-wrap{position:relative;cursor:pointer;border:2px solid transparent;transition:border var(--t)}
+.vbk-wrap:hover{border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+.vbk-wrap.sel{border-color:var(--accent)}
+.vbk-tools{position:absolute;top:6px;right:6px;z-index:5;display:flex;gap:3px;background:var(--ink);border-radius:8px;padding:3px}
+.vbk-tools button{width:24px;height:24px;border-radius:5px;border:none;background:transparent;color:var(--bg);font-size:12px;display:grid;place-items:center}
+.vbk-tools button:hover:not(:disabled){background:rgba(125,125,125,.25)}
+.vbk-tools button:disabled{opacity:.3}.vbk-tools svg{width:13px;height:13px}
+/* a block applied from a WebX Agent proposal (applyAgentProposal in
+   VisualBuilder.tsx) — stays tagged until the page is actually saved (the
+   __agent marker itself is stripped from the save payload, never from the
+   canvas state, so the tag is the human's own visual "this came from the
+   agent, still unsaved" cue). */
+.vbk-wrap.ag-draft{border-color:var(--accent);border-style:dashed}
+.ag-draft-tag{position:absolute;top:6px;left:6px;z-index:5;background:var(--accent);color:var(--on-accent);font-size:10.5px;font-weight:700;letter-spacing:.02em;padding:3px 8px;border-radius:999px}
+.vbk-hero{padding:54px 26px;text-align:center;background:radial-gradient(120% 130% at 50% 0%,color-mix(in srgb,var(--accent) 30%,transparent),transparent 60%),#14151c;color:#fff}
+.vbk-kicker{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#fff;background:color-mix(in srgb,var(--accent) 55%,transparent);padding:5px 12px;border-radius:999px;margin-bottom:14px}
+.vbk-hero h2{font-size:30px;font-weight:700;letter-spacing:-.02em;margin:0 0 12px;line-height:1.1}
+.vbk-hero p{font-size:15px;color:#c9cad0;max-width:520px;margin:0 auto 20px;line-height:1.5}
+.vbk-btn{display:inline-block;background:var(--accent);color:#fff;font-weight:700;font-size:13px;padding:11px 24px;border-radius:10px}
+.vbk-cta{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:26px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 20%,#16171d),#16171d);color:#fff}
+.vbk-cta b{font-size:18px;font-weight:700}.vbk-cta p{margin:5px 0 0;color:#c9cad0;font-size:13px}
+.vbk-rich{padding:26px 30px;color:#1a1c22;font-size:14.5px;line-height:1.7}
+html[data-theme="dark"] .vbk-rich{color:#d6d8e0}
+.vbk-rich h2{font-size:21px;margin:.4em 0 .3em}.vbk-rich h3{font-size:17px;margin:.4em 0 .3em}.vbk-rich p{margin:0 0 .7em}.vbk-rich a{color:var(--accent)}.vbk-rich ul,.vbk-rich ol{margin:0 0 .7em 1.3em}
+.vbk-features{padding:36px 30px;text-align:center}
+.vbk-features h3{font-size:21px;font-weight:700;margin:0 0 22px;color:#1a1c22}
+html[data-theme="dark"] .vbk-features h3{color:#eef}
+.vbk-grid{display:grid;gap:14px}
+.vbk-feat{background:color-mix(in srgb,var(--accent) 6%,#f6f7fb);border:1px solid color-mix(in srgb,var(--accent) 14%,#e7eaf1);border-radius:12px;padding:18px 14px;text-align:left}
+html[data-theme="dark"] .vbk-feat{background:#16171d;border-color:#262833}
+.vbk-feat .ic{color:var(--accent);font-size:18px;margin-bottom:8px}
+.vbk-feat b{display:block;font-size:14px;color:#1a1c22;margin-bottom:4px}
+html[data-theme="dark"] .vbk-feat b{color:#eef}
+.vbk-feat span{font-size:12px;color:#6b7280;line-height:1.4}
+.vbk-image img{width:100%;display:block}
+.vbk-imgph{height:180px;display:grid;place-items:center;background:#eef0f4;color:#9aa1b0}
+html[data-theme="dark"] .vbk-imgph{background:#1b1d25}
+.vbk-imgph svg{width:34px;height:34px}
+.vbk-image figcaption{padding:10px 16px;font-size:12px;color:#6b7280;text-align:center}
+.fld textarea{width:100%;background:var(--sunk);border:1px solid var(--line2);border-radius:10px;padding:10px 12px;font-size:13.5px;color:var(--ink);font-family:inherit;line-height:1.5;resize:vertical}
+.fld textarea:focus{outline:none;border-color:var(--accent)}
+/* inline edit on canvas */
+.inl{outline:none;cursor:text;border-radius:4px;transition:box-shadow .15s;min-width:14px;display:inline-block}
+.vbk-hero .inl,.vbk-features .inl{display:block}
+.vbk-kicker.inl,.vbk-btn.inl{display:inline-block;width:auto}
+.inl:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent)}
+.inl:focus{box-shadow:0 0 0 2px var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.inl:empty::before{content:attr(data-ph);opacity:.4}
+/* drag + grip */
+.vb-grip{cursor:grab;color:var(--mut);display:flex;margin-right:-3px}
+.vb-grip svg{width:13px;height:13px}
+.vb-block{cursor:default}
+.vb-block.drag{opacity:.45;border-color:var(--accent)}
+/* feature items editor */
+.vb-items{margin-top:8px;border-top:1px solid var(--line);padding-top:9px}
+.vb-item{display:flex;gap:5px;margin-bottom:6px;align-items:center}
+.vb-item input{flex:1;background:var(--sunk);border:1px solid var(--line2);border-radius:7px;padding:6px 8px;font-size:12px;color:var(--ink);min-width:0;font-family:inherit}
+.vb-item input:focus{outline:none;border-color:var(--accent)}
+/* Bare selects (e.g. the "color theme" pick next to IconPicker below) get
+   the same treatment as the text inputs beside them, rather than the
+   browser's unstyled default box — was the visible "unpolished" look the
+   icon dropdown right next to it also had before IconPicker replaced it. */
+.vb-item select{background:var(--sunk);border:1px solid var(--line2);border-radius:7px;padding:6px 8px;font-size:12px;color:var(--ink);font-family:inherit;cursor:pointer;flex:none}
+.vb-item select:focus{outline:none;border-color:var(--accent)}
+.vb-item .rm{width:26px;height:26px;flex:none;border:1px solid var(--line2);background:var(--sunk);border-radius:7px;color:var(--mut);display:grid;place-items:center}
+.vb-item .rm:hover{border-color:var(--bad);color:var(--bad)}
+.vb-item .rm svg{width:12px;height:12px}
+
+/* ---- IconPicker (components/IconPicker.tsx) ---- */
+/* The sprite in blockPreview/IconSpriteDefs.tsx draws bare, unstyled <path>s
+   (stroke-based line icons, no fill/stroke of their own) — public-site's
+   design-system.css supplies the `.icon{fill:none;stroke:currentColor;…}`
+   rule that makes them visible, but that stylesheet only loads INSIDE
+   RealPreview's iframe, never in this (parent) document. Without an
+   equivalent rule here, every <svg class="icon"><use .../></svg> IconPicker
+   renders falls back to the SVG spec's own default (fill:black, no stroke)
+   — every sprite path is an open outline, so this rendered as a blank dark
+   square. Scoped to only the two places this file uses the sprite (not a
+   bare `.icon` rule) so it can't clash with anything else that name might
+   mean elsewhere in this app later.
+   Mirror of design-system.css's own rule — keep in sync by hand, same
+   existing convention as this codebase's every other ported-CSS copy. */
+.icpick-trig svg,.icpick-opt svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.icpick{position:relative;flex:none}
+.icpick-trig{width:34px;height:34px;border-radius:7px;border:1px solid var(--line2);background:var(--sunk);color:var(--ink2);display:grid;place-items:center;transition:border-color var(--t)}
+.icpick-trig:hover{border-color:var(--accent);color:var(--accent)}
+.icpick-trig svg{width:16px;height:16px}
+.icpick-trig img{width:16px;height:16px;object-fit:contain;border-radius:3px}
+.icpick-pop{position:absolute;top:calc(100% + 6px);left:0;z-index:30;background:var(--panel);border:1px solid var(--line2);border-radius:12px;padding:8px;box-shadow:var(--shadow);width:200px}
+.icpick-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+.icpick-opt{width:34px;height:34px;border-radius:7px;border:1px solid transparent;background:var(--sunk);color:var(--ink2);display:grid;place-items:center;transition:all var(--t)}
+.icpick-opt:hover{border-color:var(--accent);color:var(--accent)}
+.icpick-opt.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.icpick-opt svg{width:16px;height:16px}
+.icpick-opt img{width:18px;height:18px;object-fit:contain;border-radius:3px}
+.icpick-label{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:8px 2px 5px}
+/* block-type editor modal */
+.bt-modal{position:fixed;top:6vh;left:50%;transform:translateX(-50%);width:min(1180px,96vw);max-height:88vh;background:var(--bg2);border:1px solid var(--line2);border-radius:16px;z-index:81;box-shadow:0 40px 90px -30px rgba(0,0,0,.7);display:flex;flex-direction:column;overflow:hidden}
+.bt-body{display:grid;grid-template-columns:240px 1fr;flex:1;min-height:0}
+/* Visual mode gets a third column: a live render of the block being
+   designed, in the public site's own CSS (see BlockTypeEditor's preview
+   iframe). Advanced mode keeps the original two columns — its raw HTML
+   textarea is the preview. */
+.bt-body.with-pv{grid-template-columns:220px minmax(0,1fr) 360px}
+.bt-pv{border-left:1px solid var(--line);padding:12px;display:flex;flex-direction:column;min-width:0;gap:8px}
+.bt-pv-h{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);font-weight:600;display:flex;align-items:center;gap:6px}
+.bt-pv-h svg{width:13px;height:13px;color:var(--accent)}
+.bt-pv iframe{flex:1;min-height:220px;width:100%;border:1px solid var(--line2);border-radius:10px;background:#fff}
+.bt-elrow{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+.bt-elopts{display:flex;gap:5px;margin:4px 0 8px 26px;flex-wrap:wrap}
+.bt-elopts select{background:var(--sunk);border:1px solid var(--line2);border-radius:7px;padding:4px 7px;font-size:11px;color:var(--ink2);font-family:inherit}
+.bt-elopts select:focus{outline:none;border-color:var(--accent)}
+@media (max-width:1100px){ .bt-body.with-pv{grid-template-columns:220px 1fr} .bt-pv{display:none} }
+.bt-list{border-right:1px solid var(--line);padding:12px;overflow:auto}
+.bt-form{padding:18px 20px;overflow:auto}
+.bt-form .fld{margin-bottom:14px}
+.bt-form .fld > label{display:block;font-size:12px;font-weight:600;color:var(--ink2);margin-bottom:6px}
+.bt-form .fld input,.bt-form .fld textarea{width:100%;background:var(--sunk);border:1px solid var(--line2);border-radius:9px;padding:9px 11px;font-size:13px;color:var(--ink);font-family:inherit}
+.bt-form .fld input:focus,.bt-form .fld textarea:focus{outline:none;border-color:var(--accent)}
+.bt-icons{display:flex;gap:6px;flex-wrap:wrap}
+.bt-icons button{width:34px;height:34px;border-radius:8px;border:1px solid var(--line2);background:var(--sunk);color:var(--ink2);display:grid;place-items:center}
+.bt-icons button.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.bt-icons svg{width:16px;height:16px}
+.bt-frow{display:flex;gap:5px;margin-bottom:6px;align-items:center}
+.bt-frow input{flex:1;min-width:0}
+.bt-frow select{background:var(--sunk);border:1px solid var(--line2);border-radius:8px;padding:8px;font-size:12px;color:var(--ink);font-family:inherit}
+.bt-frow .rm{width:30px;height:30px;flex:none;border:1px solid var(--line2);background:var(--sunk);border-radius:8px;color:var(--mut);display:grid;place-items:center}
+.bt-frow .rm:hover{border-color:var(--bad);color:var(--bad)}
+.bt-frow .rm svg{width:13px;height:13px}
+.bt-list .seg{width:100%}.bt-list .seg button{flex:1}
+.bt-market-row{display:flex;align-items:center;gap:9px;padding:8px 9px;border:1px solid var(--line);border-radius:9px;margin-bottom:6px}
+.bt-market-row > svg{width:16px;height:16px;color:var(--accent);flex:none}
+.bt-market-row b{font-size:12.5px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bt-install{flex:none;font-size:11px;font-weight:700;padding:5px 10px;border-radius:7px;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent)}
+.bt-install:disabled{opacity:.6;border-color:var(--line2);background:var(--sunk);color:var(--mut);cursor:default}
+.vbk-custom{color:#1a1c22}
+html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
+
+/* insert-between */
+.vbk-ins{position:relative;height:0;display:flex;justify-content:center;z-index:6}
+.vbk-ins-btn{position:absolute;top:-13px;width:26px;height:26px;border-radius:50%;border:none;background:var(--accent);color:#fff;display:grid;place-items:center;opacity:0;transition:opacity .15s;box-shadow:0 2px 8px -2px rgba(0,0,0,.4)}
+.vbk-ins:hover .vbk-ins-btn,.vbk-ins-btn:focus{opacity:1}
+.vbk-ins-btn svg{width:15px;height:15px}
+/* Hosts a compact <Toolbox> — child selectors are scoped with `>` so the
+   toolbox's own tiles/tabs/search inside it keep their own styling. */
+.vbk-ins-pop{position:absolute;top:18px;background:var(--panel);border:1px solid var(--line2);border-radius:10px;padding:8px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:2px;min-width:150px;text-align:left;cursor:default}
+.vbk-ins-pop > button{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:7px;border:none;background:none;color:var(--ink2);font-size:12.5px;text-align:left;font-family:inherit}
+.vbk-ins-pop > button:hover{background:var(--panel2);color:var(--accent)}
+.vbk-ins-pop > button svg{width:14px;height:14px;color:var(--accent)}
+.vb-add-btn[draggable]{cursor:grab}
+.vb-add-btn[draggable]:active{cursor:grabbing}
+.vb-canvas.dragging .vbk-ins{height:10px}
+.vb-canvas.dragging .vbk-ins-btn{opacity:.45}
+.vbk-ins.over{height:20px}
+.vbk-ins.over::before{content:"";position:absolute;top:9px;left:0;right:0;height:3px;background:var(--accent);border-radius:3px;box-shadow:0 0 8px var(--accent)}
+.vbk-ins.over .vbk-ins-btn{opacity:1;transform:scale(1.15)}
+.vbk-grip-c{position:absolute;top:6px;left:6px;z-index:5;width:24px;height:24px;border-radius:6px;background:var(--ink);color:var(--bg);display:grid;place-items:center;opacity:0;cursor:grab;transition:opacity var(--t)}
+.vbk-wrap:hover .vbk-grip-c,.vbk-wrap.sel .vbk-grip-c{opacity:.85}
+.vbk-grip-c:active{cursor:grabbing}.vbk-grip-c svg{width:13px;height:13px}
+.vbk-wrap.ghost{opacity:.4}
+.vb-pvbar{display:flex;align-items:center;gap:8px;justify-content:center;padding:8px 14px;background:var(--accent-soft);color:var(--accent);font-size:12.5px;font-weight:600;border-radius:10px;margin-bottom:10px}
+.vb-pvbar svg{width:15px;height:15px}
+.vb2.preview,.vb2.preview.tbx-open{grid-template-columns:1fr}
+.vb2.preview .vb-insp,.vb2.preview .vb-tbpane{display:none}
+.vb2.preview .vb-stage{background:var(--bg)}
+.vb2.preview .vbk-wrap{pointer-events:none;border-color:transparent!important}
+.vb2.preview .vbk-grip-c,.vb2.preview .vbk-tools,.vb2.preview .vbk-ins{display:none}
+.vb2.preview .vbk-wrap.sel{outline:none;box-shadow:none}
+/* real preview (webx-studio/components/blockPreview/RealPreview.tsx) — the
+   tenant's actual CSS, isolated in an iframe, replacing the .vbk-* canvas
+   entirely while in preview mode */
+.vb-realpreview{width:100%;min-height:60vh;border-radius:12px;overflow:hidden;border:1px solid var(--line2);background:#fff}
+.vb-realpreview iframe{width:100%;height:80vh;border:0;display:block}
+/* version history drawer */
+.vb-drawer{position:fixed;top:0;right:0;bottom:0;width:min(420px,92vw);background:var(--panel);border-left:1px solid var(--line);box-shadow:-18px 0 50px rgba(0,0,0,.28);z-index:61;display:flex;flex-direction:column;animation:drwin .22s ease}
+.vb-drawer .ovhead{flex:none}
+@keyframes drwin{from{transform:translateX(20px);opacity:.6}to{transform:none;opacity:1}}
+.vb-vers{padding:12px;overflow:auto}
+.vb-ver{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:11px;margin-bottom:8px;background:var(--sunk)}
+.vb-ver b{font-size:13px;display:block}
+.vb-ver .btn{flex:none}
+.vb-vergrp{margin-bottom:8px}
+.vb-vergrp .vb-ver{margin-bottom:0}
+.vb-cmp{flex:none;font-size:11px;font-weight:600;color:var(--mut);background:none;border:none;text-decoration:underline;text-underline-offset:2px;padding:4px 2px}
+.vb-cmp:hover{color:var(--accent)}
+.vb-diff{border:1px solid var(--line);border-top:none;border-radius:0 0 11px 11px;margin:-4px 0 0;padding:8px 11px 9px;background:var(--bg)}
+.vb-diff-row{display:flex;align-items:center;gap:7px;font-size:12px;padding:2.5px 0}
+.vb-diff-name{font-weight:600;color:var(--ink)}
+.vb-diff-tag{flex:none;font-size:9.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 6px;border-radius:5px}
+.vb-diff-row.added .vb-diff-tag{color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}
+.vb-diff-row.removed .vb-diff-tag{color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,transparent)}
+.vb-diff-row.changed .vb-diff-tag,.vb-diff-row.replaced .vb-diff-tag{color:var(--accent);background:var(--accent-soft)}
+/* A/B testing */
+.vb-bbar{background:color-mix(in srgb,var(--accent) 16%,var(--sunk));color:var(--accent)}
+.btn.ab-on{border-color:color-mix(in srgb,var(--accent) 45%,var(--line2));color:var(--accent)}
+.vb-abrow{display:flex;align-items:flex-start;gap:9px;font-size:13px;font-weight:600;cursor:pointer;margin-bottom:12px;line-height:1.4}
+.vb-abrow input{margin-top:2px;width:16px;height:16px;flex:none;accent-color:var(--accent)}
+.vb-abseg{flex-wrap:wrap}
+.vb-abseg .vb-copya{font-size:11px;font-weight:600;color:var(--mut);background:none;border:none;display:inline-flex;align-items:center;gap:5px;padding:6px 8px;margin-left:auto}
+.vb-abseg .vb-copya:hover{color:var(--accent)}.vb-abseg .vb-copya svg{width:13px;height:13px}
+.vb-fld input[type=range]{width:100%;accent-color:var(--accent);padding:0}
+.vb-abres{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0 4px}
+.vb-abcard{border:1px solid var(--line2);border-radius:12px;padding:11px 12px;background:var(--sunk)}
+.vb-abcard.on{border-color:color-mix(in srgb,var(--accent) 45%,var(--line2))}
+.vb-abcard>b{font-size:13px;display:flex;align-items:center;gap:7px;margin-bottom:8px}
+.vb-lead{font-size:9px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--ok);background:color-mix(in srgb,var(--ok) 15%,transparent);padding:2px 6px;border-radius:5px}
+.vb-abnums{display:flex;gap:14px;margin-bottom:7px}
+.vb-abnum{font-size:20px;font-weight:700;color:var(--ink);line-height:1.1}
+.vb-abnum span{display:block;font-size:10px;font-weight:600;color:var(--mut);letter-spacing:.02em;margin-top:1px}
+.vb-abrate{font-size:14px;font-weight:700;color:var(--accent)}
+.vb-abrate span{font-size:10px;font-weight:600;color:var(--mut)}
+/* review workflow kanban */
+.rv-board{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;align-items:start}
+.rv-col{background:var(--sunk);border:1px solid var(--line);border-radius:14px;padding:10px;min-height:120px}
+.rv-colh{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;padding:2px 4px 10px;color:var(--ink)}
+.rv-dot{width:9px;height:9px;border-radius:50%;flex:none}
+.rv-dot.s-in_review{background:var(--accent)}.rv-dot.s-changes{background:var(--bad)}.rv-dot.s-approved{background:#d9a106}.rv-dot.s-published{background:var(--ok)}
+.rv-count{margin-left:auto;font-size:11px;font-weight:700;color:var(--mut);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:1px 8px}
+.rv-cards{display:flex;flex-direction:column;gap:8px}
+.rv-empty{font-size:11.5px;color:var(--mut);padding:14px 6px;text-align:center}
+.rv-card{background:var(--panel);border:1px solid var(--line2);border-radius:11px;padding:11px}
+.rv-card>b{font-size:13px;display:block;line-height:1.35;margin-bottom:5px}
+.rv-cmeta{font-size:11px;margin-bottom:7px}
+.rv-note{font-size:11.5px;color:var(--ink2);background:var(--sunk);border-radius:7px;padding:6px 8px;margin-bottom:7px}
+.rv-assignee{width:100%;font:inherit;font-size:11.5px;padding:6px 8px;border:1px solid var(--line2);border-radius:7px;background:var(--sunk);color:var(--ink);margin-bottom:8px}
+.rv-actions{display:flex;flex-wrap:wrap;gap:6px}
+.rv-btn{font-size:11px;font-weight:700;padding:5px 9px;border-radius:7px;border:1px solid var(--line2);background:var(--sunk);color:var(--ink2);transition:all var(--t)}
+.rv-btn.ok{border-color:color-mix(in srgb,var(--ok) 40%,transparent);color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.rv-btn.warn{border-color:color-mix(in srgb,var(--bad) 40%,transparent);color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.rv-btn.acc{border-color:color-mix(in srgb,var(--accent) 40%,transparent);color:var(--accent);background:var(--accent-soft)}
+.rv-btn:disabled{opacity:.5}
+@media(max-width:1100px){.rv-board{grid-template-columns:repeat(2,1fr)}}
+.ed-review{display:flex;align-items:center;gap:9px;font-size:12.5px;padding:9px 11px;border:1px solid var(--line2);border-radius:10px;background:var(--sunk);margin-bottom:14px}
+.ed-review>svg{width:15px;height:15px;color:var(--accent);flex:none}
+.ed-review .btn{flex:none}
+/* releases */
+.rl-list{display:flex;flex-direction:column;gap:12px}
+.rl-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.rl-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.rl-head>b{font-size:14.5px}
+.rl-count{margin-left:auto;font-size:11px;font-weight:700;color:var(--mut);background:var(--sunk);border:1px solid var(--line);border-radius:999px;padding:2px 9px}
+.rl-items{display:flex;flex-direction:column;gap:5px;margin-bottom:11px}
+.rl-item{display:flex;align-items:center;gap:9px;font-size:12.5px;padding:6px 9px;background:var(--sunk);border-radius:8px}
+.rl-itype{font-size:10.5px;color:var(--accent);background:var(--accent-soft);padding:2px 7px;border-radius:5px;flex:none}
+.rl-ititle{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rl-x{flex:none;width:20px;height:20px;border-radius:5px;border:none;background:none;color:var(--mut);font-size:16px;line-height:1;cursor:pointer}
+.rl-x:hover{color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent)}
+.rl-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rl-dt{font:inherit;font-size:12px;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;background:var(--sunk);color:var(--ink)}
+.rl-dt:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+/* field access */
+.fp-pick{display:flex;gap:14px;margin-bottom:6px}
+.fp-tbl td,.fp-tbl th{vertical-align:middle}
+.fp-tbl input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
+.fld--ro input,.fld--ro textarea{opacity:.6;cursor:not-allowed}
+/* a field the WebX Agent just patched (write_draft_fields, or an applied
+   proposal) — highlighted border + an Accept/Undo chip, cleared by either
+   action (EntryEditor.tsx's acceptField/undoField). */
+.fld--live input,.fld--live textarea,.fld--live .rt-area{border-color:var(--accent)!important;box-shadow:0 0 0 3px var(--accent-soft)}
+.fld-chg{display:flex;align-items:center;gap:8px;margin-top:7px;font-size:12px;color:var(--ink2)}
+.fld-chg b{color:var(--accent);font-weight:600;display:flex;align-items:center;gap:5px}
+.fld-chg b svg{width:12px;height:12px}
+.fld-chg button{font-size:12px;font-weight:600;border:1px solid var(--line2);border-radius:7px;padding:3px 9px;color:var(--ink);background:none}
+.fld-chg button:hover{background:var(--panel2)}
+.fld-chg-ok{color:var(--ok)!important;border-color:color-mix(in srgb,var(--ok) 40%,transparent)!important}
+.ed-file{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;text-decoration:none;color:var(--ink2);padding:8px;font-size:11px;word-break:break-all}
+.ed-file svg{width:26px;height:26px;color:var(--accent)}
+.ed-file:hover{border-color:var(--accent);color:var(--accent)}
+.ed-file span{line-height:1.25;max-height:2.5em;overflow:hidden}
+.vb-sched{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(440px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.32);z-index:61;padding:0 20px 20px;animation:drwin .2s ease;overflow:hidden}
+.vb-sched .ovhead{margin:0 -20px 14px;padding:15px 20px}
+.vb-fld{display:block;margin-bottom:12px}
+.vb-fld span{display:block;font-size:11.5px;font-weight:600;color:var(--mut);margin-bottom:5px;letter-spacing:.02em}
+.vb-fld input{width:100%;padding:9px 11px;border:1px solid var(--line2);border-radius:9px;background:var(--sunk);color:var(--ink);font:inherit;font-size:13px}
+.vb-fld input:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+/* AI generate */
+.vb-ai{display:flex;align-items:center;gap:8px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 12%,var(--sunk)),var(--sunk));border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line2));border-radius:11px;padding:8px 10px}
+.vb-ai > svg{width:16px;height:16px;color:var(--accent);flex:none}
+.vb-ai input{flex:1;background:none;border:none;font-size:12.5px;color:var(--ink);font-family:inherit;min-width:0}
+.vb-ai input:focus{outline:none}
+.vb-ai-btn{flex:none;background:var(--accent);color:#fff;border:none;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:700;font-family:inherit}
+.vb-ai-btn:disabled{opacity:.5}
+@media (max-width:1080px){
+  .vb2,.vb2.tbx-open{grid-template-columns:1fr}
+  .vb-tbpane,.vb-insp{position:static;max-height:none}
+  /* below 1080px the 3 panes stack in one column instead of sitting
+     side by side — the desktop order (toolbox, canvas, inspector) then
+     meant scrolling past the ENTIRE block library before ever seeing
+     the page you're editing (found live at 375px: the canvas sat ~2000px
+     down). Canvas first so you see your page immediately, then the
+     blocks/properties panel (the actual editing workhorse — selecting
+     and adjusting a block), then the toolbox for adding new ones last,
+     since that's the least frequent action. */
+  .vb2 .vb-stage{order:1}
+  .vb2 .vb-insp{order:2}
+  .vb2 .vb-tbpane{order:3}
+}
+
+/* command palette */
+.cmdk{position:fixed;top:14vh;left:50%;transform:translateX(-50%);width:min(620px,94vw);background:var(--panel);border:1px solid var(--line2);border-radius:16px;z-index:80;box-shadow:0 40px 90px -30px rgba(0,0,0,.7);animation:cmdk-in .2s}
+@keyframes cmdk-in{from{opacity:0;transform:translateX(-50%) scale(.97)}to{opacity:1;transform:translateX(-50%) scale(1)}}
+.cmdk-in{display:flex;align-items:center;gap:11px;padding:15px 18px;border-bottom:1px solid var(--line)}
+.cmdk-in svg{width:18px;height:18px;color:var(--mut)}
+.cmdk-in input{flex:1;background:none;border:none;font-size:16px;color:var(--ink);font-family:inherit}
+.cmdk-in input:focus{outline:none}
+.cmdk-in .esc{font-family:var(--mono);font-size:11px;color:var(--mut);border:1px solid var(--line2);border-radius:6px;padding:2px 7px}
+.cmdk-list{max-height:54vh;overflow:auto;padding:8px}
+.cmdk-g{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);padding:10px 10px 5px;font-weight:600}
+.cmdk-it{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;cursor:pointer;color:var(--ink2)}
+.cmdk-it.sel{background:var(--accent);color:#fff}
+.cmdk-it.sel .ci-h{color:rgba(255,255,255,.7)}
+.cmdk-it svg{width:17px;height:17px;color:inherit}
+.cmdk-it .ci-l{font-size:13.5px;font-weight:500;flex:1}
+.cmdk-it .ci-h{font-size:11px;color:var(--mut);font-family:var(--mono)}
+
+/* content filter bar + pagination */
+.cbar{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+/* segmented pill toggle — used by .cbar's own filters, BlockTypeEditor's
+   mine/marketplace + visual/advanced switches, VisualBuilder's device/A-B
+   toggles, etc. Was previously only styled when nested under .cbar, so
+   every other usage silently fell back to plain unstyled buttons. */
+.seg{display:flex;background:var(--sunk);border:1px solid var(--line);border-radius:9px;padding:2px}
+.seg button{padding:5px 12px;border-radius:7px;font-size:12.5px;font-weight:600;color:var(--mut);background:none;border:none;transition:all var(--t)}
+.seg button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.seg button:disabled{opacity:.35;cursor:not-allowed}
+.seg a{padding:5px 12px;border-radius:7px;font-size:12.5px;font-weight:600;color:var(--mut);text-decoration:none;transition:all var(--t)}
+.seg a.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.cbar .cinput{flex:1;min-width:180px;max-width:340px;display:flex;align-items:center;gap:8px;background:var(--sunk);border:1px solid var(--line2);border-radius:9px;padding:7px 11px}
+.cbar .cinput svg{width:14px;height:14px;color:var(--mut)}
+.cbar .cinput input{flex:1;background:none;border:none;color:var(--ink);font-size:13px;font-family:inherit}
+.cbar .cinput input:focus{outline:none}
+.pager{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:12px 12px 4px}
+.pager button{font-size:12.5px;font-weight:600;padding:6px 12px;border-radius:8px;border:1px solid var(--line2);background:var(--panel);color:var(--ink)}
+.pager button:disabled{opacity:.4;cursor:not-allowed}
+.pager .pinfo{font-size:12px;color:var(--mut);font-family:var(--mono)}
+
+/* rich text editor */
+.rt{border:1px solid var(--line2);border-radius:10px;overflow:hidden;background:var(--sunk)}
+.rt-tb{display:flex;gap:2px;padding:6px;border-bottom:1px solid var(--line);background:var(--panel)}
+.rt-tb button{width:30px;height:30px;border-radius:7px;display:grid;place-items:center;color:var(--ink2);font-size:13px;font-weight:700;background:none;border:none;transition:all var(--t)}
+.rt-tb button:hover{background:var(--sunk);color:var(--ink)}
+.rt-tb .div{width:1px;background:var(--line);margin:4px 3px}
+.rt-area{min-height:160px;max-height:340px;overflow:auto;padding:13px;font-size:14px;line-height:1.65;color:var(--ink);outline:none}
+.rt-area:empty::before{content:attr(data-ph);color:var(--mut)}
+.rt-area h2{font-size:18px;margin:.5em 0 .3em}.rt-area h3{font-size:15px;margin:.5em 0 .3em}
+.rt-area p{margin:0 0 .6em}.rt-area ul,.rt-area ol{margin:0 0 .6em 1.3em}
+.rt-area a{color:var(--accent)}
+
+@media (max-width:1080px){ .kpis{grid-template-columns:repeat(2,1fr)} .two{grid-template-columns:1fr} .cgrid{grid-template-columns:1fr} .brand-grid{grid-template-columns:1fr} }
+/* hamburger + drawer are always in the DOM (hidden by these two rules on
+   desktop) so Shell.tsx doesn't need to know the viewport width itself */
+.tb-hamburger{display:none}
+.sb-close{display:none;margin-left:auto;color:#cfd5e6}
+.sb-backdrop{display:none}
+@media (max-width:720px){
+  .page{padding:18px}
+  .tb-hamburger{display:grid}
+  /* below 720px the topbar has too many controls for the search button's
+     placeholder text + ⌘K hint to share space with — it used to overflow
+     into a wrapped, floating-looking box (found live). Collapses to an
+     icon-only square, matching every other topbar icon button's size. */
+  .searchbtn{flex:none;width:36px;height:36px;padding:0;justify-content:center;max-width:none}
+  .searchbtn .ph,.searchbtn .kbd{display:none}
+  /* same icon-only collapse as the search button — the agent toggle's own
+     label + ⌘J hint have nowhere to go once the topbar is this narrow */
+  .agent-tg{width:36px;height:36px;padding:0;justify-content:center;gap:0}
+  .agent-tg span{display:none}
+  /* below 720px the sidebar used to just display:none with nothing to
+     replace it — a phone-width admin lost every nav link entirely (the
+     admin must stay usable on mobile) */
+  .sb{display:none}
+  .sb.open{
+    display:flex; position:fixed; inset:0 auto 0 0; z-index:60;
+    width:82vw; max-width:300px; box-shadow:4px 0 32px -8px rgba(0,0,0,.5);
+  }
+  .sb-close{display:grid}
+  .sb-backdrop.show{display:block;position:fixed;inset:0;background:rgba(8,10,16,.55);z-index:55}
+  /* NavManager's per-link rows pack 3 text inputs + a checkbox label +
+     icon buttons into one flex:1 nowrap row — fine on desktop, but at
+     phone width the fixed-size controls alone (drag handle, "open in
+     new tab" label, delete button) leave too little room for 3 shrunk
+     inputs to stay usable (found live). Let the row wrap instead of
+     forcing everything onto one line; each input keeps a real minimum
+     width so it's still comfortable to type into. */
+  .nav-item-row{flex-wrap:wrap}
+  .nav-item-row input{flex:1 1 140px;min-width:140px}
+  /* EntryEditor's review-status bar and footer action bar are both
+     nowrap flex rows mixing a status label with 2-3 non-wrapping
+     buttons — the buttons never shrink (their text doesn't wrap), so
+     the flex algorithm sacrificed the label instead, squeezing it down
+     to ~50px and wrapping it one word per line (found live). Let both
+     rows wrap; the label keeps a real minimum width so it still reads
+     as a sentence, and the buttons drop to their own line(s) below. */
+  .ed-review,.ovfoot{flex-wrap:wrap}
+  .ed-review > span{flex:1 1 200px}
+  .ovfoot .sp{flex:1 1 200px}
+  /* AI Search's box is input + 2 buttons in a nowrap row — the buttons'
+     text doesn't shrink, so the input (already at its own browser-
+     enforced minimum) had nowhere left to give, and "Search" ran off
+     past the visible page, reachable only by scrolling the whole page
+     sideways (found live). Input takes its own full line, buttons
+     share the row below. */
+  .ss-box{flex-wrap:wrap}
+  .ss-box input{flex:1 1 100%}
+}
+@media (max-width:480px){
+  /* even with the search button collapsed, the tenant-status pill + avatar
+     still don't fit next to the notification/theme/lang/security/logout
+     controls at phone width (found live — real horizontal scroll). Both are
+     purely informational: connection status is already shown in the sidebar
+     and on Dashboard, and the avatar's only content is a hover tooltip,
+     unreachable on touch — safe to drop first. */
+  .tb{gap:6px;padding:0 14px}
+  .demo-pill,.avatar{display:none}
+}
+
+/* ============================================================
+   WebX Agent — docked panel (Phase 8, Milestone 2). Ported from
+   design/agent-prototype.html, namespaced .ag-* and mapped onto this
+   file's own .btn/.btn--p/.btn--g/.ic-btn/.badge/.panel conventions rather
+   than the prototype's own .btn-p/.pill naming.
+   ============================================================ */
+.agent-tg{display:flex;align-items:center;gap:8px;padding:0 12px;height:36px;border-radius:10px;border:1px solid var(--line2);color:var(--ink);font-weight:600;font-size:13px;background:none;transition:all var(--t)}
+.agent-tg:hover{background:var(--panel)}
+.agent-tg.on{background:var(--accent-soft);border-color:transparent;color:var(--accent)}
+.agent-tg .kbd{font-family:var(--mono);font-size:10.5px;color:var(--mut);border:1px solid var(--line2);border-radius:5px;padding:0 5px}
+
+/* Literal pixel values in both the base rule and its breakpoint overrides
+   below, not a --ag-w custom property — found live: at least one rendering
+   engine this needs to run in doesn't reliably resolve a var()-valued
+   flex-basis/width on a row-direction flex child (getComputedStyle reports
+   the variable correctly as a STRING, but actual layout still collapses the
+   panel to ~1px), even written as the flex shorthand's own basis term. A
+   plain literal sidesteps that resolution step entirely. */
+.ag{flex:0 0 400px;width:400px;border-left:1px solid var(--line);background:var(--bg2);display:flex;flex-direction:column;transition:flex-basis var(--t),width var(--t),opacity var(--t);position:relative}
+.ag.closed{flex-basis:0;width:0;overflow:hidden;opacity:0;border:none}
+.ag-h{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);flex:none}
+.ag-h-spark{width:28px;height:28px;border-radius:8px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;flex:none}
+.ag-h-meta{min-width:0}
+.ag-h-meta b{font-size:13.5px;display:block}
+.ag-h-meta small{display:block;font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag-badge-level{background:var(--panel2);color:var(--ink2);letter-spacing:.04em}
+
+.ag-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;color:var(--ink2)}
+.ag-empty svg{color:var(--mut);width:26px;height:26px}
+.ag-empty p{margin:0;font-size:13px;max-width:26ch}
+
+.ag-body{flex:1;min-height:0;overflow:auto;padding:16px 14px 8px;display:flex;flex-direction:column;gap:14px;scroll-behavior:smooth}
+.ag-msg{display:flex;gap:10px;font-size:13.5px;line-height:1.6}
+.ag-msg-av{width:24px;height:24px;border-radius:7px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;flex:none;margin-top:2px}
+.ag-msg-av.bad{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+.ag-msg-av svg{width:13px;height:13px}
+.ag-msg-tx{flex:1;min-width:0;color:var(--ink);white-space:pre-wrap;overflow-wrap:break-word}
+.ag-msg-tx.ag-err{color:var(--bad)}
+.ag-msg.user{justify-content:flex-end}
+.ag-msg.user .ag-msg-tx{flex:none;max-width:86%;background:var(--panel2);border:1px solid var(--line);border-radius:14px 14px 4px 14px;padding:9px 13px}
+
+.ag-tools{margin-left:34px;border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}
+.ag-tools-h{display:flex;align-items:center;gap:8px;padding:7px 11px;font-size:11.5px;color:var(--mut);border-bottom:1px solid var(--line)}
+.ag-spin{width:12px;height:12px;border:2px solid var(--line2);border-top-color:var(--accent);border-radius:50%;animation:ag-spin .8s linear infinite;flex:none}
+@keyframes ag-spin{to{transform:rotate(360deg)}}
+.ag-tools ul{list-style:none;margin:0;padding:6px 0}
+.ag-tools li{display:flex;align-items:center;gap:9px;padding:5px 11px;font-size:12px;color:var(--ink2)}
+.ag-tool-st{width:13px;height:13px;border-radius:50%;border:2px solid var(--line2);border-top-color:var(--accent);animation:ag-spin .8s linear infinite;flex:none}
+.ag-tools li.ok .ag-tool-st,.ag-tools li.bad .ag-tool-st{animation:none;border:none}
+.ag-tools li.ok .ag-tool-st{background:var(--ok)}
+.ag-tools li.bad .ag-tool-st{background:var(--bad)}
+.ag-tool-n{margin-left:auto;color:var(--mut);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%}
+
+.ag-card{margin-left:34px;border:1px solid var(--line2);border-radius:12px;background:var(--panel);overflow:hidden}
+.ag-card-h{display:flex;align-items:center;gap:9px;padding:10px 12px;border-bottom:1px solid var(--line);font-weight:600;font-size:13px}
+.ag-card-h svg{color:var(--accent);width:15px;height:15px}
+.ag-card-h .badge{margin-left:auto}
+.ag-badge-acc{background:var(--accent-soft);color:var(--accent)}
+.ag-badge-ok{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok)}
+.ag-card ul{list-style:none;margin:0;padding:6px 0;max-height:220px;overflow:auto}
+.ag-card li{display:flex;gap:10px;align-items:flex-start;padding:7px 12px;font-size:12.5px;color:var(--ink2)}
+.ag-card-k{color:var(--accent);background:var(--accent-soft);border-radius:5px;padding:2px 6px;flex:none;margin-top:1px;font-size:11px}
+.ag-card-v{color:var(--ink)}
+.ag-card-summary{padding:0 12px 10px;font-size:12.5px;color:var(--ink2)}
+.ag-card-f{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--line);background:var(--bg2);flex-wrap:wrap}
+.ag-card-reason{font-size:11.5px;color:var(--mut)}
+
+.ag-stop{margin-left:34px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px dashed var(--line2);border-radius:10px;background:var(--bg2);padding:9px 12px;font-size:12.5px;color:var(--ink2)}
+.ag-stop svg{width:14px;height:14px;color:var(--mut);flex:none}
+.ag-stop-tx{flex:1;min-width:0}
+
+.ag-plan{margin-left:34px;border:1px solid var(--line2);border-radius:12px;background:var(--panel);overflow:hidden}
+.ag-plan-h{display:flex;align-items:center;gap:8px;padding:9px 12px 7px;font-weight:600;font-size:13px}
+.ag-plan-h svg{width:15px;height:15px;color:var(--accent)}
+.ag-plan-n{margin-left:auto;font-size:11.5px;font-weight:500;color:var(--mut);font-variant-numeric:tabular-nums}
+.ag-plan-bar{height:3px;margin:0 12px 6px;background:var(--line);border-radius:2px;overflow:hidden}
+.ag-plan-bar i{display:block;height:100%;background:var(--ok);transition:width var(--t)}
+.ag-plan ol{list-style:none;margin:0;padding:2px 0 8px;max-height:280px;overflow:auto}
+.ag-plan-i{display:flex;gap:9px;align-items:flex-start;padding:5px 12px;font-size:12.5px;color:var(--ink)}
+.ag-plan-st{width:14px;height:14px;border-radius:50%;border:2px solid var(--line2);flex:none;margin-top:2px;position:relative}
+.ag-plan-i.in_progress .ag-plan-st{border-color:var(--accent);border-top-color:transparent;animation:ag-spin 1s linear infinite}
+.ag-plan-i.done .ag-plan-st{border-color:var(--ok);background:var(--ok)}
+.ag-plan-i.done .ag-plan-st::after{content:"";position:absolute;left:3px;top:0;width:4px;height:7px;border:solid var(--on-accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.ag-plan-i.blocked .ag-plan-st{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 18%,transparent)}
+.ag-plan-i.skipped .ag-plan-st{border-style:dashed}
+.ag-plan-i.done .ag-plan-t,.ag-plan-i.skipped .ag-plan-t{color:var(--ink2)}
+.ag-plan-t{flex:1;min-width:0;overflow-wrap:anywhere}
+.ag-plan-t small{display:block;font-size:11.5px;color:var(--mut);margin-top:1px}
+.ag-q{margin-left:34px;border:1px solid var(--accent);border-radius:12px;background:var(--accent-soft);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.ag-q-h{display:flex;align-items:center;gap:7px;font-size:11.5px;font-weight:600;color:var(--accent);letter-spacing:.02em}
+.ag-q-h svg{width:14px;height:14px}
+.ag-q p{margin:0;font-size:13.5px;color:var(--ink);white-space:pre-wrap}
+.ag-q-opts{display:flex;flex-wrap:wrap;gap:6px}
+.ag-q-hint{font-size:11.5px}
+@media (prefers-reduced-motion:reduce){.ag-plan-i.in_progress .ag-plan-st{animation:none}}
+
+.ag-ctx{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 8px;flex:none}
+.ag-ctx .ctx{display:flex;align-items:center;gap:5px;font-family:var(--mono);font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:6px;padding:2px 7px}
+.ag-ctx .ctx svg{width:11px;height:11px}
+
+.ag-pop{position:absolute;top:44px;right:12px;width:300px;background:var(--panel);border:1px solid var(--line2);border-radius:12px;box-shadow:var(--shadow);z-index:20;overflow:hidden}
+.ag-pop h4{margin:0;padding:10px 12px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);border-bottom:1px solid var(--line)}
+.ag-pop ul{list-style:none;margin:0;padding:6px 0}
+.ag-pop li{display:flex;align-items:center;gap:9px;padding:5px 12px;font-size:12.5px}
+.ag-pop-dot{width:8px;height:8px;border-radius:50%;flex:none}
+.ag-pop li.ok .ag-pop-dot{background:var(--ok)}
+.ag-pop li.no .ag-pop-dot{background:var(--bad)}
+.ag-pop li.no{color:var(--mut);text-decoration:line-through}
+.ag-pop-ft{padding:9px 12px;border-top:1px solid var(--line);font-size:12px;color:var(--ink2)}
+
+.ag-comp{margin:0 14px 10px;background:var(--panel);border:1px solid var(--line2);border-radius:14px;padding:10px 10px 8px;transition:border-color var(--t),box-shadow var(--t);flex:none}
+.ag-comp:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.ag-comp textarea{width:100%;border:none;background:none;resize:none;outline:none;font-size:13.5px;line-height:1.55;min-height:44px;max-height:140px;padding:2px 4px;display:block;color:var(--ink);font-family:inherit}
+.ag-comp-row{display:flex;align-items:center;gap:6px;margin-top:6px}
+.ag-model{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ink2);border:1px solid var(--line);border-radius:7px;padding:4px 8px}
+.ag-send{width:32px;height:32px;border-radius:9px;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;flex:none;border:none}
+.ag-send:disabled{opacity:.35;cursor:default}
+.ag-hint{padding:0 14px 12px;font-size:11px;color:var(--mut);display:flex;justify-content:space-between;flex:none}
+
+.ag-fab{position:fixed;right:22px;bottom:22px;display:flex;align-items:center;gap:8px;background:var(--accent);color:var(--on-accent);font-weight:700;border-radius:999px;padding:11px 16px;box-shadow:0 18px 40px -14px var(--accent);z-index:30;border:none}
+
+@media (max-width:1280px){ .ag{flex-basis:360px;width:360px} }
+@media (max-width:820px){
+  .ag{position:fixed;right:0;top:56px;bottom:0;width:100vw;z-index:45;border-left:none}
+  .ag.closed{width:0}
+}
+
+/* ============================================================
+   WebX Agent — full-page workspace (/agent, Phase 8 Milestone 3).
+   Reuses .ag-* rules above for the conversation itself (.ag-body etc.
+   aren't reused directly — .agw-msgs stands in for that region so it can
+   flex inside the workspace's own grid instead of a fixed-width column).
+   ============================================================ */
+.agw-tabs{margin-bottom:0}
+.agw-body{display:grid;grid-template-columns:240px 1fr 280px;gap:16px;height:calc(100vh - 190px);min-height:420px}
+
+.agw-threads{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);display:flex;flex-direction:column;overflow:hidden;padding:10px}
+.agw-new{width:100%;justify-content:center;margin-bottom:8px}
+.agw-thread-list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:4px}
+.agw-thread{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;padding:8px 10px;border-radius:9px;background:none;border:1px solid transparent;position:relative;transition:background var(--t)}
+.agw-thread:hover{background:var(--panel2)}
+.agw-thread.on{background:var(--accent-soft);border-color:transparent}
+.agw-thread.on .agw-thread-t{color:var(--accent)}
+.agw-thread-t{font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;padding-right:22px}
+.agw-thread-m{font-size:10.5px;color:var(--mut)}
+.agw-thread-del{position:absolute;right:6px;top:8px;width:20px;height:20px;border-radius:6px;display:grid;place-items:center;color:var(--mut);opacity:0;background:none;border:none;transition:opacity var(--t)}
+.agw-thread-del svg{width:12px;height:12px}
+.agw-thread:hover .agw-thread-del{opacity:1}
+.agw-thread-del:hover{background:var(--panel);color:var(--bad)}
+
+.agw-conv{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);display:flex;flex-direction:column;overflow:hidden}
+.agw-msgs{flex:1;min-height:0;overflow:auto;padding:20px 22px 10px;display:flex;flex-direction:column;gap:16px;scroll-behavior:smooth}
+.agw-conv .ag-comp{margin:0 16px 10px}
+.agw-conv .ag-hint{padding:0 16px 14px}
+
+.agw-side{display:flex;flex-direction:column;gap:14px;overflow:auto}
+.agw-side-block{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px 14px}
+.agw-side-h{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin-bottom:8px}
+@media (max-width:1180px){ .agw-body{grid-template-columns:220px 1fr} .agw-side{display:none} }
+@media (max-width:860px){ .agw-body{grid-template-columns:1fr;height:auto} .agw-threads{max-height:220px} .agw-conv{min-height:520px} }
+
+/* Agent background jobs (components/agent/jobs/*, JobsIndicator.tsx) */
+.agj{display:flex;flex-direction:column;gap:16px;min-width:0}
+.agj-note{font-size:12px;color:var(--mut);margin:0}
+.agj-note.warn{color:var(--warn)}
+.agj-lead{margin:-6px 0 14px}
+.agj-err{font-size:12.5px;color:var(--bad);margin:0}
+.agj-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.agj-cell-sm{font-size:12px}
+.agj-off{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.agj-off p{margin:0}
+
+.agj-tpls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.agj-tpl{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0;text-align:left;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg2);color:var(--ink);transition:border-color var(--t),background var(--t)}
+.agj-tpl:hover:not(:disabled){border-color:var(--line2);background:var(--panel2)}
+.agj-tpl.on{border-color:var(--accent);background:var(--accent-soft)}
+.agj-tpl:disabled{opacity:.55;cursor:not-allowed}
+.agj-tpl svg{width:17px;height:17px;color:var(--accent)}
+.agj-tpl b{font-size:13.5px;font-weight:650}
+.agj-tpl span{font-size:12px;line-height:1.45;color:var(--ink2)}
+.agj-tpl:focus-visible,.agj-chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.agj-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.agj-form .full{grid-column:1/-1}
+.agj-field{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12px;font-weight:600;color:var(--ink2)}
+.agj-check{flex-direction:row;align-items:center;gap:8px;align-self:end;min-height:34px;font-weight:500}
+.agj-check input:disabled+span{opacity:.55}
+.agj-in{width:100%;min-height:34px;padding:6px 10px;border-radius:8px;border:1px solid var(--line2);background:var(--bg2);color:var(--ink);font:inherit;font-size:13px;font-weight:400}
+textarea.agj-in{resize:vertical;line-height:1.5}
+.agj-in:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.agj-chips{display:flex;flex-wrap:wrap;gap:6px}
+.agj-chip{padding:4px 11px;border-radius:999px;border:1px solid var(--line2);background:none;color:var(--ink2);font-size:12.5px;font-weight:500;transition:all var(--t)}
+.agj-chip:hover{border-color:var(--mut)}
+.agj-chip.on{background:var(--accent-soft);border-color:transparent;color:var(--accent)}
+.agj-prev{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px dashed var(--line2);border-radius:10px;background:var(--bg2);font-size:12.5px;color:var(--ink2)}
+.agj-prev-h{font-size:13px;font-weight:650;color:var(--ink)}
+.agj-prev ul{margin:0;padding-left:18px;max-height:200px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.agj-prev small{color:var(--mut)}
+.agj-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+.agj-actions>.agj-note,.agj-actions>.agj-err{margin-right:auto}
+
+.agj-st{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.agj-st i{width:7px;height:7px;border-radius:50%;background:currentColor}
+.agj-st.run{color:var(--accent);background:var(--accent-soft)}
+.agj-st.run i{animation:agj-pulse 1.4s ease-in-out infinite}
+.agj-st.wait{color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent)}
+.agj-st.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,transparent)}
+.agj-st.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 13%,transparent)}
+.agj-st.mute{color:var(--mut);background:var(--sunk)}
+@keyframes agj-pulse{50%{opacity:.3}}
+.agj-prog{display:flex;align-items:center;gap:8px;min-width:120px}
+.agj-prog-bar{flex:1;height:4px;border-radius:2px;background:var(--line);overflow:hidden}
+.agj-prog-bar i{display:block;height:100%;background:var(--ok);transition:width var(--t)}
+.agj-prog span{font-size:11.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+.agj-row-t{display:flex;flex-direction:column;gap:2px;min-width:0}
+.agj-row-t a{color:var(--ink);font-weight:600;text-decoration:none}
+.agj-row-t a:hover{text-decoration:underline}
+.agj-row-t small{font-size:11.5px;color:var(--mut)}
+
+.agj-back{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--ink2);text-decoration:none}
+.agj-back:hover{color:var(--ink)}
+.agj-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px 20px;flex-wrap:wrap}
+.agj-head-t{min-width:0;flex:1 1 320px}
+.agj-head h2{margin:0 0 6px;font-size:18px;font-weight:700;text-wrap:balance;overflow-wrap:anywhere}
+.agj-meta{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--mut)}
+.agj-banner{margin:0;padding:10px 14px;border-radius:10px;font-size:13px;color:var(--ink)}
+.agj-banner small{display:block;margin-top:4px;color:var(--ink2);font-size:12px;white-space:pre-wrap}
+.agj-banner.warn{background:color-mix(in srgb,var(--warn) 12%,transparent)}
+.agj-banner.bad{background:color-mix(in srgb,var(--bad) 12%,transparent)}
+.btn.agj-danger{color:var(--bad)}
+.agj-detail{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:16px;align-items:start}
+.agj-main{display:flex;flex-direction:column;gap:16px;min-width:0}
+.agj-side{position:sticky;top:16px}
+.agj-dl{margin:0;display:flex;flex-direction:column;gap:10px}
+.agj-dl div{display:flex;justify-content:space-between;gap:12px;font-size:12.5px}
+.agj-dl dt{color:var(--mut)}
+.agj-dl dd{margin:0;color:var(--ink);font-variant-numeric:tabular-nums;text-align:right}
+.agj-plan{margin-left:0}
+.agj-plan ol{max-height:440px}
+.agj-q{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--accent);border-radius:12px;background:var(--accent-soft)}
+.agj-q p{margin:0;font-size:13.5px;color:var(--ink);white-space:pre-wrap}
+.agj-q-row{display:flex;gap:8px}
+.agj-q-row .agj-in{flex:1;background:var(--panel)}
+.agj-report{white-space:pre-wrap;font-size:13px;line-height:1.55;color:var(--ink);margin-bottom:12px}
+.agj-tbl td{vertical-align:top}
+.agj-findings{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px}
+.agj-sev{display:inline-block;min-width:54px;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.agj-sev.high{color:var(--bad)}
+.agj-sev.medium{color:var(--warn)}
+.agj-sev.low{color:var(--mut)}
+.agj-bad{color:var(--bad)}
+.agj-sub{margin:14px 0 6px}
+.agj-written{margin:0;padding:0;list-style:none;display:flex;flex-direction:column}
+.agj-written li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+.agj-written li:last-child{border-bottom:none}
+.agj-tl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;max-height:560px;overflow:auto}
+.agj-ev{display:grid;grid-template-columns:64px 10px minmax(0,1fr);gap:10px;padding:5px 0;font-size:12.5px;line-height:1.5;color:var(--ink2)}
+.agj-ev time{font-family:var(--mono);font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
+.agj-ev-dot{width:8px;height:8px;margin-top:6px;border-radius:50%;background:var(--line2)}
+.agj-ev.ok .agj-ev-dot{background:var(--ok)}
+.agj-ev.bad .agj-ev-dot{background:var(--bad)}
+.agj-ev.note .agj-ev-dot{background:var(--warn)}
+.agj-ev.text{color:var(--ink)}
+.agj-ev.text .agj-ev-dot{background:var(--accent)}
+.agj-ev-tx{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.agj-ev-tx code{font-family:var(--mono);font-size:11.5px;color:var(--ink)}
+
+.agj-ind{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 11px;border-radius:10px;border:1px solid var(--line2);color:var(--ink);font-size:12.5px;font-weight:600;text-decoration:none;transition:background var(--t)}
+.agj-ind:hover{background:var(--panel)}
+.agj-ind i{width:8px;height:8px;border-radius:50%;background:var(--accent);animation:agj-pulse 1.8s ease-in-out infinite}
+.agj-ind.wait i{background:var(--warn);animation:none}
+.agj-ind.bad i{background:var(--bad);animation:none}
+.agj-ind b{font-variant-numeric:tabular-nums}
+
+.agj-form-top{margin-top:0;padding-top:0;border-top:none}
+.agj-seg{align-self:flex-start}
+.agj-time{display:flex;align-items:center;gap:6px}
+.agj-time .agj-in{width:auto;min-width:64px}
+.agj-row-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.agj-sch-note{display:block;max-width:220px;margin-top:4px;font-size:11.5px;line-height:1.4;color:var(--mut)}
+
+@media (prefers-reduced-motion:reduce){ .agj-st.run i,.agj-ind i{animation:none} }
+@media (max-width:1180px){ .agj-tpls{grid-template-columns:repeat(2,minmax(0,1fr))} .agj-detail{grid-template-columns:1fr} .agj-side{position:static} }
+@media (max-width:720px){ .agj-tpls,.agj-form{grid-template-columns:1fr} .agj-ind span{display:none} .agj-ev{grid-template-columns:56px 10px minmax(0,1fr)} }
+
+/* Agent settings (AgentSettings.tsx) */
+.as-level{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer;transition:border-color var(--t)}
+/* .on toggled from AgentSettings.tsx's own selection state, not :has() —
+   see app/globals.css's own note elsewhere in this file about this
+   environment's flex-basis var() quirk; kept to a plain class toggle for
+   the same reason, not because :has() itself is unsupported here. */
+.as-level.on{border-color:var(--accent);background:var(--accent-soft)}
+.as-level input{margin-top:3px}
+.as-level span{display:flex;flex-direction:column;gap:2px}
+.as-level b{font-size:13px}
+.as-level small{color:var(--mut);font-size:11.5px}
+.as-level--off{opacity:.55;cursor:not-allowed}
+/* DatasetTable (no-code dataset editor) */
+.ds-grid{border-collapse:collapse;font-size:12.5px;min-width:100%}
+.ds-grid th,.ds-grid td{border-bottom:1px solid var(--line);padding:3px;vertical-align:top}
+.ds-grid th{background:var(--sunk);min-width:150px}
+.ds-grid th input,.ds-grid th select{margin-bottom:3px;font-size:12px;padding:4px 6px}
+.ds-grid td input{border:1px solid transparent;background:transparent;padding:4px 6px;font-size:12.5px;width:100%}
+.ds-grid td input:focus{border-color:var(--line2);background:var(--panel)}
+.ds-x{background:none;border:none;color:var(--mut);font-size:16px;cursor:pointer;padding:0 6px}
+.ds-x:hover{color:#e5484d}

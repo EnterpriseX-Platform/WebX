@@ -1,0 +1,30 @@
+[package]
+name = "webx-read-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Read-only WebX content engine for public-site builds (serves a Strapi snapshot)"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+axum = "0.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+# preserve_order: answers keep Strapi's own key order, so builds come out byte-identical
+serde_json = { version = "1", features = ["preserve_order"] }
+tower-http = { version = "0.5", features = ["fs"] }
+# the engine's own durable store (docs/target-architecture.md, track R2): SQLite (bundled, no system SQLite needed), or
+# Postgres in production (decision D3), through one API, src/db.rs (the same file as webx-control's)
+sqlx = { version = "=0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "sqlite"] }
+# R3 write API: random ids and tokens, token hashes
+sha2 = "0.10"
+getrandom = "0.2"
+# R3/C4: who is acting, from webx-control's signed engine token (src/acting.rs): the same crates and versions as webx-control's,
+# which signs it (webx-control/Cargo.lock)
+ed25519-dalek = "=2.2.0"
+base64 = "=0.22.1"
+ureq = { version = "=2.12.1", default-features = false, features = ["tls", "json"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+
+[profile.release]
+opt-level = 3
+strip = true

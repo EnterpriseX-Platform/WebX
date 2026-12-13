@@ -1,0 +1,64 @@
+{
+  "kind": "collectionType",
+  "collectionName": "banners",
+  "info": {
+    "singularName": "banner",
+    "pluralName": "banners",
+    "displayName": "Banner",
+    "description": "แบนเนอร์ไฮไลต์ประชาสัมพันธ์ (carousel หน้าแรก)"
+  },
+  "options": {
+    "draftAndPublish": true
+  },
+  "pluginOptions": {
+    "i18n": {
+      "localized": true
+    }
+  },
+  "attributes": {
+    "tenant": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::tenant.tenant",
+      "pluginOptions": { "i18n": { "localized": false } }
+    },
+    "label": {
+      "type": "string",
+      "pluginOptions": { "i18n": { "localized": true } }
+    },
+    "image": {
+      "type": "media",
+      "multiple": false,
+      "required": false,
+      "allowedTypes": ["images"],
+      "pluginOptions": { "i18n": { "localized": false } }
+    },
+    "url": {
+      "type": "string",
+      "default": "#",
+      "pluginOptions": { "i18n": { "localized": false } }
+    },
+    "order": {
+      "type": "integer",
+      "default": 0,
+      "pluginOptions": { "i18n": { "localized": false } }
+    },
+    "active": {
+      "type": "boolean",
+      "default": true,
+      "pluginOptions": { "i18n": { "localized": false } }
+    },
+    "clicks": {
+      "type": "integer",
+      "default": 0,
+      "description": "จำนวนการคลิก",
+      "pluginOptions": { "i18n": { "localized": false } }
+    },
+    "impressions": {
+      "type": "integer",
+      "default": 0,
+      "description": "จำนวนการแสดงผล",
+      "pluginOptions": { "i18n": { "localized": false } }
+    }
+  }
+}

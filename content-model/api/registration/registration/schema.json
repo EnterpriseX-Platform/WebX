@@ -1,0 +1,50 @@
+{
+  "kind": "collectionType",
+  "collectionName": "registrations",
+  "info": {
+    "singularName": "registration",
+    "pluralName": "registrations",
+    "displayName": "Registration",
+    "description": "คำขอลงทะเบียนผู้ใช้งานระบบ (ไม่เก็บรหัสผ่าน)"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "tenant": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::tenant.tenant"
+    },
+    "username": {
+      "type": "string",
+      "unique": true
+    },
+    "utype": {
+      "type": "string"
+    },
+    "email": {
+      "type": "string"
+    },
+    "firstname": {
+      "type": "string"
+    },
+    "lastname": {
+      "type": "string"
+    },
+    "nidMasked": {
+      "type": "string"
+    },
+    "phone": {
+      "type": "string"
+    },
+    "verified": {
+      "type": "boolean",
+      "default": false
+    },
+    "extra": {
+      "type": "json",
+      "description": "ฟิลด์เพิ่มเติมที่ผู้ดูแลกำหนดเอง (custom fields)"
+    }
+  }
+}
