@@ -4,42 +4,14 @@
 // saveMfaRequirement/mfaEnforcementStatus) — this component only ever shows
 // up for a genuine workspace administrator (not someone acting under a
 // custom role), same rule the save call itself enforces server-side.
-import { useEffect, useState } from "react";
+// What it does is in security/useMfaRequirement.ts; this file draws it.
 import Icon from "./Icon";
-import { useLang } from "./LangProvider";
-
-type Settings = { mfaRequired: boolean; mfaRequiredAt: string | null; graceDays: number; isAdmin: boolean; ssoEnabled: boolean };
+import { useMfaRequirement } from "./security/useMfaRequirement";
 
 export default function MfaRequirement() {
-  const { t, lang } = useLang();
-  const [s, setS] = useState<Settings | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-
-  useEffect(() => {
-    fetch("/api/cms/security").then((r) => (r.ok ? r.json() : null)).then(setS).catch(() => setS(null));
-  }, []);
-
-  async function toggle() {
-    if (!s) return;
-    const next = !s.mfaRequired;
-    setBusy(true); setErr("");
-    try {
-      const r = await fetch("/api/cms/security", {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mfaRequired: next }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) { setErr(j.error || "Save failed"); setBusy(false); return; }
-      setS((cur) => (cur ? { ...cur, mfaRequired: next, mfaRequiredAt: next ? (cur.mfaRequiredAt || new Date().toISOString()) : cur.mfaRequiredAt } : cur));
-    } catch { setErr("Cannot reach the backend."); }
-    setBusy(false);
-  }
+  const { t, s, busy, err, toggle, deadline } = useMfaRequirement();
 
   if (!s || !s.isAdmin) return null;
-
-  const deadline = s.mfaRequiredAt
-    ? new Date(Date.parse(s.mfaRequiredAt) + s.graceDays * 86_400_000).toLocaleDateString(lang === "th" ? "th-TH" : "en-GB", { dateStyle: "medium" })
-    : "";
 
   return (
     <div className="panel" style={{ marginBottom: 16 }} data-testid="mfa-requirement">

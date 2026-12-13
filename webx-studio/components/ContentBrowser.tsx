@@ -2,6 +2,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import Icon from "./Icon";
 import EntryEditor from "@edition/EntryEditor";
+import ExportCsv from "@edition/ExportCsv";
 import { useLang } from "./LangProvider";
 import { useTenant } from "./TenantProvider";
 import { planLimit } from "@/lib/plans";
@@ -171,6 +172,13 @@ export default function ContentBrowser() {
         </div>
         <div className="vh-act">
           <button className="btn btn--g" onClick={() => uid && loadEntries(uid, opts)}>{t("c.refresh")}</button>
+          <ExportCsv
+            disabled={!uid || loadingRows || entries.length === 0}
+            source={{
+              kind: "content", uid, label: current?.name ?? "",
+              query: { sort: "updatedAt:DESC", status, q: q.trim() || undefined, filter: tenantKey ? [{ field: "tenant.key", op: "eq", value: tenantKey }] : undefined },
+            }}
+          />
           <button className="btn btn--p" onClick={createNew} disabled={!uid || creating}><Icon name="plus" />{creating ? t("c.creating") : t("c.new")}</button>
         </div>
       </div>

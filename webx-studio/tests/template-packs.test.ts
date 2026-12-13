@@ -3,6 +3,8 @@
 // Community edition carries none), and nothing below depends on it.
 import { before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 import communityPacks from "../components/community/templatePacks";
 import { BUILT_IN_TEMPLATE, TEMPLATE_PACKS, builtInText, packOf, previewPathOf, type TemplatePack } from "../lib/templatePack";
@@ -91,6 +93,18 @@ describe("a template pack and the block catalogue", () => {
     const comps = catalog.typesFor(BUILT_IN_TEMPLATE).map((t: any) => t.comp);
     assert.ok(comps.includes("block.hero"));
     assert.deepEqual(comps.filter((c: string) => c.includes(".") && !c.startsWith("block.")), []);
+  });
+
+  // A page of the built-in template is stored as the builder holds it (toWire changes nothing: "leaves standard blocks as
+  // they are", above), in the page model's `blocks`. So a type that model lacks cannot be saved, and the list must not
+  // offer one. The four shared types were in it once: they name no template, as the built-in template's own types do.
+  it("offers the built-in template nothing the page model cannot store", () => {
+    const model = JSON.parse(fs.readFileSync(path.join(__dirname, "../../content-model/api/page/page/schema.json"), "utf8"));
+    const stored: string[] = model.attributes.blocks.components;
+    assert.ok(stored.includes("block.hero"), "the page model's block list was not read");
+    const comps = catalog.typesFor(BUILT_IN_TEMPLATE).map((t: any) => t.comp);
+    assert.deepEqual(comps.filter((c: string) => !stored.includes(c)), []);
+    for (const shared of catalog.GENERIC_TYPES) assert.equal(comps.includes(shared.comp), false, shared.comp);
   });
 
   it("finds a pack's block type by name, labelled in both languages", () => {

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLang } from "../../LangProvider";
 import { useAgent } from "../AgentProvider";
-import TemplateLauncher from "./TemplateLauncher";
+import TemplateLauncher from "@edition/TemplateLauncher";
 import { fmtWhen, isActiveJob, JOBS_CHANGED, ProgressBar, readError, StatusPill, type JobRow } from "./common";
 
 export default function JobsView({ onOpenSettings }: { onOpenSettings?: () => void }) {

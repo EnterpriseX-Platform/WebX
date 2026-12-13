@@ -384,6 +384,7 @@ describe("page-building tools (lib/agent/tools.ts) — Phase 8 follow-up", () =>
     const comps = (r.data as any[]).map((t) => t.comp);
     assert.ok(comps.includes("block.hero"), "gov-portal's own block.hero should be listed");
     assert.deepEqual(comps.filter((c: string) => c.includes(".") && !c.startsWith("block.")), [], "another template's own types should not leak in");
+    assert.deepEqual(comps.filter((c: string) => !c.startsWith("block.")), [], "the shared types are for a template's own dialect: a page of the built-in template cannot store them");
   });
   // What a template pack adds to a dialect is in tests/template-packs.test.ts; this is a dialect with no pack.
   test("list_block_types gives a template's own dialect the shared vocabulary, and none of the built-in template's types", async () => {

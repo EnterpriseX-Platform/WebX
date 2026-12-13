@@ -1,98 +1,16 @@
 "use client";
-import { useEffect, useState } from "react";
 import Icon from "./Icon";
-import { useLang } from "./LangProvider";
 import MfaRequirement from "./MfaRequirement";
+import { useSecurity } from "./security/useSecurity";
 
 const lbl: any = { display: "block", fontSize: 12, color: "var(--muted)", margin: "10px 0 4px" };
 
-type Step = "loading" | "off" | "enrolling" | "recovery" | "on";
-
+// What it does is in security/useSecurity.ts; this file draws it.
 export default function Security({ onEnabled }: { onEnabled?: () => void } = {}) {
-  const { t, lang } = useLang();
-  const [step, setStep] = useState<Step>("loading");
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [secret, setSecret] = useState("");
-  const [otpauth, setOtpauth] = useState("");
-  const [code, setCode] = useState("");
-  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
-  const [disablePassword, setDisablePassword] = useState("");
-  // C4 step 7: a person signed in through webx-control keeps their second factor there, and switches it off with a code, never a password
-  const [viaControl, setViaControl] = useState(false);
-  const [copied, setCopied] = useState(false);
-  // Reminder when this workspace requires MFA and the caller hasn't enabled
-  // it yet — same governance.ts call the app layout uses to decide whether
-  // to block. Only fetched when relevant: an already-on account skips it
-  // entirely (see the effect below).
-  const [required, setRequired] = useState<{ deadline: string | null; overdue: boolean } | null>(null);
-
-  async function loadStatus() {
-    try {
-      const r = await fetch("/api/cms/mfa/status");
-      const j = await r.json().catch(() => ({}));
-      // an answer that is not one (signed out, the sign-in service down) is not "off" (C4 step 7 review)
-      if (!r.ok) { setErr(j.error || "Cannot read your second factor's state just now."); return; }
-      setStep(j.enabled ? "on" : "off");
-      setViaControl(j.via === "control");
-      if (!j.enabled) {
-        const rr = await fetch("/api/cms/security/status").then((res) => (res.ok ? res.json() : null)).catch(() => null);
-        if (rr?.required) setRequired({ deadline: rr.deadline, overdue: rr.overdue });
-      }
-    } catch { setStep("off"); }
-  }
-  useEffect(() => { loadStatus(); }, []);
-
-  async function startEnroll() {
-    setBusy(true); setErr("");
-    try {
-      const r = await fetch("/api/cms/mfa/start", { method: "POST" });
-      const j = await r.json();
-      if (!r.ok) { setErr(j.error || "Could not start enrollment"); setBusy(false); return; }
-      setSecret(j.secret); setOtpauth(j.otpauthUri); setStep("enrolling");
-    } catch { setErr("Cannot reach the server"); }
-    setBusy(false);
-  }
-
-  async function confirmEnroll(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true); setErr("");
-    try {
-      const r = await fetch("/api/cms/mfa/confirm", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
-      });
-      const j = await r.json();
-      if (!r.ok) { setErr(j.error || "Incorrect code"); setBusy(false); return; }
-      setRecoveryCodes(j.recoveryCodes); setStep("recovery"); setCode(""); setRequired(null);
-      // MFA is already active server-side at this point (confirmMfaEnrollment
-      // already ran) — but onEnabled fires only once the user acknowledges
-      // the recovery codes (the "Done" button below), not here: a blocking
-      // caller (Shell.tsx) unmounts this component the instant it fires, which
-      // would yank the once-only recovery-codes screen away before it's seen.
-    } catch { setErr("Cannot reach the server"); }
-    setBusy(false);
-  }
-
-  async function disable(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true); setErr("");
-    try {
-      const r = await fetch("/api/cms/mfa/disable", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(viaControl ? { code: disablePassword } : { password: disablePassword }),
-      });
-      const j = await r.json();
-      if (!r.ok) { setErr(j.error || "Could not disable"); setBusy(false); return; }
-      setDisablePassword(""); setStep("off");
-      // webx-control ended the person's other sessions and, where the workspace requires a factor, may have ended this one too
-      if (viaControl) window.location.reload();
-    } catch { setErr("Cannot reach the server"); }
-    setBusy(false);
-  }
-
-  function copySecret() {
-    navigator.clipboard?.writeText(secret).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
-  }
+  const {
+    t, lang, step, err, busy, secret, otpauth, code, setCode, recoveryCodes, disablePassword, setDisablePassword,
+    viaControl, copied, required, startEnroll, confirmEnroll, disable, copySecret, cancelEnroll, finish,
+  } = useSecurity(onEnabled);
 
   return (
     <>
@@ -151,7 +69,7 @@ export default function Security({ onEnabled }: { onEnabled?: () => void } = {})
             <input className="rv-assignee" style={{ width: "100%" }} inputMode="numeric" autoFocus required data-testid="mfa-code-input"
               value={code} onChange={(e) => setCode(e.target.value)} placeholder="000000" />
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 16 }}>
-              <button type="button" className="btn btn--g" onClick={() => setStep("off")} disabled={busy}>{t("e.cancel")}</button>
+              <button type="button" className="btn btn--g" onClick={cancelEnroll} disabled={busy}>{t("e.cancel")}</button>
               <button type="submit" className="btn btn--p" disabled={busy} data-testid="mfa-confirm">{busy ? t("sec.verifying") : t("sec.confirm")}</button>
             </div>
           </form>
@@ -173,7 +91,7 @@ export default function Security({ onEnabled }: { onEnabled?: () => void } = {})
             <span className="dot" />{t("sec.recoveryWarn")}
           </div>
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
-            <button className="btn btn--p" onClick={() => { setStep("on"); onEnabled?.(); if (viaControl) window.location.reload(); }} data-testid="mfa-recovery-done">{t("u.done")}</button>
+            <button className="btn btn--p" onClick={finish} data-testid="mfa-recovery-done">{t("u.done")}</button>
           </div>
         </div>
       )}

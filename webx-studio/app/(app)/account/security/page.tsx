@@ -1,2 +1,2 @@
-import Security from "@/components/Security";
+import Security from "@edition/Security";
 export default function Page() { return <Security />; }

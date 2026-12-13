@@ -1,0 +1,114 @@
+# Builds and tests each snapshot of this repository from a clean checkout on Linux.
+# Nothing is cached: every run installs from the lock files alone.
+# The jobs can read the repository and nothing else. No secret is used, and each action is pinned to a commit.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  studio:
+    name: Studio
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      # Studio's sign-in tests run against the real control plane, and are skipped when its program is missing.
+      # So it is built first, and the test step stops if it is not there.
+      - name: Build the control plane for the sign-in tests
+        working-directory: webx-control
+        run: cargo build --release --locked
+      - working-directory: webx-studio
+        run: npm ci
+      - working-directory: webx-studio
+        run: npx tsc --noEmit -p tsconfig.json
+      - working-directory: webx-studio
+        env:
+          WEBX_CONTROL_BIN: ${{ github.workspace }}/webx-control/target/release/webx-control
+        run: |
+          test -x "$WEBX_CONTROL_BIN"
+          npm test
+      - working-directory: webx-studio
+        run: npm run build
+
+  strapi:
+    name: Strapi engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+          package-manager-cache: false
+      - working-directory: strapi-cms
+        run: npm ci
+      - working-directory: strapi-cms
+        run: npx tsc --noEmit
+      - working-directory: strapi-cms
+        run: npm test
+      - working-directory: strapi-cms
+        run: npm run build
+
+  control:
+    name: Control plane
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustc --version && cargo --version
+      - working-directory: webx-control
+        run: cargo test --locked
+
+  engine:
+    name: Rust engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustc --version && cargo --version
+      - working-directory: rust-engine
+        run: cargo test --locked
+
+  agent:
+    name: Agent worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustc --version && cargo --version
+      - working-directory: webx-agent
+        run: cargo test --locked
+
+  content-model:
+    name: Content model
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+          package-manager-cache: false
+      - run: node content-model/sync.mjs check

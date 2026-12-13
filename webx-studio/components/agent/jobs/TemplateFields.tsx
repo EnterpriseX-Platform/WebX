@@ -23,6 +23,12 @@ export const LEVEL_RANK: Record<AgentLevel, number> = { off: 0, read: 1, suggest
 const MAX_CHOICES: Record<"bulk_translate" | "audit_all", number[]> = { bulk_translate: [10, 25, 50, 100, 200], audit_all: [25, 50, 100, 250, 500] };
 export const defaultMax = (k: TemplateKey) => (k === "audit_all" ? 100 : 50);
 
+/** The template an address asks for, when it is one and the workspace's autonomy level allows it; otherwise none. */
+export function launchTemplate(asked: string | null | undefined, level: AgentLevel): TemplateKey | "" {
+  const meta = TEMPLATE_META.find((m) => m.key === asked);
+  return meta && LEVEL_RANK[level] >= LEVEL_RANK[meta.level] ? meta.key : "";
+}
+
 export type FieldValues = {
   contentTypes: string[];
   contentType: string;
@@ -41,6 +47,9 @@ export type FieldValues = {
 export const emptyFields = (): FieldValues => ({
   contentTypes: [], contentType: "", perType: 1, brief: "", submit: false, targetLocale: "en", q: "", updatedSince: "", sinceLastRun: false, max: 50, goal: "",
 });
+
+/** The fields of a job about to be started from `key`, or empty ones while none is chosen. */
+export const startFields = (key: TemplateKey | ""): FieldValues => (key ? { ...emptyFields(), max: defaultMax(key) } : emptyFields());
 
 /** Form values from saved parameters (a schedule being edited). */
 export function fieldsFromParams(key: TemplateKey, p: Record<string, any> | null | undefined): FieldValues {

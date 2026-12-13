@@ -142,10 +142,11 @@ export const BLOCK_CATEGORIES = [
   { key: "live", labelKey: "vb.cat.live" },
   { key: "data", labelKey: "vb.cat.data" },
   { key: "promo", labelKey: "vb.cat.promo" },
-  // The vocabulary every dialect shares shows first, then each template's own types.
+  // The types every template with a dialect of its own shares show first, then each template's own types. The
+  // built-in template's list holds none of either (typesFor below), so its palette draws neither heading.
   { key: "wp-shared", labelKey: "vb.cat.wpshared" },
   // One flat category for each template that has block types of its own — unlike
-  // the built-in template's 23, there's no live-data/promo distinction worth a
+  // the built-in template's types, there's no live-data/promo distinction worth a
   // separate section for.
   ...TEMPLATE_PACKS.filter((p) => p.types?.length).map((p) => ({ key: p.id, labelKey: p.categoryLabel || "vb.cat.wpshared" })),
 ];
@@ -179,11 +180,16 @@ export type BlockTypeMeta = {
 export const metaOf = (c: string) => ALL_TYPES.find((t) => t.comp === c) as BlockTypeMeta | undefined;
 
 /**
- * The block types offered to a page in a dialect (blockDialect.ts): the dialect's own and the shared ones. The shared
- * ones name no template, so the built-in template's list has them as well, as it always has.
+ * The block types offered to a page in a dialect (blockDialect.ts). A shared type (`generic`) goes to every dialect but
+ * the built-in one. Any other type goes to its own template's dialect, which is the built-in one when it names none.
+ *
+ * The built-in template's list is the standard "block.*" types and nothing else, because a page on it is stored as it
+ * is built (blockDialect.ts's toWire changes nothing) in the page model's `blocks`, which takes "block.*" components
+ * only. The shared types name no template either, and this list once held them for that reason: a page with one could
+ * not be saved. tests/template-packs.test.ts holds the list to the page model.
  */
 export const typesFor = (dialect: string) =>
-  ALL_TYPES.filter((ty: any) => (ty.tpl || BUILT_IN_TEMPLATE) === dialect || (ty.generic && dialect !== BUILT_IN_TEMPLATE));
+  ALL_TYPES.filter((ty: any) => (ty.generic ? dialect !== BUILT_IN_TEMPLATE : (ty.tpl || BUILT_IN_TEMPLATE) === dialect));
 
 /** Whether the builder shows a field: one marked `packOnly` only to a workspace on a template whose pack names it. */
 export const fieldShown = (field: ItemField, comp: string, template: string, block: any): boolean =>

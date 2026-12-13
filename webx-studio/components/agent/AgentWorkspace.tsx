@@ -14,6 +14,7 @@ import { useAgent } from "./AgentProvider";
 import { LEVEL_KEY, REASON_KEY, CapabilitiesPopover, MessageList, Composer } from "./shared";
 import AgentSettings from "./AgentSettings";
 import JobDetail from "@edition/JobDetail";
+import StartJob from "@edition/StartJob";
 import JobsView from "./jobs/JobsView";
 import SchedulesView from "./jobs/SchedulesView";
 
@@ -125,7 +126,8 @@ function RunSidebar({ t }: { t: (k: string) => string }) {
   );
 }
 
-export default function AgentWorkspace({ view = "chat", jobId }: { view?: View; jobId?: string }) {
+// `jobId` opens one job; `startJob` opens the page for starting one, with the template the address names (if any) chosen.
+export default function AgentWorkspace({ view = "chat", jobId, startJob }: { view?: View; jobId?: string; startJob?: { template?: string } }) {
   const { t, lang } = useLang();
   const agent = useAgent();
   const router = useRouter();
@@ -136,7 +138,7 @@ export default function AgentWorkspace({ view = "chat", jobId }: { view?: View; 
 
   // Chat, Jobs and Schedules are routes (a job's page has its own URL); Settings is a tab on any of them.
   function openTab(next: Tab) {
-    if (next === "settings" || (next === view && !(next === "jobs" && jobId))) {
+    if (next === "settings" || (next === view && !(next === "jobs" && (jobId || startJob)))) {
       setTab(next);
       return;
     }
@@ -173,7 +175,9 @@ export default function AgentWorkspace({ view = "chat", jobId }: { view?: View; 
           {policy.reason === "not_granted" && <button className="btn btn--g btn-sm" onClick={() => setTab("settings")}>{t("aw.tabSettings")}</button>}
         </div>
       ) : tab === "jobs" ? (
-        jobId ? <JobDetail id={jobId} /> : <JobsView onOpenSettings={() => setTab("settings")} />
+        jobId ? <JobDetail id={jobId} /> : startJob
+          ? <StartJob key={startJob.template ?? ""} template={startJob.template} onOpenSettings={() => setTab("settings")} />
+          : <JobsView onOpenSettings={() => setTab("settings")} />
       ) : tab === "schedules" ? (
         <SchedulesView onOpenSettings={() => setTab("settings")} />
       ) : (

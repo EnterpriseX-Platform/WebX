@@ -1,11 +1,13 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
 import Icon from "./Icon";
+import ExportCsv from "@edition/ExportCsv";
 import { useLang } from "./LangProvider";
 import { cms, CmsError } from "@/lib/cms";
+import { AUDIT_LOG_UID } from "./export/source";
 
 type Log = { id: number; action?: string; contentType?: string; entryId?: string; adminEmail?: string; tenantKey?: string; at?: string; actor?: string; targetRef?: string; createdAt?: string };
-const AL_UID = "api::audit-log.audit-log";
+const AL_UID = AUDIT_LOG_UID;
 const shortType = (c?: string) => (c || "").replace(/^(api|webx)::/, "").replace(/\.[^.]+$/, "");
 // webx-control's own rows (C4: sign-in, sessions, people, second factors): what ends or refuses access is a warning, a sign-in
 // or a second factor turned on is good, an account made or linked is new
@@ -60,6 +62,10 @@ export default function AuditLog() {
             {actions.map((a) => <option key={a} value={a}>{t("al.a_" + a)}</option>)}
           </select>
           <button className="btn btn--g" onClick={load}><Icon name="undo" />{t("al.refresh")}</button>
+          <ExportCsv
+            disabled={loading || !!err || shown.length === 0}
+            source={{ kind: "audit", uid: AL_UID, label: "", query: { sort: "createdAt:DESC", filter: filter ? [{ field: "action", op: "eq", value: filter }] : undefined } }}
+          />
         </div>
       </div>
 
