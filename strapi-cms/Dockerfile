@@ -1,6 +1,7 @@
 # Strapi 5 CMS — build admin + compile, run in production. Debian slim so native
 # deps (better-sqlite3 / sharp) build reliably; prod uses Postgres via DATABASE_*.
-FROM node:20-slim AS build
+# Node 24: the e-mail provider (@strapi/provider-email-nodemailer 5.66) asks for 22 or later, and Strapi's package.json allows up to 24.
+FROM node:24-slim AS build
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 build-essential && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json* ./
@@ -9,7 +10,7 @@ COPY . .
 ENV NODE_ENV=production
 RUN npm run build
 
-FROM node:20-slim AS run
+FROM node:24-slim AS run
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=1337
 # carry the fully-built app (dist/build/admin + native node_modules), owned
