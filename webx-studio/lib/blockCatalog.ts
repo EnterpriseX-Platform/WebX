@@ -180,16 +180,43 @@ export type BlockTypeMeta = {
 export const metaOf = (c: string) => ALL_TYPES.find((t) => t.comp === c) as BlockTypeMeta | undefined;
 
 /**
- * The block types offered to a page in a dialect (blockDialect.ts). A shared type (`generic`) goes to every dialect but
- * the built-in one. Any other type goes to its own template's dialect, which is the built-in one when it names none.
+ * The page kinds that take only some block types, by the content type that stores them. Each list is what that type's
+ * model takes in `blocks` (content-model/api/…/schema.json). A landing is the one such kind today: its model lists fewer
+ * components than the page model's. A kind that is not here takes whatever its dialect offers.
+ *
+ * Strapi does not refuse a block outside a model's list. It stores the block and then leaves it out of every read, so
+ * the block is gone when the page is opened again and never reaches the published page. That is why the builder and
+ * the assistant go by these lists and do not leave it to the engine. tests/template-packs.test.ts holds each list to
+ * its model, both ways.
+ */
+export const PAGE_KIND_BLOCKS: Record<string, readonly string[]> = {
+  "api::landing.landing": [
+    "block.hero", "block.richtext", "block.image", "block.cta-banner", "block.feature-grid", "block.custom", "block.embed",
+    "block.collection-list", "block.form", "block.testimonials", "block.logo-cloud", "block.spacer", "block.blockquote",
+    "block.team-grid", "block.tabs", "block.comparison",
+  ],
+};
+
+/** Whether a page of a kind (its content type's uid) takes a block type. A kind with no list takes any. */
+export const kindTakes = (uid: string | undefined, comp: string): boolean =>
+  !uid || !Object.hasOwn(PAGE_KIND_BLOCKS, uid) || PAGE_KIND_BLOCKS[uid].includes(comp);
+
+/** Whether a page of a kind takes every one of some blocks, as the builder holds them: a saved page template's, say. */
+export const kindTakesAll = (uid: string | undefined, blocks: any[] | undefined): boolean =>
+  (blocks || []).every((b) => kindTakes(uid, String(b?.__component || "")));
+
+/**
+ * The block types offered to a page in a dialect (blockDialect.ts), and of a kind when `uid` names one. A shared type
+ * (`generic`) goes to every dialect but the built-in one. Any other type goes to its own template's dialect, which is the
+ * built-in one when it names none. A kind that takes only some block types (PAGE_KIND_BLOCKS) gets only those.
  *
  * The built-in template's list is the standard "block.*" types and nothing else, because a page on it is stored as it
  * is built (blockDialect.ts's toWire changes nothing) in the page model's `blocks`, which takes "block.*" components
  * only. The shared types name no template either, and this list once held them for that reason: a page with one could
  * not be saved. tests/template-packs.test.ts holds the list to the page model.
  */
-export const typesFor = (dialect: string) =>
-  ALL_TYPES.filter((ty: any) => (ty.generic ? dialect !== BUILT_IN_TEMPLATE : (ty.tpl || BUILT_IN_TEMPLATE) === dialect));
+export const typesFor = (dialect: string, uid?: string) =>
+  ALL_TYPES.filter((ty: any) => (ty.generic ? dialect !== BUILT_IN_TEMPLATE : (ty.tpl || BUILT_IN_TEMPLATE) === dialect) && kindTakes(uid, ty.comp));
 
 /** Whether the builder shows a field: one marked `packOnly` only to a workspace on a template whose pack names it. */
 export const fieldShown = (field: ItemField, comp: string, template: string, block: any): boolean =>

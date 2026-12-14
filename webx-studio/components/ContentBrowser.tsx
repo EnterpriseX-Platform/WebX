@@ -1,8 +1,10 @@
 "use client";
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import Icon from "./Icon";
 import EntryEditor from "@edition/EntryEditor";
 import ExportCsv from "@edition/ExportCsv";
+import BulkActions from "@edition/BulkActions";
+import { pageAfterChange } from "./bulk/source";
 import { useLang } from "./LangProvider";
 import { useTenant } from "./TenantProvider";
 import { planLimit } from "@/lib/plans";
@@ -22,6 +24,11 @@ function fmtDate(s?: string): string {
   if (!s) return "—";
   try { return new Date(s).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }); }
   catch { return "—"; }
+}
+
+/** What the list shows as published: its badge says so, and so does the choice of rows to act on. */
+function isLive(e: Entry): boolean {
+  return e.status === "published" || Boolean(e.publishedAt);
 }
 
 export default function ContentBrowser() {
@@ -80,7 +87,8 @@ export default function ContentBrowser() {
   // against exactly that: only the most recently STARTED request is allowed
   // to commit its result.
   const reqId = useRef(0);
-  const loadEntries = useCallback(async (u: string, opts: { status: Status; q: string; page: number; tenantKey: string }) => {
+  // It answers with how many rows the page holds and how many pages there are now, or null when the result was dropped or the read failed.
+  const loadEntries = useCallback(async (u: string, opts: { status: Status; q: string; page: number; tenantKey: string }): Promise<{ shown: number; pageCount: number } | null> => {
     const id = ++reqId.current;
     setLoadingRows(true);
     try {
@@ -89,12 +97,14 @@ export default function ContentBrowser() {
         page: opts.page, pageSize: 25, sort: "updatedAt:DESC",
         status: opts.status, q: opts.q.trim() || undefined, filter,
       });
-      if (id !== reqId.current) return; // a newer request has since started — discard this stale result
+      if (id !== reqId.current) return null; // a newer request has since started — discard this stale result
       setEntries(data);
       setTotal(t);
       setPageCount(pc);
+      return { shown: data.length, pageCount: pc };
     } catch {
       if (id === reqId.current) setEntries([]);
+      return null;
     } finally {
       if (id === reqId.current) setLoadingRows(false);
     }
@@ -114,6 +124,18 @@ export default function ContentBrowser() {
   }, [uid, status, page, currentKey, tenantUids]);
 
   const current = types.find((x) => x.uid === uid);
+  // the rows as the selection door needs them, in the order the table shows them
+  const bulkRows = useMemo(
+    () => entries.map((e) => ({ id: String(e.documentId ?? e.id), title: titleOf(e), locale: typeof e.locale === "string" ? e.locale : undefined, published: isLive(e) })),
+    [entries],
+  );
+  // After an action on several entries the list is read again. The rows it changed may have left the list (a draft that was published is
+  // not in the Draft list any more), so a page that is left empty gives way to the last one that has rows, not a page past the end.
+  async function reloadAfterChange() {
+    const read = await loadEntries(uid, opts);
+    const back = read ? pageAfterChange(opts.page, read.shown, read.pageCount) : opts.page;
+    if (back !== opts.page) setPage(back);
+  }
 
   // create a blank entry (fill required scalar fields) then open it in the editor
   async function createNew() {
@@ -211,37 +233,42 @@ export default function ContentBrowser() {
               </div>
             </div>
 
-            <div className="panel" style={{ padding: "8px 0", minHeight: 200 }}>
-              {loadingRows && <div className="muted" style={{ padding: 20 }}>{t("c.loadingRows")}</div>}
-              {!loadingRows && entries.length === 0 && <div className="muted" style={{ padding: 24, textAlign: "center" }}>{t("c.noEntries")}</div>}
-              {!loadingRows && entries.length > 0 && (
-                <>
-                  <table className="tbl">
-                    <thead><tr><th>{t("c.colTitle")}</th><th>{t("c.colStatus")}</th><th>{t("c.colLocale")}</th><th>{t("c.colUpdated")}</th></tr></thead>
-                    <tbody>
-                      {entries.map((e) => (
-                        <tr className="row" key={e.documentId ?? e.id}
-                          onClick={() => setEditing({ docId: String(e.documentId ?? e.id), locale: e.locale })}>
-                          <td><b>{titleOf(e)}</b></td>
-                          <td>{(e.status === "published" || e.publishedAt)
-                            ? <span className="badge b-ok"><span className="dot" />{t("c.published")}</span>
-                            : <span className="badge b-mut"><span className="dot" />{t("c.draft")}</span>}</td>
-                          <td className="mono" style={{ fontSize: 12 }}>{e.locale ?? "—"}</td>
-                          <td>{fmtDate(e.updatedAt)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {pageCount > 1 && (
-                    <div className="pager">
-                      <span className="pinfo">{t("c.page")} {page} / {pageCount}</span>
-                      <button disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{t("c.prev")}</button>
-                      <button disabled={page >= pageCount} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>{t("c.next")}</button>
-                    </div>
+            <BulkActions uid={uid} rows={bulkRows} loading={loadingRows} covered={Boolean(editing && current)} onChanged={reloadAfterChange}>
+              {(bulk) => (
+                <div className="panel" style={{ padding: "8px 0", minHeight: 200 }}>
+                  {loadingRows && <div className="muted" style={{ padding: 20 }}>{t("c.loadingRows")}</div>}
+                  {!loadingRows && entries.length === 0 && <div className="muted" style={{ padding: 24, textAlign: "center" }}>{t("c.noEntries")}</div>}
+                  {!loadingRows && entries.length > 0 && (
+                    <>
+                      <table className="tbl">
+                        <thead><tr>{bulk.head}<th>{t("c.colTitle")}</th><th>{t("c.colStatus")}</th><th>{t("c.colLocale")}</th><th>{t("c.colUpdated")}</th></tr></thead>
+                        <tbody>
+                          {entries.map((e, i) => (
+                            <tr className="row" key={e.documentId ?? e.id}
+                              onClick={() => setEditing({ docId: String(e.documentId ?? e.id), locale: e.locale })}>
+                              {bulk.cell(bulkRows[i])}
+                              <td><b>{titleOf(e)}</b></td>
+                              <td>{isLive(e)
+                                ? <span className="badge b-ok"><span className="dot" />{t("c.published")}</span>
+                                : <span className="badge b-mut"><span className="dot" />{t("c.draft")}</span>}</td>
+                              <td className="mono" style={{ fontSize: 12 }}>{e.locale ?? "—"}</td>
+                              <td>{fmtDate(e.updatedAt)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {pageCount > 1 && (
+                        <div className="pager">
+                          <span className="pinfo">{t("c.page")} {page} / {pageCount}</span>
+                          <button disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{t("c.prev")}</button>
+                          <button disabled={page >= pageCount} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>{t("c.next")}</button>
+                        </div>
+                      )}
+                    </>
                   )}
-                </>
+                </div>
               )}
-            </div>
+            </BulkActions>
           </div>
         </div>
       )}

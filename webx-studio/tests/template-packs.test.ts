@@ -159,6 +159,56 @@ describe("a template pack and the block catalogue", () => {
   });
 });
 
+// A landing's model takes fewer block types than a page's. Strapi does not refuse a block outside a model's list: it stores
+// the block and then leaves it out of every read, so after a save that went through the block is on no page. So the
+// catalogue names what such a kind takes (PAGE_KIND_BLOCKS), and the builder's palette and the assistant go by it.
+describe("a page's kind and the block catalogue", () => {
+  const LANDING = "api::landing.landing";
+  const PAGE = "api::page.page";
+  // what a content type's model takes in `blocks`: "api::landing.landing" is content-model/api/landing/landing
+  const modelBlocks = (uid: string): string[] => {
+    const [, api, type] = /^api::([a-z0-9-]+)\.([a-z0-9-]+)$/.exec(uid) || [];
+    assert.ok(api && type, uid + " is not a content type of the model");
+    const model = JSON.parse(fs.readFileSync(path.join(__dirname, "../../content-model/api", api, type, "schema.json"), "utf8"));
+    return model.attributes.blocks.components;
+  };
+
+  it("lists for each such kind what its model takes, no more and no less", () => {
+    assert.ok(catalog.PAGE_KIND_BLOCKS[LANDING], "a landing is such a kind");
+    for (const [uid, list] of Object.entries(catalog.PAGE_KIND_BLOCKS)) assert.deepEqual([...list].sort(), [...modelBlocks(uid)].sort(), uid);
+  });
+
+  it("offers a landing nothing its model cannot store, and a page what it was offered before", () => {
+    const stored = modelBlocks(LANDING);
+    const comps = catalog.typesFor(BUILT_IN_TEMPLATE, LANDING).map((t: any) => t.comp);
+    assert.ok(comps.includes("block.hero"));
+    assert.deepEqual(comps.filter((c: string) => !stored.includes(c)), []);
+    for (const pageOnly of ["block.stat-row", "block.faq"]) {
+      assert.equal(comps.includes(pageOnly), false, pageOnly);
+      assert.ok(catalog.typesFor(BUILT_IN_TEMPLATE, PAGE).some((t: any) => t.comp === pageOnly), pageOnly + " is still offered to a page");
+    }
+    for (const dialect of [BUILT_IN_TEMPLATE, "sample"]) {
+      for (const uid of [PAGE, "wp:page", undefined]) assert.deepEqual(catalog.typesFor(dialect, uid), catalog.typesFor(dialect), `${dialect} on ${uid}`);
+    }
+  });
+
+  it("takes any block on a kind that has no list of its own", () => {
+    assert.equal(catalog.kindTakes(LANDING, "block.stat-row"), false);
+    assert.equal(catalog.kindTakes(LANDING, "block.custom"), true, "a workspace's own block types are in the landing's model");
+    for (const uid of [PAGE, "wp:page", undefined, "", "constructor", "toString"]) assert.equal(catalog.kindTakes(uid, "block.stat-row"), true, String(uid));
+  });
+
+  it("offers a landing a saved page template only when it keeps every block of it", () => {
+    const kept = [{ __component: "block.hero" }, { __component: "block.custom", typeKey: "x" }];
+    const dropped = [{ __component: "block.hero" }, { __component: "block.stat-row" }];
+    assert.equal(catalog.kindTakesAll(LANDING, kept), true);
+    assert.equal(catalog.kindTakesAll(LANDING, dropped), false);
+    assert.equal(catalog.kindTakesAll(PAGE, dropped), true);
+    assert.equal(catalog.kindTakesAll(LANDING, []), true);
+    assert.equal(catalog.kindTakesAll(LANDING, undefined), true);
+  });
+});
+
 describe("a template pack and the preview", () => {
   it("previews a template on its own route, in the page's language where there is one", () => {
     assert.equal(previewPathOf("sample", "en"), "/en/sample/preview");

@@ -6,6 +6,9 @@ accounts, workspaces and the audit trail; each workspace has its own content eng
 This repository is the Community edition. It is published as snapshots: each commit is one release of the
 whole tree and carries no development history.
 
+To propose a change or report a problem, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a vulnerability, see
+[SECURITY.md](SECURITY.md).
+
 ## What is here
 
 | Folder | What it is |

@@ -14,8 +14,8 @@ import { randomUUID } from "node:crypto";
 import { governed, listGovernableContentTypes, getContentTypeSchema } from "@/lib/cms/governance";
 import { CmsError } from "@/lib/cms/types";
 import { structured } from "@/lib/llm";
-import { toBuilder, toWire, type Dialect } from "@/lib/blockDialect";
-import { metaOf, typesFor } from "@/lib/blockCatalog";
+import { toBuilder, toWire, builderType, isTemplateDialect, type Dialect } from "@/lib/blockDialect";
+import { metaOf, typesFor, kindTakes, type BlockTypeMeta } from "@/lib/blockCatalog";
 import { auditEntry } from "./auditRules";
 import { untrustedBlock } from "./prompts";
 import { validateArgs } from "./validateArgs";
@@ -28,8 +28,17 @@ const PAGE_VERSION_UID = "api::page-version.page-version";
 // every cross-cutting concern lives directly in governance.ts rather than a
 // separate module reaching into its internals; this one small set is
 // data, not a governance decision, so a local copy here is the right call,
-// not an exception to that rule).
-const PAGE_UIDS = new Set(["api::page.page", "api::landing.landing", "wp:page"]);
+// not an exception to that rule), each with its fields that hold blocks.
+// `blocks` is the page itself. A landing's `variantBlocks` is its B version
+// and a WordPress page's `blocks_en` its English one, and a block there is
+// drawn like any other. tests/agent-tools.test.ts holds the lists to the
+// models: a field of a page that can hold blocks and is missing here fails.
+const PAGE_BLOCK_FIELDS: Record<string, readonly string[]> = {
+  "api::page.page": ["blocks"],
+  "api::landing.landing": ["blocks", "variantBlocks"],
+  "wp:page": ["blocks", "blocks_en"],
+};
+const PAGE_UIDS = new Set(Object.keys(PAGE_BLOCK_FIELDS));
 // block.embed is a real, deliberate escape hatch for a HUMAN editor (raw
 // HTML/CSS/JS, gated by governance.ts's own embedCode custom-role
 // permission) — never for the agent, regardless of the calling human's own
@@ -73,18 +82,87 @@ function assertSafeBlockContent(v: any): void {
   if (Array.isArray(v)) { v.forEach(assertSafeBlockContent); return; }
   if (v && typeof v === "object") { for (const vv of Object.values(v)) assertSafeBlockContent(vv); }
 }
+/** What a block's type is held to before the agent may put it on a page, whichever tool writes it: not one the agent is
+ * denied, one the catalog knows, and one the page can store.
+ *
+ * `uid` is the page's content type. A landing takes fewer block types than a
+ * page (blockCatalog.ts's PAGE_KIND_BLOCKS), and the refusal has to be here:
+ * Strapi stores a block outside a model's list and then leaves it out of
+ * every read, so the write would report success for a block on no page. */
+function assertBlockType(uid: string, comp: string): BlockTypeMeta {
+  if (BLOCK_TYPE_DENY.test(comp)) throw new CmsError(`Block type "${comp}" is not available to the agent.`, 403);
+  const meta = metaOf(comp);
+  if (!meta) throw new CmsError(`Unknown block type "${comp}". Call list_block_types first.`, 400);
+  if (!kindTakes(uid, comp)) throw new CmsError(`"${comp}" blocks cannot be stored on ${uid}. Call list_block_types with uid "${uid}" for the block types it takes.`, 400);
+  return meta;
+}
 /** Builds one full block object from a model-supplied {comp, fields} pair —
  * validated against the real catalog and merged onto that type's own `def`
  * template (same shape VisualBuilder.tsx's own add()/addAt() construct),
  * rather than trusting the model to hand-assemble a byte-perfect block. */
-function buildBlock(comp: string, fields: Record<string, any>): Record<string, any> {
-  if (BLOCK_TYPE_DENY.test(comp)) throw new CmsError(`Block type "${comp}" is not available to the agent.`, 403);
-  const meta = metaOf(comp);
-  if (!meta) throw new CmsError(`Unknown block type "${comp}". Call list_block_types first.`, 400);
+function buildBlock(uid: string, comp: string, fields: Record<string, any>): Record<string, any> {
+  const meta = assertBlockType(uid, comp);
   if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new CmsError("fields must be an object", 400);
   const block = { __component: comp, ...JSON.parse(JSON.stringify(meta.def || {})), ...fields };
+  // `fields` goes on last, so a field named like the type would replace it after the checks above: `__component` as
+  // the Builder and Strapi read it, `type` as a template's dialect stores it (blockDialect.ts's toWire lets a `type`
+  // among the fields win). A richtext block came out as block.embed that way. No block type has a field of either
+  // name (tests/agent-tools.test.ts holds the catalog to that), so nothing real is refused.
+  if (block.__component !== comp) throw new CmsError(`fields cannot change the block's type: leave "__component" out, or give "${comp}".`, 400);
+  if (Object.hasOwn(block, "type")) throw new CmsError(`"type" is not a field of any block. The block's type is its comp, "${comp}".`, 400);
   assertSafeBlockContent(block);
   return block;
+}
+/** One block of a list the model wrote whole, held to what buildBlock holds a block it builds. Such a block names its
+ * own type, so every name it carries is checked: `__component`, and in a template's dialect the `type` it is stored
+ * under. Elsewhere a `type` is refused, since no block has such a field and a reader may take it for the type
+ * (governance.ts's hasEmbedBlock does). */
+function assertWrittenBlock(ctx: AgentRunContext, uid: string, b: any): void {
+  if (!b || typeof b !== "object" || Array.isArray(b)) throw new CmsError("a block must be an object.", 400);
+  const dialect = dialectOf(ctx);
+  const comps: string[] = [];
+  for (const key of ["__component", "type"] as const) {
+    if (!Object.hasOwn(b, key)) continue;
+    const name = b[key];
+    if (typeof name !== "string" || !name) throw new CmsError(`"${key}" must name the block's type.`, 400);
+    if (key === "__component") comps.push(name);
+    else if (isTemplateDialect(dialect)) comps.push(builderType(name, dialect));
+    else throw new CmsError(`"type" is not a field of any block. A block's type is its "__component".`, 400);
+  }
+  if (!comps.length) throw new CmsError(`the block names no type. Give its "__component", a comp from list_block_types.`, 400);
+  for (const comp of comps) assertBlockType(uid, comp);
+  assertSafeBlockContent(b);
+}
+/** A page's sections are meant to go through insert_blocks/replace_block, which build each one. write_draft_fields and
+ * create_draft_entry take any field though, a page's blocks included, and pass the value on as it is. So a list of
+ * blocks written through them is held to the same checks, block by block (assertWrittenBlock), in every field of the
+ * page that holds blocks: otherwise the block the agent may not insert goes in as a field instead.
+ *
+ * Every block of the list has to pass, the ones already on the page too, because nothing here can tell which the model
+ * left as they were. A page holding a block the agent may not write (a person's Custom Code block, say) is therefore
+ * changed through the block tools, which leave the other blocks alone. */
+function assertPageBlockFields(ctx: AgentRunContext, uid: string, fields: Record<string, any>): void {
+  if (!Object.hasOwn(PAGE_BLOCK_FIELDS, uid)) return;
+  // WordPress keeps a page's blocks in ACF fields, and its adapter sends a caller's own `acf` object on as it is
+  // (lib/cms/wordpress.ts's splitAcfFields moves the named fields into one and leaves any other key alone). That
+  // object would carry `blocks` past the checks below, so the agent gives a page's fields by their own names.
+  if (uid.startsWith("wp:") && Object.hasOwn(fields, "acf")) {
+    throw new CmsError(`"acf" is not a field of a page. Give the page's fields by their own names, as get_content_type_schema lists them.`, 400);
+  }
+  for (const key of PAGE_BLOCK_FIELDS[uid]) {
+    if (!Object.hasOwn(fields, key) || fields[key] == null) continue;
+    const blocks = fields[key];
+    if (!Array.isArray(blocks)) throw new CmsError(`"${key}" must be a list of blocks.`, 400);
+    blocks.forEach((b, i) => {
+      try {
+        assertWrittenBlock(ctx, uid, b);
+      } catch (e) {
+        if (!(e instanceof CmsError)) throw e;
+        const blockTools = key === "blocks" ? " To change one block of a page and leave the others as they are, use insert_blocks, replace_block or remove_block." : "";
+        throw new CmsError(`${key}[${i}]: ${e.message}${blockTools}`, e.status);
+      }
+    });
+  }
 }
 /** translate_fields's CAND list only ever matched Page/Landing's own
  * `title` — everything else a Visual Builder page actually says lives
@@ -277,7 +355,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "write_draft_fields",
     mode: "draft",
-    description: "Write field values onto an entry as a DRAFT. When an editor is already open for this exact entry, or the agent's level is \"suggest\", this returns a proposal for a human to apply instead of writing directly. On a content type with a real per-locale copy (check get_content_type_schema's `localized`), passing a `locale` this entry doesn't have yet CREATES that locale (e.g. add an English version of an existing Thai page) — call this once with at least `title` before insert_blocks can add that locale's blocks.",
+    description: "Write field values onto an entry as a DRAFT. When an editor is already open for this exact entry, or the agent's level is \"suggest\", this returns a proposal for a human to apply instead of writing directly. On a content type with a real per-locale copy (check get_content_type_schema's `localized`), passing a `locale` this entry doesn't have yet CREATES that locale (e.g. add an English version of an existing Thai page) — call this once with at least `title` before insert_blocks can add that locale's blocks. A page's sections go through insert_blocks, replace_block and remove_block: a list of blocks written here as a field is held to the same rules, every block of it.",
     parameters: {
       type: "object", additionalProperties: false, required: ["uid", "id", "fields"],
       properties: { uid: { type: "string" }, id: { type: "string" }, locale: { type: "string" }, fields: { type: "object" } },
@@ -285,6 +363,7 @@ const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       assertContentTypeAllowed(ctx, args.uid);
       if (!args.fields || typeof args.fields !== "object" || Array.isArray(args.fields)) throw new CmsError("fields must be an object", 400);
+      assertPageBlockFields(ctx, args.uid, args.fields);
       const proposal: AgentProposal = {
         id: randomUUID(), kind: "fields", target: { uid: args.uid, id: args.id, locale: args.locale },
         title: "Field changes", fields: args.fields,
@@ -297,7 +376,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "create_draft_entry",
     mode: "draft",
-    description: "Create a new entry as a DRAFT (never published). For a content type you have not created in this conversation, call get_content_type_schema first. Downgrades to a proposal under the same rules as write_draft_fields.",
+    description: "Create a new entry as a DRAFT (never published). For a content type you have not created in this conversation, call get_content_type_schema first. Downgrades to a proposal under the same rules as write_draft_fields. For a page, create it first and add its sections with insert_blocks: a list of blocks given here is held to the same rules, every block of it.",
     parameters: {
       type: "object", additionalProperties: false, required: ["uid", "fields"],
       properties: { uid: { type: "string" }, fields: { type: "object" } },
@@ -305,6 +384,7 @@ const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       assertContentTypeAllowed(ctx, args.uid);
       if (!args.fields || typeof args.fields !== "object" || Array.isArray(args.fields)) throw new CmsError("fields must be an object", 400);
+      assertPageBlockFields(ctx, args.uid, args.fields);
       if (shouldPropose(ctx)) {
         return {
           summary: "Proposed a new draft entry",
@@ -412,12 +492,18 @@ const TOOLS: ToolDef[] = [
   {
     name: "list_block_types",
     mode: "read",
-    description: "List the page-section block types available for this workspace's own site design, each with a sample field shape. Call this before insert_blocks/replace_block if you don't already know which block types exist.",
-    parameters: { type: "object", properties: {}, additionalProperties: false },
-    async run(ctx) {
-      const types = typesFor(ctx.dialect);
+    description: "List the page-section block types available for this workspace's own site design, each with a sample field shape. Pass the page's content type as `uid`: a landing takes fewer block types than a page, and the list then holds only the ones that page can store. Without `uid` the list is for the page open in the editor, when there is one. Call this before insert_blocks/replace_block if you don't already know which block types exist.",
+    parameters: {
+      type: "object", additionalProperties: false,
+      properties: { uid: { type: "string", description: "The page's content type, exactly as list_content_types returned it." } },
+    },
+    async run(ctx, args) {
+      if (args.uid !== undefined) { assertContentTypeAllowed(ctx, args.uid); assertPageUid(args.uid); }
+      // The page's kind: the one named, else the open page's. The builder's palette narrows by it the same way.
+      const uid: string | undefined = args.uid ?? (ctx.ref.kind === "page" ? ctx.ref.uid : undefined);
+      const types = typesFor(ctx.dialect, uid);
       const data = types.map((ty: any) => ({ comp: ty.comp, category: ty.cat, sampleFields: ty.def }));
-      return { summary: `${data.length} block type(s) for "${ctx.dialect}"`, data };
+      return { summary: `${data.length} block type(s) for "${ctx.dialect}"` + (uid ? ` on ${uid}` : ""), data };
     },
   },
   {
@@ -444,7 +530,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "insert_blocks",
     mode: "draft",
-    description: "Insert one or more new blocks (sections) into a page at a given position. Provide each block's type (from list_block_types) and field values — fields you don't set get that type's own sensible defaults. When an editor is already open for this exact page, this returns a proposal for a human to apply instead of writing directly. `locale` must already exist for this page (write_draft_fields creates a new locale; this tool never does) — it fails with \"Page not found\" otherwise.",
+    description: "Insert one or more new blocks (sections) into a page at a given position. Provide each block's type (from list_block_types, called with this page's uid) and field values — fields you don't set get that type's own sensible defaults. When an editor is already open for this exact page, this returns a proposal for a human to apply instead of writing directly. `locale` must already exist for this page (write_draft_fields creates a new locale; this tool never does) — it fails with \"Page not found\" otherwise.",
     parameters: {
       type: "object", additionalProperties: false, required: ["uid", "id", "at", "blocks"],
       properties: {
@@ -459,7 +545,7 @@ const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       assertContentTypeAllowed(ctx, args.uid);
       assertPageUid(args.uid);
-      const newBlocks = args.blocks.map((b: any) => buildBlock(b.comp, b.fields || {}));
+      const newBlocks = args.blocks.map((b: any) => buildBlock(args.uid, b.comp, b.fields || {}));
       if (shouldPropose(ctx)) {
         return {
           summary: `Proposed inserting ${newBlocks.length} block(s) at position ${args.at}`,
@@ -479,7 +565,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "replace_block",
     mode: "draft",
-    description: "Replace one existing block on a page (by its index from get_page_blocks) with a new block.",
+    description: "Replace one existing block on a page (by its index from get_page_blocks) with a new block, of a type list_block_types gives for this page's uid.",
     parameters: {
       type: "object", additionalProperties: false, required: ["uid", "id", "index", "comp"],
       properties: { uid: { type: "string" }, id: { type: "string" }, locale: { type: "string" }, index: { type: "integer", minimum: 0 }, comp: { type: "string" }, fields: { type: "object" } },
@@ -487,7 +573,7 @@ const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       assertContentTypeAllowed(ctx, args.uid);
       assertPageUid(args.uid);
-      const newBlock = buildBlock(args.comp, args.fields || {});
+      const newBlock = buildBlock(args.uid, args.comp, args.fields || {});
       if (shouldPropose(ctx)) {
         return {
           summary: `Proposed replacing block ${args.index}`,

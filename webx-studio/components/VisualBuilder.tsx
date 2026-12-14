@@ -18,7 +18,7 @@ import { cms, CmsError, type ContentTypeInfo } from "@/lib/cms";
 import { sanitizeCmsHtml } from "@/lib/sanitize";
 import { FORM_FIELD_DEFS } from "@/lib/formFieldDefs";
 import { toBuilder, toWire, dialectOf, firstTemplateDialect, type Dialect } from "@/lib/blockDialect";
-import { BLOCK_CATEGORIES, TEMPLATE_BLOCKS, metaOf, typesFor, fieldShown } from "@/lib/blockCatalog";
+import { BLOCK_CATEGORIES, TEMPLATE_BLOCKS, metaOf, typesFor, kindTakesAll, fieldShown } from "@/lib/blockCatalog";
 import { BUILT_IN_TEMPLATE, packOf, previewPathOf } from "@/lib/templatePack";
 import { useAgentOptional, useAgent } from "./agent/AgentProvider";
 import { useAgentContext } from "./agent/useAgentContext";
@@ -1270,8 +1270,15 @@ export default function VisualBuilder() {
   // filtered out at this one point, so the three render sites below (the
   // insert-between popup, the search results, and the categorized grid)
   // never need their own template check.
+  //
+  // The page's kind narrows it too: a landing's model takes fewer block types
+  // than a page's (blockCatalog.ts's PAGE_KIND_BLOCKS), and Strapi drops a
+  // block outside that list after saying the save went through. So a landing
+  // is offered only what it keeps, and of the saved page templates only those
+  // it keeps whole. A block already on the canvas is left as it is.
   const allowed = TEMPLATE_BLOCKS[publicTpl];
-  const paletteTypes = typesFor(template).filter((ty: any) => !allowed || allowed.includes(ty.comp));
+  const paletteTypes = typesFor(template, uid).filter((ty: any) => !allowed || allowed.includes(ty.comp));
+  const paletteTemplates = useMemo(() => templates.filter((tpl) => kindTakesAll(uid, tpl.blocks)), [templates, uid]);
 
   function ins(index: number) {
     return (
@@ -1286,7 +1293,7 @@ export default function VisualBuilder() {
         {insAt === index && (
           <div className="vbk-ins-pop">
             <Toolbox compact t={t} dialect={template}
-              types={paletteTypes as any} categories={BLOCK_CATEGORIES} customTypes={customTypes} templates={templates}
+              types={paletteTypes as any} categories={BLOCK_CATEGORIES} customTypes={customTypes} templates={paletteTemplates}
               onAdd={(comp) => addAt(index, comp)}
               onAddCustom={(ct) => { addCustomAt(index, ct); setInsAt(-1); }}
               onApplyTemplate={(tpl) => addTemplateAt(index, tpl)}
@@ -2069,7 +2076,7 @@ export default function VisualBuilder() {
           <aside className="vb-tbpane">
             <Toolbox t={t} dialect={template}
               types={paletteTypes as any} categories={BLOCK_CATEGORIES}
-              customTypes={customTypes} templates={templates}
+              customTypes={customTypes} templates={paletteTemplates}
               onAdd={add} onAddCustom={addCustom} onApplyTemplate={applyTemplate}
               onDragNew={setDragNew} onDragEnd={() => { setDragNew(null); setDropAt(-1); }}
               onSaveTemplate={() => (blocks.length ? setTplForm({ name: sel?.title || "", description: "" }) : setMsg({ t: t("tbx.tplempty"), ok: false }))}

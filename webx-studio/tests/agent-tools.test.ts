@@ -17,6 +17,8 @@
 // e2e agent.spec.ts (mock-LiteLLM + a real Strapi, Milestone 4) is for.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 import { levelAtLeast, type AgentRunContext, type AgentLevel } from "../lib/agent/types";
 import { availableTools, executeTool, extractBlockTranslatable, applyBlockTranslations } from "../lib/agent/tools";
@@ -24,6 +26,8 @@ import { auditEntry, THAI_ID_RE } from "../lib/agent/auditRules";
 import { systemPrompt, untrustedBlock } from "../lib/agent/prompts";
 import { clampAgentLevel, lockedTenantFields } from "../lib/cms/governance";
 import { buildQuery } from "../lib/cms/strapi";
+import { wordpressFieldNames } from "../lib/cms/wordpress";
+import { ALL_TYPES, typesFor } from "../lib/blockCatalog";
 import { fakeCms } from "./harness/fakeCms";
 
 function ctx(overrides: Partial<AgentRunContext> = {}): AgentRunContext {
@@ -392,6 +396,267 @@ describe("page-building tools (lib/agent/tools.ts) — Phase 8 follow-up", () =>
     const comps = (r.data as any[]).map((t) => t.comp);
     assert.ok(comps.includes("table"), "GENERIC_TYPES' shared vocabulary should be included for a template dialect");
     assert.ok(!comps.includes("block.hero"), "gov-portal-only types should not appear for a template dialect");
+  });
+
+  // A landing's model takes fewer block types than a page's, and Strapi drops a block outside it after accepting the
+  // save. So the list is the landing's own, and a write of one of the others is refused here.
+  test("list_block_types gives a landing only the types it can store: for the uid named, else for the page open in the editor", async () => {
+    const compsOf = (r: any) => (r.data as any[]).map((t) => t.comp);
+    const onLandingOpen = { kind: "page" as const, uid: "api::landing.landing", docId: "1" };
+    const page = await executeTool(ctx({ level: "read" }), "list_block_types", JSON.stringify({ uid: "api::page.page" }));
+    const landing = await executeTool(ctx({ level: "read" }), "list_block_types", JSON.stringify({ uid: "api::landing.landing" }));
+    assert.equal(landing.ok, true);
+    assert.match(landing.summary, /on api::landing\.landing$/);
+    assert.deepEqual(compsOf(landing), typesFor("gov-portal", "api::landing.landing").map((t: any) => t.comp), "the builder's palette offers a landing the same");
+    assert.ok(compsOf(landing).includes("block.hero"));
+    for (const pageOnly of ["block.stat-row", "block.faq"]) {
+      assert.equal(compsOf(landing).includes(pageOnly), false, pageOnly);
+      assert.ok(compsOf(page).includes(pageOnly), pageOnly + " is still listed for a page");
+    }
+    const unnamed = await executeTool(ctx({ level: "read", ref: onLandingOpen }), "list_block_types", "{}");
+    assert.deepEqual(compsOf(unnamed), compsOf(landing));
+    const named = await executeTool(ctx({ level: "read", ref: onLandingOpen }), "list_block_types", JSON.stringify({ uid: "api::page.page" }));
+    assert.deepEqual(compsOf(named), compsOf(page), "the uid named counts, not the open page's");
+    const noPage = await executeTool(ctx({ level: "read" }), "list_block_types", "{}");
+    assert.deepEqual(compsOf(noPage), compsOf(page), "with no page in sight the list is the dialect's, as before");
+  });
+  test("list_block_types refuses a uid that is not a page, or one the agent may not work with", async () => {
+    const entry = await executeTool(ctx({ level: "read" }), "list_block_types", JSON.stringify({ uid: "api::article.article" }));
+    assert.equal(entry.ok, false);
+    assert.match(entry.summary, /is not a page/);
+    const barred = await executeTool(ctx({ level: "read", allowedContentTypes: ["api::page.page"] }), "list_block_types", JSON.stringify({ uid: "api::landing.landing" }));
+    assert.equal(barred.ok, false);
+    assert.match(barred.summary, /not allowed to work with api::landing\.landing/);
+  });
+  test("insert_blocks and replace_block refuse a block a landing cannot store, at every level and before any proposal or write", async () => {
+    for (const level of ["suggest", "draft", "draft_submit"] as const) {
+      const ins = await executeTool(
+        ctx({ level }), "insert_blocks",
+        JSON.stringify({ uid: "api::landing.landing", id: "1", at: 0, blocks: [{ comp: "block.hero", fields: {} }, { comp: "block.stat-row", fields: {} }] })
+      );
+      assert.equal(ins.ok, false, level);
+      assert.match(ins.summary, /"block\.stat-row" blocks cannot be stored on api::landing\.landing/, level);
+      assert.equal(ins.proposal, undefined, level);
+      const rep = await executeTool(
+        ctx({ level }), "replace_block",
+        JSON.stringify({ uid: "api::landing.landing", id: "1", index: 0, comp: "block.faq", fields: {} })
+      );
+      assert.equal(rep.ok, false, level);
+      assert.match(rep.summary, /"block\.faq" blocks cannot be stored on api::landing\.landing/, level);
+      assert.equal(rep.proposal, undefined, level);
+    }
+  });
+  // The same block written as a whole `blocks` field, which these two tools pass on as it is.
+  test("write_draft_fields and create_draft_entry refuse a `blocks` field holding a block a landing cannot store, and take one it stores", async () => {
+    const dropped = [{ __component: "block.hero", heading: "x" }, { __component: "block.stat-row", items: [] }];
+    const kept = [{ __component: "block.hero", heading: "x" }, { __component: "block.richtext", body: "<p>x</p>" }];
+    for (const level of ["suggest", "draft", "draft_submit"] as const) {
+      const write = await executeTool(ctx({ level }), "write_draft_fields", JSON.stringify({ uid: "api::landing.landing", id: "1", fields: { title: "x", blocks: dropped } }));
+      assert.equal(write.ok, false, level);
+      assert.match(write.summary, /"block\.stat-row" blocks cannot be stored on api::landing\.landing/, level);
+      assert.equal(write.proposal, undefined, level);
+      const create = await executeTool(ctx({ level }), "create_draft_entry", JSON.stringify({ uid: "api::landing.landing", fields: { title: "x", blocks: dropped } }));
+      assert.equal(create.ok, false, level);
+      assert.match(create.summary, /"block\.stat-row" blocks cannot be stored on api::landing\.landing/, level);
+      assert.equal(create.proposal, undefined, level);
+    }
+    const onLanding = await executeTool(ctx({ level: "suggest" }), "write_draft_fields", JSON.stringify({ uid: "api::landing.landing", id: "1", fields: { blocks: kept } }));
+    assert.deepEqual(onLanding.proposal!.fields, { blocks: kept });
+    const onPage = await executeTool(ctx({ level: "suggest" }), "write_draft_fields", JSON.stringify({ uid: "api::page.page", id: "1", fields: { blocks: dropped } }));
+    assert.deepEqual(onPage.proposal!.fields, { blocks: dropped }, "a page stores it");
+    const newPage = await executeTool(ctx({ level: "suggest" }), "create_draft_entry", JSON.stringify({ uid: "api::page.page", fields: { title: "x", blocks: dropped } }));
+    assert.equal(newPage.ok, true);
+  });
+
+  // insert_blocks checks the type it is given as `comp`, then lays `fields` over the block. A field named like the type
+  // replaced it after the check: a richtext block came out as block.embed, and a hero as a block a landing cannot store.
+  test("insert_blocks and replace_block refuse fields that would change the block's type after it was checked", async () => {
+    const renames = [
+      { uid: "api::page.page", comp: "block.richtext", fields: { __component: "block.embed", html: "<p>x</p>" } },
+      { uid: "api::landing.landing", comp: "block.hero", fields: { __component: "block.stat-row" } },
+      { uid: "api::page.page", comp: "block.richtext", fields: { __component: null } },
+    ];
+    for (const level of ["suggest", "draft", "draft_submit"] as const) {
+      for (const c of renames) {
+        const fc = fakeCms([]);
+        const at = `${level} ${c.uid} ${JSON.stringify(c.fields)}`;
+        const ins = await executeTool(ctx({ level, cms: fc.cms }), "insert_blocks", JSON.stringify({ uid: c.uid, id: "1", at: 0, blocks: [{ comp: c.comp, fields: c.fields }] }));
+        assert.equal(ins.ok, false, at);
+        assert.match(ins.summary, /fields cannot change the block's type/, at);
+        assert.equal(ins.proposal, undefined, at);
+        const rep = await executeTool(ctx({ level, cms: fc.cms }), "replace_block", JSON.stringify({ uid: c.uid, id: "1", index: 0, comp: c.comp, fields: c.fields }));
+        assert.equal(rep.ok, false, at);
+        assert.match(rep.summary, /fields cannot change the block's type/, at);
+        assert.equal(rep.proposal, undefined, at);
+        assert.deepEqual(fc.calls, [], "refused before any read or write: " + at);
+      }
+    }
+    // `type` is the name a template's dialect stores a block under, and blockDialect.ts's toWire lets one among the
+    // fields win. Nowhere is it a field of a block, so it is refused in the built-in dialect too.
+    for (const [dialect, comp] of [["gov-portal", "block.richtext"], ["sample-template", "table"]]) {
+      const r = await executeTool(ctx({ level: "suggest", dialect }), "insert_blocks", JSON.stringify({ uid: "wp:page", id: "1", at: 0, blocks: [{ comp, fields: { type: "embed", html: "<p>x</p>" } }] }));
+      assert.equal(r.ok, false, dialect);
+      assert.match(r.summary, /"type" is not a field of any block/, dialect);
+      assert.equal(r.proposal, undefined, dialect);
+    }
+    // the same type named again changes nothing, so a block copied from get_page_blocks still goes in
+    const same = await executeTool(ctx({ level: "suggest" }), "replace_block", JSON.stringify({ uid: "api::page.page", id: "1", index: 0, comp: "block.hero", fields: { __component: "block.hero", heading: "Kept" } }));
+    assert.equal(same.ok, true);
+    assert.equal(same.proposal!.blocks![0].__component, "block.hero");
+    assert.equal(same.proposal!.blocks![0].heading, "Kept");
+  });
+  test("no block type has a field named `__component` or `type`, so refusing those two names refuses no field of a block", () => {
+    assert.ok(ALL_TYPES.length >= 29);
+    for (const ty of ALL_TYPES as any[]) {
+      const names = [...Object.keys(ty.def || {}), ...(ty.fields || []).map((f: any) => f.k), ty.items?.key];
+      assert.deepEqual(names.filter((k) => k === "__component" || k === "type"), [], ty.comp);
+    }
+  });
+
+  // write_draft_fields and create_draft_entry pass a field on as it is, a page's blocks included. Before, the block the
+  // agent may not insert (block.embed: raw HTML, CSS and JS on a public page) went in that way, with no check at all.
+  const HERO = { __component: "block.hero", heading: "x" };
+  const PAGE_FIELD_TYPES = [
+    { uid: "api::page.page", name: "Page", attributes: { title: { type: "string" }, blocks: { type: "dynamiczone" } } },
+    { uid: "api::landing.landing", name: "Landing", attributes: { title: { type: "string" }, blocks: { type: "dynamiczone" }, variantBlocks: { type: "json" } } },
+    { uid: "wp:page", name: "Page", attributes: { title: { type: "string" }, blocks: { type: "json" }, blocks_en: { type: "json" } } },
+  ];
+  /** The fields of a page that can hold a list of blocks, by its model: a dynamic zone, and any field that takes JSON. */
+  function blockFieldsOf(uid: string): string[] {
+    if (uid.startsWith("wp:")) return wordpressFieldNames(uid)!.json;
+    const [, api, type] = /^api::([a-z-]+)\.([a-z-]+)$/.exec(uid)!;
+    const model = JSON.parse(fs.readFileSync(path.join(__dirname, "../../content-model/api", api, type, "schema.json"), "utf8"));
+    return Object.entries<any>(model.attributes).filter(([, a]) => a.type === "dynamiczone" || a.type === "json").map(([name]) => name);
+  }
+  /** Runs both field tools on a page with `fields`, at every level that offers them, and gives each result. */
+  async function writeWhole(uid: string, fields: Record<string, any>, overrides: Partial<AgentRunContext> = {}) {
+    const results: { at: string; r: Awaited<ReturnType<typeof executeTool>>; calls: unknown[] }[] = [];
+    for (const level of ["suggest", "draft", "draft_submit"] as const) {
+      for (const tool of ["write_draft_fields", "create_draft_entry"]) {
+        const fc = fakeCms(PAGE_FIELD_TYPES, { [uid]: [{ documentId: "1", title: "T" }] });
+        const args = tool === "write_draft_fields" ? { uid, id: "1", fields } : { uid, fields: { title: "New", ...fields } };
+        const r = await executeTool(ctx({ level, cms: fc.cms, ...overrides }), tool, JSON.stringify(args));
+        results.push({ at: `${tool} at ${level} on ${uid}: ${JSON.stringify(fields)}`, r, calls: fc.calls });
+      }
+    }
+    return results;
+  }
+  test("write_draft_fields and create_draft_entry check every field of a page that can hold blocks, by the page's own model", async () => {
+    for (const uid of ["api::page.page", "api::landing.landing", "wp:page"]) {
+      const fields = blockFieldsOf(uid);
+      assert.ok(fields.includes("blocks"), uid);
+      for (const field of fields) {
+        const missed = `${uid}'s "${field}" can hold a list of blocks and the agent's field tools do not check it: add it to PAGE_BLOCK_FIELDS in lib/agent/tools.ts, or leave it out of this test if it never holds blocks`;
+        for (const { at, r, calls } of await writeWhole(uid, { [field]: [HERO, { __component: "block.embed", html: "<p>x</p>" }] })) {
+          assert.equal(r.ok, false, missed + " (" + at + ")");
+          assert.ok(r.summary.startsWith(`${field}[1]: Block type "block.embed" is not available to the agent.`), r.summary);
+          assert.equal(r.proposal, undefined, at);
+          assert.deepEqual(calls, [], "refused before any read or write: " + at);
+        }
+      }
+    }
+    assert.deepEqual(blockFieldsOf("api::landing.landing").sort(), ["blocks", "variantBlocks"], "a landing's B version is a second list of blocks");
+    assert.deepEqual(blockFieldsOf("wp:page").sort(), ["blocks", "blocks_en"], "a WordPress page's English version is a second list of blocks");
+  });
+  test("write_draft_fields and create_draft_entry hold a list of blocks to what insert_blocks checks, every block of it", async () => {
+    const refused: [string, unknown, RegExp][] = [
+      ["script-like text in a field", [{ __component: "block.richtext", body: "<script>alert(1)</script>" }], /^blocks\[0\]: Block content contains disallowed script-like text\./],
+      ["script-like text below the top level", [HERO, { __component: "block.feature-grid", items: [{ title: "x", href: "javascript:alert(1)" }] }], /^blocks\[1\]: Block content contains disallowed script-like text\./],
+      ["a type the catalog does not know", [{ __component: "block.does-not-exist" }], /^blocks\[0\]: Unknown block type "block\.does-not-exist"\./],
+      ["a custom block, which insert_blocks cannot build either", [HERO, HERO, { __component: "block.custom", typeKey: "note", props: {} }], /^blocks\[2\]: Unknown block type "block\.custom"\./],
+      ["a block that names no type", [{ heading: "x" }], /^blocks\[0\]: the block names no type\./],
+      ["a type that is not text", [{ __component: 7 }], /^blocks\[0\]: "__component" must name the block's type\./],
+      ["a `type` beside the component, which a reader may take for the type", [{ __component: "block.richtext", type: "embed" }], /^blocks\[0\]: "type" is not a field of any block\./],
+      ["something that is no block", [HERO, null], /^blocks\[1\]: a block must be an object\./],
+      ["a list inside the list", [[HERO]], /^blocks\[0\]: a block must be an object\./],
+      ["text where the list goes", JSON.stringify([HERO]), /^"blocks" must be a list of blocks\.$/],
+      ["an object where the list goes", { 0: HERO }, /^"blocks" must be a list of blocks\.$/],
+    ];
+    for (const uid of ["api::page.page", "api::landing.landing", "wp:page"]) {
+      for (const [what, blocks, message] of refused) {
+        for (const { at, r, calls } of await writeWhole(uid, { blocks })) {
+          assert.equal(r.ok, false, what + ": " + at);
+          assert.match(r.summary, message, what + ": " + at);
+          assert.equal(r.proposal, undefined, at);
+          assert.deepEqual(calls, [], "refused before any read or write: " + at);
+        }
+      }
+    }
+    // the way on, for the page's own list: the block tools leave the page's other blocks as they are
+    const [first] = await writeWhole("api::page.page", { blocks: [{ __component: "block.embed", html: "" }] });
+    assert.match(first.r.summary, /use insert_blocks, replace_block or remove_block\.$/);
+    const [variant] = await writeWhole("api::landing.landing", { variantBlocks: [{ __component: "block.embed", html: "" }] });
+    assert.doesNotMatch(variant.r.summary, /insert_blocks/, "the block tools write a page's `blocks` only");
+  });
+  test("write_draft_fields and create_draft_entry still take a list of blocks that insert_blocks would build, and an empty one", async () => {
+    const clean = [HERO, { __component: "block.richtext", body: "<p>Text</p>" }];
+    for (const [uid, field] of [["api::page.page", "blocks"], ["api::landing.landing", "blocks"], ["api::landing.landing", "variantBlocks"], ["wp:page", "blocks"], ["wp:page", "blocks_en"]]) {
+      for (const value of [clean, [], null]) {
+        for (const { at, r, calls } of await writeWhole(uid, { [field]: value })) {
+          assert.equal(r.ok, true, at + " -> " + r.summary);
+          if (at.includes(" at suggest ")) {
+            assert.deepEqual(r.proposal!.fields![field], value, at);
+            assert.deepEqual(calls, [], at);
+          } else {
+            const write = (calls as any[]).find((c) => c.op === "update" || c.op === "create");
+            assert.deepEqual(write?.data[field], value, "written as it was given: " + at);
+          }
+        }
+      }
+    }
+  });
+  // A template's dialect stores a block under `type` (blockDialect.ts), and get_page_blocks shows it under `__component`.
+  test("in a template's dialect a written block is checked under the `type` it is stored as, and under `__component` when it has one", async () => {
+    const wp = { dialect: "sample-template", engine: "wordpress" as const };
+    const first = async (blocks: unknown) => (await writeWhole("wp:page", { blocks }, wp))[0].r;
+    const all = async (blocks: unknown) => (await writeWhole("wp:page", { blocks }, wp)).map((x) => x.r.ok);
+    assert.deepEqual(await all([{ type: "table", heading: "x" }]), [true, true, true, true, true, true], "as the page stores it");
+    assert.deepEqual(await all([{ __component: "table", heading: "x" }]), [true, true, true, true, true, true], "as get_page_blocks shows it");
+    assert.match((await first([{ type: "embed", html: "<p>x</p>" }])).summary, /^blocks\[0\]: Block type "sample-template\.embed" is not available to the agent\./);
+    assert.match((await first([{ type: "no-such-type" }])).summary, /^blocks\[0\]: Unknown block type "sample-template\.no-such-type"\./);
+    assert.match((await first([{ type: "table", __component: "block.embed" }])).summary, /^blocks\[0\]: Block type "block\.embed" is not available to the agent\./);
+    assert.match((await first([{ __component: "table", type: "embed" }])).summary, /^blocks\[0\]: Block type "sample-template\.embed" is not available to the agent\./);
+    assert.match((await first([{ type: "" }])).summary, /^blocks\[0\]: "type" must name the block's type\./);
+    assert.match((await first([{ type: "table", heading: "<script>x</script>" }])).summary, /^blocks\[0\]: Block content contains disallowed script-like text\./);
+    assert.deepEqual(await all([{ type: "embed" }]), [false, false, false, false, false, false]);
+  });
+  // WordPress keeps a page's blocks in ACF fields. Its adapter moves the named fields into an `acf` object and sends
+  // any other key on as it is, a caller's own `acf` among them: the same list of blocks, past every check above.
+  test("write_draft_fields and create_draft_entry refuse a WordPress page's raw `acf` object, which would carry its blocks unchecked", async () => {
+    const raw = { acf: { blocks: JSON.stringify([{ __component: "block.embed", html: "<p>x</p>" }]) } };
+    for (const fields of [raw, { acf: {} }, { title: "x", acf: { blocks_en: "[]" } }]) {
+      for (const { at, r, calls } of await writeWhole("wp:page", fields, { engine: "wordpress" })) {
+        assert.equal(r.ok, false, at);
+        assert.match(r.summary, /^"acf" is not a field of a page\./, at);
+        assert.equal(r.proposal, undefined, at);
+        assert.deepEqual(calls, [], "refused before any read or write: " + at);
+      }
+    }
+    // a WordPress entry that is no page is not this check's to judge
+    const other = await executeTool(ctx({ level: "suggest", engine: "wordpress" }), "write_draft_fields", JSON.stringify({ uid: "wp:mission", id: "1", fields: { acf: { icon: "x" } } }));
+    assert.equal(other.ok, true);
+  });
+  // Elsewhere `blocks` is whatever the content type makes of it: Strapi's rich text is a list of {type, children}.
+  test("a field named `blocks` on a content type that is no page is the engine's to judge, as before", async () => {
+    for (const value of ["text", [{ __component: "block.embed", html: "<p>x</p>" }], [{ type: "paragraph", children: [{ type: "text", text: "x" }] }]]) {
+      const r = await executeTool(ctx({ level: "suggest" }), "write_draft_fields", JSON.stringify({ uid: "api::article.article", id: "1", fields: { blocks: value } }));
+      assert.equal(r.ok, true, JSON.stringify(value));
+      assert.deepEqual(r.proposal!.fields, { blocks: value });
+    }
+  });
+  test("insert_blocks still proposes a block a landing does store, and on a page the block a landing refuses", async () => {
+    const onLanding = await executeTool(
+      ctx({ level: "suggest" }), "insert_blocks",
+      JSON.stringify({ uid: "api::landing.landing", id: "1", at: 0, blocks: [{ comp: "block.hero", fields: {} }] })
+    );
+    assert.equal(onLanding.ok, true);
+    assert.equal(onLanding.proposal!.blocks![0].__component, "block.hero");
+    const onPage = await executeTool(
+      ctx({ level: "suggest" }), "insert_blocks",
+      JSON.stringify({ uid: "api::page.page", id: "1", at: 0, blocks: [{ comp: "block.stat-row", fields: {} }] })
+    );
+    assert.equal(onPage.ok, true);
+    assert.equal(onPage.proposal!.blocks![0].__component, "block.stat-row");
   });
 
   test("insert_blocks rejects block.embed outright, regardless of level", async () => {

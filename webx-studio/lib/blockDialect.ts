@@ -49,6 +49,10 @@ export function dialectOf(publicTemplate?: string | null): Dialect {
 // mismatch.
 export const GENERIC_WP_TYPES = new Set(["table", "faq", "notice", "cta-band"]);
 
+/** The Builder's name for a block type as a template's dialect stores it: a shared type keeps its bare name, one of the
+ * template's own gets the template's prefix. */
+export const builderType = (type: string, template: Dialect): string => (GENERIC_WP_TYPES.has(type) ? type : template + "." + type);
+
 // `template` defaults to "gov-portal" everywhere it's read in VisualBuilder,
 // so both functions below are the identity for every workspace on standard
 // blocks even if called unconditionally — that's the safety property this
@@ -56,7 +60,7 @@ export const GENERIC_WP_TYPES = new Set(["table", "faq", "notice", "cta-band"]);
 export function toBuilder(blocks: any[], template: Dialect): any[] {
   if (!isTemplateDialect(template) || !Array.isArray(blocks)) return blocks || [];
   return blocks.map(({ type, ...rest }) => ({
-    __component: GENERIC_WP_TYPES.has(type) ? type : template + "." + type,
+    __component: builderType(type, template),
     ...rest,
   }));
 }
