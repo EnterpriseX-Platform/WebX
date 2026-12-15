@@ -649,9 +649,14 @@ describe("the step 6 review: what a session made by webx-control may reach", () 
   it("only the workspace-scoped types and bookkeeping: an MFA enrolment or an SSO credential is refused before Strapi is asked", async () => {
     live("S50");
     await inRequest(cookie(mint(claims({ sid: "S50" }))), async () => {
-      for (const uid of ["api::mfa-enrollment.mfa-enrollment", "api::sso-credential.sso-credential", "plugin::users-permissions.user"]) {
+      for (const uid of ["api::mfa-enrollment.mfa-enrollment", "api::sso-credential.sso-credential"]) {
         await assert.rejects(lib.gov.governed.list(uid), (e: any) => e.status === 403, uid);
         await assert.rejects(lib.gov.governed.update(uid, "m1", { enabled: false }), (e: any) => e.status === 403, uid);
+      }
+      // a name that is none of a workspace's content types (an engine's own users, say) is refused by its shape, sooner still (lib/cms/engineRef.ts)
+      for (const uid of ["plugin::users-permissions.user", "admin::user"]) {
+        await assert.rejects(lib.gov.governed.list(uid), (e: any) => e.status === 400, uid);
+        await assert.rejects(lib.gov.governed.update(uid, "m1", { enabled: false }), (e: any) => e.status === 400, uid);
       }
       assert.equal(sent("mfa-enrollment").length + sent("sso-credential").length + sent("users-permissions").length, 0);
       await assert.doesNotReject(lib.gov.governed.list("api::article.article"));
@@ -699,6 +704,12 @@ describe("the step 6 review: what a session made by webx-control may reach", () 
     }
     assert.equal(calls.filter((c) => c.url.startsWith(STRAPI)).length, 0, "nothing reached Strapi");
     assert.equal((await proxy(cookie(mint(claims({ sid: "S53" }))), ["uploads", "image_1a2b.png"])).status, 200);
+    // a name the table of allowed paths does not hold is refused, whatever an object's own names are (they used to be a 500)
+    calls = [];
+    for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
+      assert.equal((await proxy(cookie(mint(claims({ sid: "S53" }))), [name])).status, 403, name);
+    }
+    assert.equal(calls.filter((c) => c.url.startsWith(STRAPI)).length, 0, "nothing reached Strapi");
   });
 
   it("releases and menu items are written only by someone who may write content; the workspace's settings, field policies and custom roles only by its administrator", async () => {

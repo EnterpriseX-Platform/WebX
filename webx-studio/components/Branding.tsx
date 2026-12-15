@@ -6,6 +6,7 @@ import { useTenant } from "./TenantProvider";
 import NavManager from "./NavManager";
 import FooterEditor from "./FooterEditor";
 import BreakingNewsManager from "./BreakingNewsManager";
+import BrandContrast from "@edition/BrandContrast";
 
 const SWATCHES = ["#2F54EB", "#8B5CF6", "#14B8A6", "#EE5020", "#F59E0B", "#10B981"];
 const TMPLS = [{ key: "classic", en: "Classic", th: "คลาสสิก" }, { key: "split", en: "Split", th: "สปลิต" }, { key: "editorial", en: "Editorial", th: "เอดิทอเรียล" }];
@@ -93,6 +94,7 @@ export default function Branding() {
                 <input type="color" value={color} onChange={(e) => pick(e.target.value)} />
                 <input type="text" value={color} onChange={(e) => pick(e.target.value)} />
               </div>
+              <BrandContrast color={color} />
             </div>
             <div className="panel" style={{ marginBottom: 16 }}>
               <div className="panel-h"><h3>{t("br.template")}</h3></div>

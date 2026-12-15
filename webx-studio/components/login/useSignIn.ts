@@ -86,6 +86,7 @@ export function useSignIn() {
       const j = await r.json().catch(() => ({}));
       if (r.ok && j.mfaRequired) { setMfaStep(true); setBusy(false); return; }
       if (r.ok) { router.replace("/dashboard"); router.refresh(); }
+      else if (j.reason === "sso_required") { fail(SSO_ERRORS.sso_required, "sso_required"); setBusy(false); }
       else { fail(j.error || OWN_ERRORS.sign_in_failed, j.error ? "" : "sign_in_failed"); setBusy(false); }
     } catch { fail(OWN_ERRORS.unreachable, "unreachable"); setBusy(false); }
   }
@@ -102,6 +103,8 @@ export function useSignIn() {
       if (r.ok) { router.replace(controlMfa ? (sameSitePath(nextParam, window.location.origin) ?? "/dashboard") : "/dashboard"); router.refresh(); }
       else {
         const j = await r.json().catch(() => ({}));
+        // the workspace began to require single sign-on while the code was being asked for: back to the start, with the reason
+        if (j.reason === "sso_required") { fail(SSO_ERRORS.sso_required, "sso_required"); setBusy(false); setMfaStep(false); return; }
         fail(j.error || OWN_ERRORS.verify_failed, j.error ? "" : "verify_failed"); setBusy(false);
         // the sign-in it was for is over (expired, or refused when decided again): start again
         if (controlMfa && r.status === 401 && j.reason) { setMfaStep(false); }

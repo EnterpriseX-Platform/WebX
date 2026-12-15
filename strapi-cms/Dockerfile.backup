@@ -7,7 +7,11 @@
 # postgresql-client so this one image covers both DATABASE_CLIENT values —
 # wp-db-backup (gap audit: WordPress's own database previously had zero
 # backup coverage) reuses this exact image rather than building a second one.
-FROM node:20-slim
+# Node 24, the same as the Strapi image: Node 20 reached the end of its support on 30 Apr 2026, and the two scripts
+# use only what Node has had for years (fs, path, child_process), so no Node release matters to them.
+# Debian 13 ("trixie") and not the Debian 12 that node:24-slim is: pg_dump refuses a server of a newer version than its own, and
+# Debian 12's is version 15 where the Compose file's database is Postgres 16. Debian 13's is 17, which dumps 16 and every older one.
+FROM node:24-trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client default-mysql-client && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY scripts/backup-db.js ./scripts/backup-db.js

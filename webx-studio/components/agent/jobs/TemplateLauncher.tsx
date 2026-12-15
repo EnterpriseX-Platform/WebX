@@ -4,6 +4,7 @@
 // Bulk templates must be previewed first; that preview is the confirmation.
 // What it does is in useJobLauncher.ts; this file draws it.
 import { fill, fmtNum } from "./common";
+import { estimateWords, overBudget } from "./estimate";
 import { TemplateFields, TemplatePicker } from "./TemplateFields";
 import { useJobLauncher } from "./useJobLauncher";
 
@@ -34,10 +35,10 @@ export default function TemplateLauncher() {
                 </ul>
               )}
               {preview.estimatedTokens !== null && preview.count > 0 && (
-                <div className={"agj-note" + (preview.estimatedTokens > preview.tokenBudget ? " warn" : "")}>
+                <div className={"agj-note" + (overBudget(preview) ? " warn" : "")}>
                   {preview.estimatedTokens === 0
                     ? t("aj.noAiTokens")
-                    : fill(t(preview.estimatedTokens > preview.tokenBudget ? "aj.estimateOver" : "aj.estimate"), {
+                    : fill(t(estimateWords(preview)), {
                         n: fmtNum(preview.estimatedTokens, lang), b: fmtNum(preview.tokenBudget, lang),
                       })}
                 </div>

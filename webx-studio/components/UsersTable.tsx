@@ -90,7 +90,7 @@ export default function UsersTable() {
       await cms.auth.remove(pageTenant, { id: u.id, email: u.email });
       await load();
     } catch (e) {
-      setErr(e instanceof CmsError ? t("u.removeFail") + " (HTTP " + e.status + ")" : t("u.removeFail"));
+      setErr(e instanceof CmsError ? (e.message && !/^HTTP|failed$/.test(e.message) ? e.message : t("u.removeFail") + " (HTTP " + e.status + ")") : t("u.removeFail"));
     } finally { setRemovingId(null); }
   }
 

@@ -78,7 +78,7 @@ final text (see `webx-studio/lib/agent/engine/loop.ts`), not a hard error,
 so a bad fallback here fails quietly rather than loudly.
 
 `webx-studio/tests/harness/mockLlmServer.ts` stands in for a real LiteLLM
-proxy in `e2e/tests/agent.spec.ts` — a scenario-driven `/chat/completions`
-server (scenarios in `webx-studio/tests/scenarios/`), no real model calls,
-that also rejects any request breaking the tool-calling protocol. See
-`e2e/README.md`'s own Suite 5 section for how to run it.
+proxy in Studio's agent tests (`webx-studio/tests/agent-mockllm.test.ts`) — a
+scenario-driven `/chat/completions` server (scenarios in
+`webx-studio/tests/scenarios/`), no real model calls, that also rejects any
+request breaking the tool-calling protocol.

@@ -11,6 +11,7 @@ import { CmsError } from "./types";
 import { engineAuth, engineAuthHeaders } from "../engineAuth";
 import { STRAPI_URL, STRAPI_INTERNAL_SECRET } from "../config";
 import { genTempPassword } from "./genPassword";
+import { contentTypeUid, engineId } from "./engineRef";
 
 const BASE = STRAPI_URL;
 
@@ -89,9 +90,11 @@ export function buildQuery(q?: EntryQuery): string {
   return parts.length ? "?" + parts.join("&") : "";
 }
 
-function entryUrl(uid: string, id?: string, opts?: { locale?: string }, suffix?: string): string {
-  let url = BASE + "/content-manager/collection-types/" + uid;
-  if (id) url += "/" + id;
+// The content type and the entry go into the engine's address as they are, so each must be one plain segment (lib/cms/engineRef.ts):
+// an id of "../api::tenant.tenant/<id>" used to fold into the workspace registry's address, on a credential that sees every workspace.
+function entryUrl(uid: string, id?: string | number, opts?: { locale?: string }, suffix?: string): string {
+  let url = BASE + "/content-manager/collection-types/" + contentTypeUid(uid);
+  if (id !== undefined) url += "/" + engineId(id);
   if (suffix) url += "/" + suffix;
   if (opts?.locale) url += "?locale=" + encodeURIComponent(opts.locale);
   return url;
@@ -158,7 +161,7 @@ export const strapiAdapter: CmsAdapter = {
       };
     },
     async get<T = any>(uid: string, id: string, opts?: { locale?: string }): Promise<T | null> {
-      const r = await fetch(entryUrl(uid, id, opts), { headers: await authHeaders(), cache: "no-store" });
+      const r = await fetch(entryUrl(uid, engineId(id), opts), { headers: await authHeaders(), cache: "no-store" });
       if (!r.ok) throw new CmsError(await errorMessage(r, "get failed"), r.status);
       const j = await json(r);
       return (j?.data ?? j) as T;
@@ -185,7 +188,7 @@ export const strapiAdapter: CmsAdapter = {
     },
     async update<T = any>(uid: string, id: string, data: Record<string, any>, opts?: { locale?: string }): Promise<T> {
       const body = opts?.locale ? { ...data, locale: opts.locale } : data;
-      const r = await fetch(entryUrl(uid, id, opts), {
+      const r = await fetch(entryUrl(uid, engineId(id), opts), {
         method: "PUT",
         headers: await authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(body),
@@ -196,20 +199,20 @@ export const strapiAdapter: CmsAdapter = {
       return (j?.data ?? j) as T;
     },
     async remove(uid: string, id: string, opts?: { locale?: string }): Promise<void> {
-      const r = await fetch(entryUrl(uid, id, opts), { method: "DELETE", headers: await authHeaders(), cache: "no-store" });
+      const r = await fetch(entryUrl(uid, engineId(id), opts), { method: "DELETE", headers: await authHeaders(), cache: "no-store" });
       if (!r.ok) throw new CmsError(await errorMessage(r, "delete failed"), r.status);
     },
   },
 
   publish: {
     async publish(uid: string, id: string, opts?: { locale?: string }): Promise<void> {
-      const r = await fetch(entryUrl(uid, id, opts, "actions/publish"), {
+      const r = await fetch(entryUrl(uid, engineId(id), opts, "actions/publish"), {
         method: "POST", headers: await authHeaders({ "Content-Type": "application/json" }), body: "{}", cache: "no-store",
       });
       if (!r.ok) throw new CmsError("publish failed", r.status);
     },
     async unpublish(uid: string, id: string, opts?: { locale?: string }): Promise<void> {
-      const r = await fetch(entryUrl(uid, id, opts, "actions/unpublish"), {
+      const r = await fetch(entryUrl(uid, engineId(id), opts, "actions/unpublish"), {
         method: "POST", headers: await authHeaders({ "Content-Type": "application/json" }), body: "{}", cache: "no-store",
       });
       if (!r.ok) throw new CmsError("unpublish failed", r.status);
@@ -234,7 +237,7 @@ export const strapiAdapter: CmsAdapter = {
       if (!f?.id) throw new Error("upload response missing id");
       if (f.documentId) {
         try {
-          await fetch(BASE + "/api/media-meta/" + f.documentId, { method: "PUT", headers: await authHeaders({ "Content-Type": "application/json" }), body: "{}", cache: "no-store" });
+          await fetch(BASE + "/api/media-meta/" + engineId(f.documentId), { method: "PUT", headers: await authHeaders({ "Content-Type": "application/json" }), body: "{}", cache: "no-store" });
         } catch { /* see comment above */ }
       }
       return toMediaAsset(f);
@@ -254,13 +257,13 @@ export const strapiAdapter: CmsAdapter = {
       if (patch.caption !== undefined) body.caption = patch.caption;
       if (patch.alt !== undefined) body.alternativeText = patch.alt;
       if (patch.tags !== undefined) body.tags = patch.tags;
-      const r = await fetch(BASE + "/api/media-meta/" + id, { method: "PUT", headers: await authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body), cache: "no-store" });
+      const r = await fetch(BASE + "/api/media-meta/" + engineId(id), { method: "PUT", headers: await authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body), cache: "no-store" });
       if (!r.ok) throw new CmsError("media update failed", r.status);
       const j = await json(r);
       return toMediaAsset(j.data);
     },
     async remove(id): Promise<void> {
-      const r = await fetch(BASE + "/api/media-meta/" + id, { method: "DELETE", headers: await authHeaders(), cache: "no-store" });
+      const r = await fetch(BASE + "/api/media-meta/" + engineId(id), { method: "DELETE", headers: await authHeaders(), cache: "no-store" });
       if (!r.ok) throw new CmsError("media remove failed", r.status);
     },
   },
@@ -326,8 +329,9 @@ export const strapiAdapter: CmsAdapter = {
       });
       if (!createRes.ok) throw new CmsError("create user failed", createRes.status);
       const created = (await json(createRes))?.data;
+      if (!created) throw new CmsError("create user failed", 502);
       const tempPassword = input.password || genTempPassword();
-      const activateRes = await fetch(BASE + "/admin/users/" + created.id, {
+      const activateRes = await fetch(BASE + "/admin/users/" + engineId(created.id), {
         method: "PUT", headers: await authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ password: tempPassword, isActive: true }),
         cache: "no-store",
@@ -341,7 +345,7 @@ export const strapiAdapter: CmsAdapter = {
       return { user, tempPassword };
     },
     async remove(id: string | number): Promise<void> {
-      const r = await fetch(BASE + "/admin/users/" + id, { method: "DELETE", headers: await authHeaders(), cache: "no-store" });
+      const r = await fetch(BASE + "/admin/users/" + engineId(id), { method: "DELETE", headers: await authHeaders(), cache: "no-store" });
       if (!r.ok) throw new CmsError("remove user failed", r.status);
     },
   },

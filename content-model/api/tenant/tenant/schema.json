@@ -111,11 +111,15 @@
     },
     "sso": {
       "type": "json",
-      "description": "{ enabled, issuerUrl, clientId, clientSecretEnc, realm } — Keycloak/OIDC config for this tenant. clientSecretEnc is AES-256-GCM ciphertext (see webx-studio/lib/crypto.ts), never plaintext."
+      "description": "{ enabled, issuerUrl, clientId, clientSecretEnc, realm, requireSso?, autoCreate? } — Keycloak/OIDC config for this tenant. clientSecretEnc is AES-256-GCM ciphertext (see webx-studio/lib/crypto.ts), never plaintext. requireSso and autoCreate are the sign-on rules (docs/sign-on-rules.md); both are optional, and absent means not chosen (passwords work; new people are made as before). To get back in when single sign-on stops working, set requireSso to false here."
     },
     "customRoleAssignments": {
       "type": "json",
       "description": "{ [email]: roleKey } — per-user custom-role assignment for this tenant (see api::custom-role.custom-role)."
+    },
+    "serviceAgreement": {
+      "type": "json",
+      "description": "{ uptimePercent, recoveryTimeMinutes, recoveryPointMinutes, supportContact, periodStart, periodEnd, updatedAt } — the figures this workspace's service agreement promises, as written in it (nothing is measured). Empty until an operator sets them. Written only by webx-studio's saveServiceAgreement, which asks for an operator; never client-writable through the generic content routes (webx-studio/lib/cms/governance.ts's lockedTenantFields). Rules: webx-studio/lib/cms/serviceAgreement.ts."
     }
   }
 }

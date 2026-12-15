@@ -16,6 +16,8 @@ import Icon from "./Icon";
 import { useLang } from "./LangProvider";
 import { cms, CmsError } from "@/lib/cms";
 import type { MediaAsset } from "@/lib/cms";
+import AltTextCount from "@edition/AltTextCount";
+import AltTextMark from "@edition/AltTextMark";
 
 const PAGE_SIZE = 24;
 // an engine's own address for a file (/uploads/...) is not Studio's: ask for it through the proxy, as the editors do
@@ -111,6 +113,8 @@ export default function MediaLibrary({ onPick }: { onPick?: (asset: MediaAsset) 
 
       <input style={{ ...fieldStyle, marginBottom: 14 }} placeholder={t("ml.search")} value={query} onChange={(e) => onSearchChange(e.target.value)} />
 
+      {!onPick && <AltTextCount items={items} hasMore={hasMore} />}
+
       {!loading && items.length === 0 && (
         <div className="muted" style={{ padding: 12 }}>{query ? t("ml.noresults") : t("ml.empty")}</div>
       )}
@@ -135,6 +139,7 @@ export default function MediaLibrary({ onPick }: { onPick?: (asset: MediaAsset) 
               )}
             </div>
             <div style={{ fontSize: 12, color: "var(--ink2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{asset.name}</div>
+            {!onPick && <AltTextMark asset={asset} />}
           </button>
         ))}
       </div>

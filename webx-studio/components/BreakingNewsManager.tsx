@@ -17,6 +17,7 @@ import Icon from "./Icon";
 import { useLang } from "./LangProvider";
 import { useTenant } from "./TenantProvider";
 import { cms, CmsError } from "@/lib/cms";
+import BannerPreview from "@edition/BannerPreview";
 
 // Phase 7 — native WordPress for WordPress-engine workspaces (wp:breaking-news);
 // Strapi-engine ones keep using the original Strapi uid, unchanged. See
@@ -134,6 +135,7 @@ export default function BreakingNewsManager({ tenantKey }: { tenantKey?: string 
           </div>
         </div>
       </div>
+      {tenantKey && <BannerPreview active={alert.active} severity={alert.severity} message={alert.message} url={alert.url} linkLabel={alert.linkLabel} />}
       <p className="sub" style={{ marginTop: 14, display: "flex", alignItems: "center", gap: 6 }}>
         <Icon name="bell" /> {t("bn.fastnote")}
       </p>

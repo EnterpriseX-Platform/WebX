@@ -5,16 +5,19 @@ export type Tenant = { key: string; name: string; plan?: string; brand?: { prima
 type Engine = "strapi" | "wordpress";
 /** `onRust`: the workspace's content is on the Rust engine. The screens treat it as `engine` "strapi" (the same content types
  * and calls); this is for naming it where Studio says which engine it is connected to. */
-type Ctx = { tenants: Tenant[]; currentKey: string; setCurrentKey: (k: string) => void; current: Tenant | null; engine: Engine; onRust: boolean };
+/** `planLimits`: the plan limits, the plan names and the Plans & Billing page apply on this server (WEBX_PLAN_LIMITS, lib/plans.ts).
+ * The browser has no environment to read, so the layout passes the answer down; whatever shows a limit, a plan name or a way to
+ * the billing page asks here. */
+type Ctx = { tenants: Tenant[]; currentKey: string; setCurrentKey: (k: string) => void; current: Tenant | null; engine: Engine; onRust: boolean; planLimits: boolean };
 
-const TenantCtx = createContext<Ctx>({ tenants: [], currentKey: "", setCurrentKey: () => {}, current: null, engine: "strapi", onRust: false });
+const TenantCtx = createContext<Ctx>({ tenants: [], currentKey: "", setCurrentKey: () => {}, current: null, engine: "strapi", onRust: false, planLimits: true });
 
 /** `switchVia="control"` (C4 step 6): the person signed in through webx-control, whose session is in one workspace
  * (`activeKey`). Choosing another moves the session there (/api/auth/switch) and reloads, since everything on the page belongs
  * to the workspace it was in; webx-control may send them to sign in there instead (another provider). Otherwise the choice is
  * kept in the browser, as before. */
-export function TenantProvider({ tenants, engine = "strapi", onRust = false, activeKey, switchVia, children }: {
-  tenants: Tenant[]; engine?: Engine; onRust?: boolean; activeKey?: string; switchVia?: "control"; children: React.ReactNode;
+export function TenantProvider({ tenants, engine = "strapi", onRust = false, planLimits = true, activeKey, switchVia, children }: {
+  tenants: Tenant[]; engine?: Engine; onRust?: boolean; planLimits?: boolean; activeKey?: string; switchVia?: "control"; children: React.ReactNode;
 }) {
   const control = switchVia === "control";
   const [currentKey, setCurrentKeyState] = useState(control && activeKey ? activeKey : tenants[0]?.key ?? "");
@@ -52,7 +55,7 @@ export function TenantProvider({ tenants, engine = "strapi", onRust = false, act
   // switching workspaces (the tenant's own brand colour only appears in the
   // Branding page's public-site preview, scoped to --psite-accent there).
 
-  return <TenantCtx.Provider value={{ tenants, currentKey, setCurrentKey, current, engine, onRust }}>{children}</TenantCtx.Provider>;
+  return <TenantCtx.Provider value={{ tenants, currentKey, setCurrentKey, current, engine, onRust, planLimits }}>{children}</TenantCtx.Provider>;
 }
 
 export const useTenant = () => useContext(TenantCtx);

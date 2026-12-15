@@ -63,6 +63,29 @@ jobs:
       - working-directory: strapi-cms
         run: npm run build
 
+  public-site:
+    name: Public site
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - working-directory: public-site
+        run: npm ci
+      - working-directory: public-site
+        run: npx tsc --noEmit
+      - working-directory: public-site
+        run: npm test
+      # The build reads its content from a CMS and fails when it cannot reach one, so it is built against a stand-in for it: once
+      # as a fresh install is (no workspace yet), and once with one made-up workspace.
+      - working-directory: public-site
+        run: node scripts/build-with-stand-in.mjs
+
   control:
     name: Control plane
     runs-on: ubuntu-latest
@@ -112,3 +135,244 @@ jobs:
           node-version: "24"
           package-manager-cache: false
       - run: node content-model/sync.mjs check
+
+  # The Compose file, rendered. `docker compose config` reads it and its variables and starts nothing, so this takes seconds.
+  # It is rendered as a person finds it (the values of .env.production.example, and a placeholder for each variable the file
+  # requires that the example leaves empty), then with a docker-compose.override.yml of a deployment's own beside it, which Docker
+  # Compose reads on its own: that is where a deployment names its default workspace, and the file must take it. Without the
+  # variables it requires, it must refuse to render.
+  compose:
+    name: Compose file
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Render it alone, with a deployment's override, and without its required variables
+        run: |
+          env="$RUNNER_TEMP/trial.env"
+          grep -E '^[A-Za-z0-9_]+=' .env.production.example | sed -E 's/[[:space:]]+#.*$//' > "$env"
+          for name in $(grep -oE '\$\{[A-Za-z0-9_]+:\?' docker-compose.yml | tr -d '${:?' | sort -u); do
+            sed -i -E "/^$name=\$/d" "$env"
+            grep -q "^$name=" "$env" || echo "$name=x" >> "$env"
+          done
+          docker compose --env-file "$env" --profile '*' config --format json > "$RUNNER_TEMP/alone.json"
+          for service in db strapi webx webx-control db-backup; do
+            grep -q "^    \"$service\": {" "$RUNNER_TEMP/alone.json" || { echo "the file has no service $service"; exit 1; }
+          done
+          if grep -E '"WEBX_(DEFAULT_TENANT|REF_PREFIX)": "[^"]' "$RUNNER_TEMP/alone.json"; then
+            echo "the file names a workspace or a reference prefix of its own"
+            exit 1
+          fi
+          cat > docker-compose.override.yml <<'EOF'
+          services:
+            strapi:
+              environment:
+                WEBX_DEFAULT_TENANT: acme
+                WEBX_REF_PREFIX: ACM
+            webx-control:
+              environment:
+                WEBX_DEFAULT_TENANT: acme
+                WEBX_REF_PREFIX: ACM
+            extra:
+              image: busybox:1
+          EOF
+          docker compose --env-file "$env" --profile '*' config --format json > "$RUNNER_TEMP/with.json"
+          rm docker-compose.override.yml
+          test "$(grep -c '"WEBX_DEFAULT_TENANT": "acme"' "$RUNNER_TEMP/with.json")" = 2
+          test "$(grep -c '"WEBX_REF_PREFIX": "ACM"' "$RUNNER_TEMP/with.json")" = 2
+          grep -q '^    "extra": {' "$RUNNER_TEMP/with.json"
+          : > "$RUNNER_TEMP/none.env"
+          if docker compose --env-file "$RUNNER_TEMP/none.env" --profile '*' config --quiet 2> "$RUNNER_TEMP/none.err"; then
+            echo "the file renders without the variables it requires"
+            exit 1
+          fi
+          grep -q 'is missing a value' "$RUNNER_TEMP/none.err"
+
+  # The images the Dockerfiles make. Each is built as a person builds it (`docker build`; nothing is pushed anywhere), then
+  # started and waited for until its own HEALTHCHECK passes: the program in it is up and answers at its health address.
+  # A build installs and compiles its package again inside the image, so a job below takes about as long as the job of the
+  # same package above.
+  studio-image:
+    name: Studio image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --tag webx-studio:ci webx-studio
+      # Next.js puts STRAPI_URL into the build, so the address that Compose gives Studio when the container starts is ignored
+      # and the one in the image is what it uses: the two must be the same.
+      - name: It holds the address the Compose file gives Studio for Strapi
+        run: |
+          url=$(awk '/^  webx:/ { in_webx = 1; next } /^  [a-z]/ { in_webx = 0 } in_webx && /^      STRAPI_URL:/ { print $2; exit }' docker-compose.yml)
+          test -n "$url"
+          docker run --rm --entrypoint sh webx-studio:ci -c "grep -rqF '$url' .next/server"
+      - name: Start it and wait for its health check to pass
+        run: |
+          docker run --detach --name webx-studio --health-interval 3s --health-start-period 2m webx-studio:ci
+          trap 'docker logs webx-studio' EXIT
+          for i in $(seq 1 60); do
+            test "$(docker inspect --format '{{.State.Health.Status}}' webx-studio)" = healthy && exit 0
+            test "$(docker inspect --format '{{.State.Running}}' webx-studio)" = true || break
+            sleep 2
+          done
+          echo "webx-studio did not become healthy"
+          exit 1
+
+  strapi-image:
+    name: Strapi image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --tag webx-strapi:ci strapi-cms
+      # The image is made for Postgres. Here it makes a SQLite file of its own in a folder its user may write, and every secret
+      # is a value made for this run and gone with it. MFA_ENABLED is left as a deployment has it (on), so /_health answers 401
+      # here, which the image's health check takes as up.
+      - name: Start it and wait for its health check to pass
+        run: |
+          {
+            echo "APP_KEYS=$(openssl rand -base64 24),$(openssl rand -base64 24)"
+            for name in ADMIN_JWT_SECRET API_TOKEN_SALT TRANSFER_TOKEN_SALT JWT_SECRET ENCRYPTION_KEY STRAPI_SCHEDULER_PASSWORD; do
+              echo "$name=$(openssl rand -base64 24)"
+            done
+            echo "PII_ENCRYPTION_KEY=$(openssl rand -base64 32)"
+          } > "$RUNNER_TEMP/strapi.env"
+          docker run --detach --name webx-strapi --env-file "$RUNNER_TEMP/strapi.env" --tmpfs /app/.tmp:rw,mode=1777 \
+            --health-interval 5s --health-start-period 5m webx-strapi:ci
+          trap 'docker logs webx-strapi' EXIT
+          for i in $(seq 1 150); do
+            test "$(docker inspect --format '{{.State.Health.Status}}' webx-strapi)" = healthy && exit 0
+            test "$(docker inspect --format '{{.State.Running}}' webx-strapi)" = true || break
+            sleep 2
+          done
+          echo "webx-strapi did not become healthy"
+          exit 1
+
+  control-image:
+    name: Control plane image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --tag webx-control:ci webx-control
+      - name: Start it and wait for its health check to pass
+        run: |
+          docker run --detach --name webx-control --health-interval 2s --health-start-period 1m webx-control:ci
+          trap 'docker logs webx-control' EXIT
+          for i in $(seq 1 30); do
+            test "$(docker inspect --format '{{.State.Health.Status}}' webx-control)" = healthy && exit 0
+            test "$(docker inspect --format '{{.State.Running}}' webx-control)" = true || break
+            sleep 2
+          done
+          echo "webx-control did not become healthy"
+          exit 1
+
+  # The image of the backup services has no health address, so it is checked by what it is for: the tools its two scripts call
+  # are in it, and it dumps and restores a database of the version the Compose file runs (a pg_dump older than the server it
+  # dumps refuses, and with the wrong image every backup fails).
+  backup-image:
+    name: Backup image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --tag webx-backup:ci --file strapi-cms/Dockerfile.backup strapi-cms
+      - name: Node, the database tools and the two scripts are in it
+        run: |
+          docker run --rm --entrypoint sh webx-backup:ci -ec '
+            node --version
+            pg_dump --version
+            psql --version
+            mysqldump --version
+            mysql --version
+            tar --version | head -n 1
+            ls scripts'
+      - name: It dumps and restores a database of the Compose file's own image
+        run: |
+          db_image=$(awk '/^  db:/ { in_db = 1; next } in_db && /^    image:/ { print $2; exit }' docker-compose.yml)
+          test -n "$db_image"
+          docker network create backup
+          docker run --detach --name db --network backup -e POSTGRES_USER=strapi -e POSTGRES_PASSWORD=x -e POSTGRES_DB=strapi "$db_image"
+          trap 'docker logs db' EXIT
+          for i in $(seq 1 30); do docker exec db pg_isready -h 127.0.0.1 -U strapi && break; sleep 2; done
+          docker exec db pg_isready -h 127.0.0.1 -U strapi
+          docker exec -e PGPASSWORD=x db psql -h 127.0.0.1 -U strapi -d strapi -c 'create table admin_users (id int); insert into admin_users values (1);'
+          docker run --rm --network backup -e DATABASE_CLIENT=postgres -e DATABASE_HOST=db -e DATABASE_USERNAME=strapi -e DATABASE_PASSWORD=x -e DATABASE_NAME=strapi webx-backup:ci sh -c 'node scripts/backup-db.js && node scripts/restore-test.js'
+
+  # A browser smoke test of the Compose stack (e2e/smoke/README.md). The three services the specs need, Postgres, Strapi and
+  # Studio, are built and started as DEPLOY.md says, with a .env of values made for this run (e2e/smoke/make-env.mjs); the
+  # schedulers and the backup service are not needed, and nothing with a profile is started. Playwright then opens Studio, signs
+  # a made-up company up, signs in, publishes an article and saves another as a draft, and a visitor asks Strapi for the
+  # company's articles. Last, the public site is built against that Strapi and must list the published article and not the
+  # draft. Nothing is kept: the stack and its database are removed at the end, and every value goes with them.
+  smoke:
+    name: Smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      # What the specs need is that Strapi and Studio answer, so the job waits for that itself, on an address Strapi's admin gate
+      # leaves open (the content API), and not for Docker's health checks.
+      - name: Build the stack, start it, and wait until Strapi and Studio answer
+        run: |
+          node e2e/smoke/make-env.mjs
+          docker compose up --detach --build db strapi webx
+          for i in $(seq 1 120); do
+            curl --silent --fail --output /dev/null 'http://localhost:1337/api/articles?tenant=ready' \
+              && curl --silent --fail --output /dev/null http://localhost:3000/login && exit 0
+            sleep 5
+          done
+          docker compose ps
+          docker compose logs --tail 100
+          echo "Strapi and Studio did not both answer in ten minutes"
+          exit 1
+      - name: Install the test and its browser
+        working-directory: e2e/smoke
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Studio loads, a company signs up and signs in, an article is published
+        working-directory: e2e/smoke
+        run: npx playwright test tests/01 tests/02 tests/03
+      - name: Build the public site against that Strapi and serve it
+        working-directory: public-site
+        env:
+          STRAPI_URL: http://localhost:1337
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          npm ci
+          WEBX_DEFAULT_TENANT="$(node -p "require('../e2e/smoke/.state/state.json').workspace.key")" npm run build
+          nohup node ../e2e/smoke/serve-out.mjs out 8095 > "$RUNNER_TEMP/site.log" 2>&1 &
+          for i in $(seq 1 15); do
+            curl --silent --fail --output /dev/null http://localhost:8095/ && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/site.log"
+          exit 1
+      - name: The public site shows the published article
+        working-directory: e2e/smoke
+        env:
+          PUBLIC_SITE_URL: http://localhost:8095
+        run: npx playwright test tests/04
+      - name: What the services said
+        if: failure()
+        run: docker compose logs --tail 200
+      - name: Remove the stack and its database
+        if: always()
+        run: docker compose down --volumes

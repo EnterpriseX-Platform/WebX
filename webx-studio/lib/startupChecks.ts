@@ -1,4 +1,5 @@
 // What Studio refuses to run with in production (called from instrumentation.ts when the server starts).
+import { planLimitsProblems } from "./plans";
 
 /** The scheduler account's password as strapi-cms/src/seed/seed.ts used to fall back to it: written in a public repository.
  * Keep in step with strapi-cms/src/utils/scheduler-credentials.ts. */
@@ -34,11 +35,14 @@ export function identityProblems(env: Env): string[] {
   return [];
 }
 
-/** Throws when sign-in through webx-control is switched on but not set up (every mode), and in production when a secret is
- * still the public default, so the server does not come up exposed. */
+/** Throws when sign-in through webx-control is switched on but not set up, or the plan-limits switch holds a word that is none of
+ * on, off or auto (every mode), and in production when a secret is still the public default, so the server does not come up
+ * exposed. */
 export function assertSafeToStart(env: Env): void {
   const identity = identityProblems(env);
   if (identity.length) throw new Error("WebX Studio will not start: " + identity.join(" "));
+  const limits = planLimitsProblems(env);
+  if (limits.length) throw new Error("WebX Studio will not start: " + limits.join(" "));
   if (env.NODE_ENV !== "production") return;
   const found = publicDefaults(env);
   if (found.length) throw new Error("WebX Studio will not start in production: " + found.join(" "));

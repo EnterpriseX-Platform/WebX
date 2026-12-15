@@ -6,9 +6,25 @@
 import { NextResponse } from "next/server";
 import { legacySignInOff } from "@/lib/legacySignIn";
 import { cookies } from "next/headers";
-import { strapiRefresh, sessionEngine } from "@/lib/strapi";
+import { strapiMe, strapiRefresh, sessionEngine } from "@/lib/strapi";
+import { passwordSessionEnds, someWorkspaceRequiresSso } from "@/lib/cms/governance";
 import { SESSION_COOKIE, SESSION_TTL, REFRESH_COOKIE, REFRESH_TTL } from "@/lib/config";
 import { clearControlCookies, clearLegacyCookies, identity, isBrokerError, refreshCookie, refreshMatchesAccess, setSessionCookies } from "@/lib/identity";
+
+/** The answer of `p`, or null when it has not come in `ms` milliseconds. */
+async function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try { return await Promise.race([p, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); })]); }
+  finally { if (timer) clearTimeout(timer); }
+}
+
+/** E2, "Require single sign-on": whether the session `token` opens is one a password could have opened in a workspace that requires
+ * single sign-on, so it is not renewed. Asked only where some workspace requires it. Throws when it cannot be decided. */
+async function endsForSingleSignOn(token: string): Promise<boolean> {
+  if (!(await someWorkspaceRequiresSso())) return false;
+  const me = await strapiMe(token);
+  return Boolean(me?.email) && (await passwordSessionEnds(String(me!.email), me!.id));
+}
 
 export async function POST() {
   const jar = await cookies();
@@ -48,6 +64,14 @@ export async function POST() {
   if (!refresh) return NextResponse.json({ ok: false }, { status: 401 });
   const res = await strapiRefresh(refresh);
   if (!res) return NextResponse.json({ ok: false }, { status: 401 });
+  // E2, "Require single sign-on": a session a password opened is not renewed once its workspace requires single sign-on; it ends with the
+  // access token it has. One single sign-on opened is renewed. Asked only where some workspace requires it, so an install where none
+  // does renews as it always did, with no extra question about the session. The whole question is given four seconds, the lists it
+  // reads included, because the engine has already rotated the refresh token: a request that hangs here and is cut off loses the
+  // new one. When it cannot be decided, or does not come in time, the session is renewed as before: a blip must not sign anybody out.
+  try {
+    if ((await within(endsForSingleSignOn(res.token), 4_000)) === true) return NextResponse.json({ ok: false, reason: "sso_required" }, { status: 401 });
+  } catch { /* renewed as before */ }
   const base = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/" };
   jar.set(SESSION_COOKIE, res.token, { ...base, maxAge: SESSION_TTL });
   if (res.refresh) jar.set(REFRESH_COOKIE, res.refresh, { ...base, maxAge: REFRESH_TTL });

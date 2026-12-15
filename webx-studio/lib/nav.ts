@@ -31,3 +31,10 @@ export const NAV: NavItem[] = [
   { id: "sso", label: "Single Sign-On", icon: "lock", k: 20, group: "admin" },
   { id: "roles", label: "Custom Roles", icon: "lock", k: 21, group: "admin" },
 ];
+
+/** Screens that exist only where plans do: with the plan limits off (WEBX_PLAN_LIMITS, lib/plans.ts) there is nothing to buy or
+ * to be limited by, so no menu, rail or command offers them. */
+const PLAN_SCREENS = new Set(["billing"]);
+
+/** The screens to offer: all of NAV, or all but the plan screens. `planLimits` is useTenant().planLimits. */
+export const navFor = (planLimits: boolean): NavItem[] => (planLimits ? NAV : NAV.filter((n) => !PLAN_SCREENS.has(n.id)));

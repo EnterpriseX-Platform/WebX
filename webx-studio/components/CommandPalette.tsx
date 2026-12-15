@@ -2,8 +2,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Icon from "./Icon";
-import { NAV } from "@/lib/nav";
+import { navFor } from "@/lib/nav";
 import { useLang } from "./LangProvider";
+import { useTenant } from "./TenantProvider";
 
 type Cmd = { id: string; group: "nav" | "act"; label: string; hint?: string; icon: string; run: () => void };
 
@@ -14,12 +15,13 @@ export default function CommandPalette({
 }) {
   const router = useRouter();
   const { t, lang, setLang } = useLang();
+  const { planLimits } = useTenant();
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const all: Cmd[] = useMemo(() => {
-    const nav: Cmd[] = NAV.map((n) => ({
+    const nav: Cmd[] = navFor(planLimits).map((n) => ({
       id: "nav-" + n.id, group: "nav", icon: n.icon, hint: "#" + n.k,
       label: t("cmdk.goto") + " " + t("nav." + n.id),
       run: () => router.push("/" + n.id),
@@ -31,7 +33,7 @@ export default function CommandPalette({
     ];
     return [...nav, ...acts];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, lang]);
+  }, [t, lang, planLimits]);
 
   const filtered = useMemo(
     () => all.filter((c) => c.label.toLowerCase().includes(q.toLowerCase())),

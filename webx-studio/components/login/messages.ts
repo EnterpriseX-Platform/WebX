@@ -27,6 +27,8 @@ export const SSO_ERRORS: Record<string, string> = {
   workspace_legacy: "This workspace does not use your organisation's sign-in.",
   workspace_not_configured: "This workspace does not use your organisation's sign-in.",
   mfa_required: "This workspace requires a second factor: sign in again and enter your code.",
+  // E2, "Require single sign-on": the password sign-in answers with this reason (lib/cms/signOnRules.ts has the same words for the server)
+  sso_required: "This workspace requires single sign-on. Sign in with your organisation's account.",
 };
 
 /** The messages the page writes itself, by the name `errKey` (useSignIn.ts) gives them. */

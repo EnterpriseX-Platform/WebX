@@ -26,6 +26,10 @@ ENV NODE_ENV=production HOST=0.0.0.0 PORT=1337
 COPY --from=build --chown=node:node /app ./
 USER node
 EXPOSE 1337
+# Up is any answer below 500, not only a 2xx: while MFA_ENABLED is on (the default) admin-mfa.ts answers every path outside /api
+# and /uploads, /_health included, with 401 until the sign-in at /api/mfa is done, so a check for a 2xx could never pass in a
+# deployment. Strapi opens its port only after its start-up work, so an answer at all means it is up; no answer, or a 500, is what
+# this check is for.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s \
-  CMD node -e "fetch('http://localhost:1337/_health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://localhost:1337/_health').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"
 CMD ["npm", "run", "start"]

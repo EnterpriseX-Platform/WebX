@@ -17,6 +17,7 @@
 //!       the same for every visitors' route below that names a tenant)
 //!   POST /api/consent-logs?tenant=<key>          -> 201; a visitor's cookie choice, rate-limited (see visitors.rs)
 //!   POST /api/search-stats/log?tenant=<key>      -> 204; what a visitor searched for, counted anonymously (see search_stats.rs)
+//!   POST /api/page-views?tenant=<key>            -> 204; one page load on the public site, added to the day's total (see page_views.rs)
 //!   GET  /api/captcha                            -> {data: {id, question}}; a sum the form routes ask to be answered (see captcha.rs)
 //!   POST /api/assist/ask|simplify|translate|find, GET /api/assist/status  -> the visitors' assistant (see assist.rs, llm.rs)
 //!   POST /api/complaints|applications|registrations|contact-messages?tenant=<key>  -> 201; a visitor's form (see forms.rs)
@@ -42,6 +43,8 @@
 //!   GET /engine/users/<email>, /engine/roles, /engine/tenants/<key>/custom-roles   WEBX_CONTROL_ENGINE_TOKEN (read-only)
 //!   GET /engine/field-policies (C3), GET /api/menu-items?tenant=<key> (C3, public: a workspace's published menu items)
 //!   POST|GET /internal/rebuilds (C6, the service token): the public sites' rebuild trigger, calling WEBX_REBUILD_HOOK (rebuilds.rs)
+//!   GET /internal/page-views?workspace=<key>&from=YYYY-MM-DD&to=YYYY-MM-DD (the service token): the days counted for a workspace,
+//!                                                           [{date, views}] oldest first, for Studio's Visits card (page_views.rs)
 //!   GET|PUT /admin/engines/<key>/credential, DELETE .../credential/<kind>   a workspace's own engine credential (C4 step 10,
 //!                                                           credentials.rs), the admin token; GET /internal/engines/<key>/credential/<kind>
 //!                                                           reads it for Studio with the broker credential (audited, limited)
@@ -58,6 +61,7 @@ mod mailer;
 mod members;
 mod mfa;
 mod outbox;
+mod page_views;
 mod pii;
 mod captcha;
 mod credentials;
@@ -347,6 +351,47 @@ async fn search_stat_log(State(app): State<Shared>, headers: HeaderMap, RawQuery
     .map_or(0, |n| n.floor().clamp(0.0, 10_000.0) as i64);
     match search_stats::log(&conn, &key, &query, locale, results, search_stats::MAX_DISTINCT, &now_iso()) {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(m) => fail(m),
+    }
+}
+
+/// POST /api/page-views?tenant=<key>: one page load on the public site, added to the workspace's total for today (page_views.rs).
+/// Nothing the request carries is kept: the workspace comes from the address, and the only other things looked at are whether the
+/// visitor asked not to be counted (Do Not Track, Global Privacy Control) and, for the limit held in memory, the caller's address.
+/// The answer is 204 whether or not the load was counted, so a caller cannot tell; a workspace that is not registered is a 404 (D9).
+async fn page_view(State(app): State<Shared>, headers: HeaderMap, RawQuery(raw): RawQuery) -> Response {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if page_views::asks_not_to_be_counted(header("dnt"), header("sec-gpc")) {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    if let Err(r) = rate_limited_to(&app, "page-view", &headers, page_views::RATE_LIMIT) {
+        return r;
+    }
+    let conn = app.conn.lock().unwrap();
+    let key = match tenant_for(&conn, raw.as_deref()) { Ok(k) => k, Err(r) => return r };
+    match page_views::count(&conn, &key, &page_views::day_of(now_ms())) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(m) => fail(m),
+    }
+}
+
+/// GET /internal/page-views?workspace=<key>&from=YYYY-MM-DD&to=YYYY-MM-DD (the service token): the days of a workspace that have a count,
+/// as [{date, views}] oldest first. Studio's Visits card asks it when WEBX_TRAFFIC_URL names it (webx-studio/lib/enterprise/traffic.md).
+/// A workspace that is not registered is a 404; naming none asks for the first workspace.
+fn page_views_read(conn: &db::Connection, raw: Option<&str>) -> Response {
+    let pairs: Vec<(String, String)> = raw
+        .unwrap_or("")
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let (k, v) = p.split_once('=').unwrap_or((p, ""));
+            (percent_decode(k), percent_decode(v))
+        })
+        .collect();
+    let asked = match page_views::asked(&pairs) { Ok(a) => a, Err(m) => return bad(m) };
+    match page_views::read(conn, &asked) {
+        Ok(Some(days)) => Json(page_views::rows_json(&days)).into_response(),
+        Ok(None) => not_found(),
         Err(m) => fail(m),
     }
 }
@@ -1487,6 +1532,8 @@ async fn internal(State(app): State<Shared>, method: axum::http::Method, headers
                 Err(m) => bad(m),
             }
         }
+        // the days counted for a workspace (page_views.rs), for the Enterprise Overview's Visits card
+        ("GET", ["page-views"]) => page_views_read(&conn, raw.as_deref()),
         // what visitors searched for (C5): written by POST /api/search-stats/log; same list query as a collection
         ("GET", ["records", "search-stat"]) => {
             let q = match records_query(raw.as_deref()) { Ok(q) => q, Err(m) => return bad(m) };
@@ -1830,6 +1877,7 @@ fn open_database(target: &str) -> Result<db::Connection, String> {
     batch(jobs::DDL)?;
     batch(schedules::DDL)?;
     search_stats::init(&conn)?;
+    page_views::init(&conn)?;
     batch(files::DDL)?;
     batch(outbox::DDL)?;
     batch(form_settings::DDL)?;
@@ -1934,6 +1982,7 @@ async fn main() {
         .route("/api/menu-items", get(menu_items))
         .route("/api/consent-logs", post(consent_log).layer(axum::extract::DefaultBodyLimit::max(16 * 1024)))
         .route("/api/search-stats/log", post(search_stat_log).layer(axum::extract::DefaultBodyLimit::max(4 * 1024)))
+        .route("/api/page-views", post(page_view))
         .route("/api/captcha", get(captcha_issue))
         .route("/api/assist/ask", post(assist_ask).layer(axum::extract::DefaultBodyLimit::max(16 * 1024)))
         .route("/api/assist/status", get(assist_status))

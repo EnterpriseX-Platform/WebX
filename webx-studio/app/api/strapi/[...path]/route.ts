@@ -84,7 +84,8 @@ const ALLOWED_EXACT: Record<string, Set<string>> = {
 const SEGMENT = /^(?!\.{1,2}$)[A-Za-z0-9._:~@-]{1,200}$/;
 function isAllowed(path: string[], method: string): boolean {
   const joined = path.join("/");
-  const exact = ALLOWED_EXACT[joined];
+  // an own entry only: "constructor" or "__proto__" named a function or an object here, and `.has` of that threw a 500
+  const exact = Object.prototype.hasOwnProperty.call(ALLOWED_EXACT, joined) ? ALLOWED_EXACT[joined] : undefined;
   if (exact?.has(method)) return true;
   // Uploaded media (VisualBuilder image display) — GET only, arbitrary filename.
   if (method === "GET" && path[0] === "uploads") return true;

@@ -7,7 +7,7 @@ import BulkActions from "@edition/BulkActions";
 import { pageAfterChange } from "./bulk/source";
 import { useLang } from "./LangProvider";
 import { useTenant } from "./TenantProvider";
-import { planLimit } from "@/lib/plans";
+import { limitsFor } from "@/lib/plans";
 import { cms, CmsError } from "@/lib/cms";
 
 type CType = { uid: string; name: string; api: string };
@@ -33,7 +33,7 @@ function isLive(e: Entry): boolean {
 
 export default function ContentBrowser() {
   const { t } = useLang();
-  const { currentKey, onRust } = useTenant();
+  const { currentKey, onRust, planLimits } = useTenant();
   const [types, setTypes] = useState<CType[]>([]);
   const [tenantUids, setTenantUids] = useState<Set<string>>(new Set());
   const [uid, setUid] = useState<string>("");
@@ -165,8 +165,8 @@ export default function ContentBrowser() {
           fetch("/api/strapi/api/analytics/summary?tenant=" + encodeURIComponent(currentKey)).then((r) => (r.ok ? r.json() : null)).catch(() => null),
         ]);
         const tn = tRows[0];
-        // usage metering: block creation once the plan's content limit is reached
-        const limit = planLimit(tn?.plan).items;
+        // usage metering: block creation once the plan's content limit is reached (there is none where the plan limits are off)
+        const limit = limitsFor(tn?.plan, planLimits).items;
         const used = sum?.contentTotal ?? 0;
         if (used >= limit) { setErr(t("c.overLimit").replace("{n}", String(limit)).replace("{plan}", String(tn?.plan || "free"))); setCreating(false); return; }
         if (tn?.id) body.tenant = tn.id;

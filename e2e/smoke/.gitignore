@@ -1,0 +1,5 @@
+node_modules/
+test-results/
+playwright-report/
+# what one run made: the workspace it signed up (with a password made for that run) and the articles it published
+.state/

@@ -22,6 +22,11 @@
 import Module from "node:module";
 import { fileURLToPath } from "node:url";
 
+// The plan-limits switch (WEBX_PLAN_LIMITS, lib/plans.ts) is "on" for every test, whatever the build's own default is (the Community
+// edition has no limits without a Stripe key) and whatever is exported in the shell that runs them: the tests of the limits mean the
+// limits as they are. A test of the switch itself passes its own environment, or sets this and puts it back.
+process.env.WEBX_PLAN_LIMITS = "on";
+
 const stubPath = fileURLToPath(new URL("./server-only-empty.cjs", import.meta.url));
 const originalResolveFilename = Module._resolveFilename;
 Module._resolveFilename = function (request, ...rest) {

@@ -5,7 +5,7 @@
     "singularName": "sso-credential",
     "pluralName": "sso-credentials",
     "displayName": "SSO Credential",
-    "description": "Per-user JIT-provisioned Strapi admin shadow password for SSO logins (Strapi CE has no native admin SSO). Encrypted at rest."
+    "description": "Per-user JIT-provisioned Strapi admin shadow password for SSO logins (Strapi CE has no native admin SSO). Encrypted at rest. provedWith says, per workspace, which provider settings (a fingerprint, no secret) the person's latest completed single sign-on sign-in through it used, and when: the sign-on rules go by it (docs/sign-on-rules.md)."
   },
   "options": {
     "draftAndPublish": false
@@ -27,6 +27,10 @@
     },
     "strapiUserId": {
       "type": "string",
+      "private": true
+    },
+    "provedWith": {
+      "type": "json",
       "private": true
     }
   }

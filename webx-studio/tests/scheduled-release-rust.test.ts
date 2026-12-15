@@ -373,6 +373,19 @@ describe("a release that falls due on a Rust workspace", () => {
     assert.equal(grants.size, 0, "a failed release is scheduled again, and vouched for again");
   });
 
+  it("fails an item that names something no content type, by itself: the rest of the release and the releases after it are still published", async () => {
+    // items are a plain JSON field a member can fill with anything; a number here used to throw out of the whole tick
+    due({ items: [{ contentType: 5, documentRef: "x" }, ITEM] });
+    rows.set("rel2", release({ id: 6, documentId: "rel2", state: "scheduled", scheduledAt: PAST }));
+    grants.set("globex/rel2", { ownerEmail: "ann@globex.local", scheduledAt: PAST });
+    assert.deepEqual(await run(), { processed: 1, failed: 1 });
+    assert.equal(rows.get("rel1").state, "failed");
+    assert.match(rows.get("rel1").note, /1\/2 item\(s\) failed to publish/);
+    assert.match(rows.get("rel1").note, /5\/x: That is not a content type/);
+    assert.equal(rows.get("rel2").state, "done");
+    assert.deepEqual(published.map((p) => p.id), ["faq1", "faq1"], "the good item of the first release and the second release's item");
+  });
+
   // a release that cannot publish says why in its note and publishes nothing, to the engine or to anyone else's
   const fails = async (why: RegExp) => {
     assert.deepEqual(await run(), { processed: 0, failed: 1 });

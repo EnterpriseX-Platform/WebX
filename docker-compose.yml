@@ -1,0 +1,442 @@
+# WebX Studio — the full stack, for self-hosting.
+#   docker compose up -d --build                     # db + strapi + webx
+#   docker compose --profile ai up -d --build         # + the LiteLLM gateway
+#   docker compose --profile control up -d --build    # + the WebX control plane (webx-control/README.md)
+#   docker compose --profile keycloak up -d keycloak  # + Keycloak, the single sign-on provider (DEPLOY.md)
+# Copy .env.production.example -> .env and fill the secrets first (DEPLOY.md).
+# What is particular to one deployment (its own workspace names, a service this file does not have) goes in a
+# docker-compose.override.yml next to this file, which Docker Compose reads on its own and merges over this one: this
+# file then stays the same for every deployment, and an update of it does not touch the deployment's own values.
+services:
+  db:
+    image: pgvector/pgvector:pg16          # Postgres 16 + pgvector (also serves RAG vectors)
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DATABASE_USERNAME:-strapi}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD}
+      POSTGRES_DB: ${DATABASE_NAME:-strapi}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USERNAME:-strapi}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  strapi:
+    build: ./strapi-cms
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      # Off by default — only set true if a reverse proxy you control sits
+      # in front (see config/server.ts's own comment and
+      # .env.production.example). Wires rate-limit.ts and traffic-log.ts's
+      # IP resolution together (2026-09-12 audit fix).
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      DATABASE_CLIENT: postgres
+      DATABASE_HOST: db
+      DATABASE_PORT: 5432
+      DATABASE_NAME: ${DATABASE_NAME:-strapi}
+      DATABASE_USERNAME: ${DATABASE_USERNAME:-strapi}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD}
+      # Off by default to match this compose file's own `db` service (same
+      # Docker network, not a public hop) — set DATABASE_SSL=true in .env for
+      # any deployment where Strapi and the database aren't on the same
+      # trusted private network (encryption in transit).
+      DATABASE_SSL: ${DATABASE_SSL:-false}
+      DATABASE_SSL_CA: ${DATABASE_SSL_CA:-}
+      DATABASE_SSL_REJECT_UNAUTHORIZED: ${DATABASE_SSL_REJECT_UNAUTHORIZED:-true}
+      # AES-256-GCM key encrypting citizen PII at rest on contact-message/
+      # registration (src/utils/pii-crypto.ts) — PDPA. Separate key from
+      # ENCRYPTION_KEY (Strapi core's own) and WEBX_ENCRYPTION_KEY (webx's,
+      # below) by design — different security domains.
+      PII_ENCRYPTION_KEY: ${PII_ENCRYPTION_KEY:?set PII_ENCRYPTION_KEY}
+      # Demo MFA gate on Strapi's own native /admin UI (utils/mfa.ts) — TOTP
+      # secret + HMAC cookie-signing secret. These were never wired through
+      # to this container at all, so a value set in .env was silently
+      # ignored and the code's own hardcoded fallbacks (a literal
+      # well-known example TOTP secret) always applied in every deployment,
+      # found in a full-codebase audit (2026-09-12). Left optional, not
+      # `:?`-required like the secrets above — this gate is a documented
+      # demo/soft protection (doesn't cover the real admin login API, only
+      # direct browser navigation — see MFA_ENABLED below to turn it off
+      # instead of relying on it). Set real values here if you want it to
+      # mean anything in production; MFA_COOKIE_SECRET falls back to
+      # ADMIN_JWT_SECRET when unset, which is a reasonable default once that
+      # secret itself is real.
+      MFA_ENABLED: ${MFA_ENABLED:-true}
+      MFA_SECRET: ${MFA_SECRET:-}
+      MFA_COOKIE_SECRET: ${MFA_COOKIE_SECRET:-}
+      # Public-site's real production domain(s), comma-separated — needed so
+      # its browser-side calls (e.g. the cookie-consent banner) pass CORS.
+      # Leave unset for a Docker-Compose-only deploy where public-site is
+      # served from the same host under a path Strapi already trusts.
+      WEBX_PUBLIC_SITE_ORIGINS: ${WEBX_PUBLIC_SITE_ORIGINS:-}
+      APP_KEYS: ${APP_KEYS:?set APP_KEYS}
+      API_TOKEN_SALT: ${API_TOKEN_SALT:?set API_TOKEN_SALT}
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET}
+      TRANSFER_TOKEN_SALT: ${TRANSFER_TOKEN_SALT:?set TRANSFER_TOKEN_SALT}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      # Seeds the release-scheduler's own login (src/seed/seed.ts's
+      # seedScheduler) — must match what's set on `webx` and `release-scheduler`
+      # below, since all three just reference the same .env value.
+      STRAPI_SCHEDULER_PASSWORD: ${STRAPI_SCHEDULER_PASSWORD:?set STRAPI_SCHEDULER_PASSWORD}
+      # The demo content (sample articles and pages), for an edition that carries a demo pack; the Community edition has none,
+      # and this changes nothing there. Strapi writes none of it in production unless this is 1 (for a demo install: one start,
+      # then empty again), because it fills whatever it finds empty and so would change a real site's content (DEPLOY.md, "Demo
+      # content").
+      WEBX_SEED_DEMO: ${WEBX_SEED_DEMO:-}
+      # The default workspace (the one a request that names none gets, and whose pages are at the root of the public site) and
+      # the prefix of the reference numbers of a workspace that has none of its own. The product names neither itself: with
+      # these unset they are the first workspace created and REF. webx-control below is given the same two; a deployment that
+      # wants its own sets them in .env, or in its docker-compose.override.yml.
+      WEBX_DEFAULT_TENANT: ${WEBX_DEFAULT_TENANT:-}
+      WEBX_REF_PREFIX: ${WEBX_REF_PREFIX:-}
+      # Shared secret for the /api/internal/* routes (tenant-of,
+      # custom-role-permissions) — must match webx's own STRAPI_INTERNAL_SECRET
+      # and, where a WordPress engine runs beside it, that engine's
+      # WEBX_INTERNAL_SECRET (same .env value, a different env-var name on
+      # each service, intentional — see internal.ts's own comment).
+      WEBX_INTERNAL_SECRET: ${STRAPI_INTERNAL_SECRET:?set STRAPI_INTERNAL_SECRET}
+      # webx-control, turned on phase by phase (docs/migration-runbook.md); each is off while empty. WEBX_CONTROL_URL with
+      # WEBX_CONTROL_SERVICE_TOKEN: Strapi's dashboards read webx-control's records too (C3, C5). WEBX_STRAPI_CONTROL_ENGINE_TOKEN
+      # (the value of webx-control's WEBX_CONTROL_ENGINE_TOKEN, under a name of its own so the operator decides when Strapi gets it):
+      # Strapi checks webx-control's acting token (C4 step 8) and reads held field policies from it. WEBX_CONTROL_HOLDS: Studio's
+      # value. WEBX_CONTROL_OWNS=1: the moved types answer 410 (C6). WEBX_LEGACY_SIGN_IN=off: the old sign-in retired (C4 step 11).
+      # WEBX_LEGACY_ACTING=1 believes the old acting headers everywhere again (step 8's rollback). WEBX_SERVICE_ACCOUNTS: more
+      # service accounts' e-mails, comma-separated.
+      WEBX_CONTROL_URL: ${WEBX_CONTROL_URL:-}
+      WEBX_CONTROL_SERVICE_TOKEN: ${WEBX_CONTROL_SERVICE_TOKEN:-}
+      WEBX_CONTROL_ENGINE_TOKEN: ${WEBX_STRAPI_CONTROL_ENGINE_TOKEN:-}
+      WEBX_CONTROL_HOLDS: ${WEBX_CONTROL_HOLDS:-}
+      WEBX_CONTROL_OWNS: ${WEBX_CONTROL_OWNS:-}
+      WEBX_LEGACY_SIGN_IN: ${WEBX_LEGACY_SIGN_IN:-}
+      WEBX_LEGACY_ACTING: ${WEBX_LEGACY_ACTING:-}
+      WEBX_SERVICE_ACCOUNTS: ${WEBX_SERVICE_ACCOUNTS:-}
+    volumes:
+      - strapi-uploads:/app/public/uploads
+    ports:
+      # `webx` is the actual product surface (its login proxies to Strapi
+      # server-side, over the internal docker network — a browser never
+      # needs to reach this port for the normal editor workflow). This port
+      # only matters for Strapi's own native /admin UI (a fallback/service-
+      # account surface) and direct API calls. Bound to loopback by default
+      # so an operator can still reach it (SSH tunnel, or a shell on the
+      # host) without it being open to the network by default — found
+      # publicly reachable with no reverse-proxy/TLS step required in front
+      # of it in a full-codebase audit (2026-09-12). Remove the
+      # "127.0.0.1:" prefix if you have a real reason to expose it directly.
+      - "127.0.0.1:${STRAPI_PORT:-1337}:1337"
+
+  webx:
+    build: ./webx-studio
+    restart: unless-stopped
+    depends_on:
+      - strapi
+    environment:
+      NODE_ENV: production
+      STRAPI_URL: http://strapi:1337
+      # Shared secret for governance.ts's internal cross-tenant/custom-role
+      # lookups (GET /api/internal/tenant-of, /custom-role-permissions) —
+      # must match strapi's own WEBX_INTERNAL_SECRET above.
+      STRAPI_INTERNAL_SECRET: ${STRAPI_INTERNAL_SECRET:?set STRAPI_INTERNAL_SECRET}
+      # AI (optional): point at the litellm service or any OpenAI-compatible gateway
+      LITELLM_URL: ${LITELLM_URL:-}
+      LITELLM_KEY: ${LITELLM_KEY:-}
+      # RAG vector store: leave WEBX_VECTOR empty for in-app cosine, or 'pgvector'
+      WEBX_VECTOR: ${WEBX_VECTOR:-}
+      PGVECTOR_URL: ${PGVECTOR_URL:-}
+      # Plan limits, plan names, the Plans & Billing page and the billing routes (DEPLOY.md, "Plan limits and billing"): on, off or
+      # auto (on where STRIPE_SECRET_KEY is set). Empty is the edition's own default: auto in the Community edition, which with no
+      # Stripe key means no limits at all. This file does not pass the Stripe variables to Studio.
+      WEBX_PLAN_LIMITS: ${WEBX_PLAN_LIMITS:-}
+      # Studio's own per-address limits (sign-in and the API's POSTs) believe the X-Forwarded-For entry the outermost of this many
+      # reverse proxies added (webx-studio/.env.example); 0 ignores the header
+      WEBX_TRUSTED_PROXIES: ${WEBX_TRUSTED_PROXIES:-1}
+      # Other origins whose pages may post to Studio's API from a browser (the rest are refused as cross-site; webx-studio/.env.example)
+      WEBX_TRUSTED_ORIGINS: ${WEBX_TRUSTED_ORIGINS:-}
+      # Release scheduler (see the release-scheduler service below): the
+      # secret protects POST /api/internal/releases/process-due itself; the
+      # STRAPI_SCHEDULER_* pair is the account this process logs in as to
+      # actually publish (must match the strapi service's own
+      # STRAPI_SCHEDULER_PASSWORD above — same seeded account, same secret).
+      # WORDPRESS_SCHEDULER_* only matters if a release ever contains a
+      # WordPress-backed item; leave blank if this deployment has no
+      # WordPress engine tenant.
+      WEBX_SCHEDULER_SECRET: ${WEBX_SCHEDULER_SECRET:?set WEBX_SCHEDULER_SECRET}
+      STRAPI_SCHEDULER_EMAIL: scheduler@webx.local
+      STRAPI_SCHEDULER_PASSWORD: ${STRAPI_SCHEDULER_PASSWORD:?set STRAPI_SCHEDULER_PASSWORD}
+      WORDPRESS_SCHEDULER_USERNAME: ${WORDPRESS_SCHEDULER_USERNAME:-}
+      WORDPRESS_SCHEDULER_APP_PASSWORD: ${WORDPRESS_SCHEDULER_APP_PASSWORD:-}
+      # SSO (Keycloak) — encrypts each tenant's Keycloak client secret and
+      # JIT-provisioned shadow Strapi passwords at rest. Only required if a
+      # tenant enables SSO in its Single Sign-On settings page.
+      WEBX_ENCRYPTION_KEY: ${WEBX_ENCRYPTION_KEY:-}
+      # SSO deprovisioning sync (see sso-reconcile-scheduler below) — a
+      # Keycloak MASTER-REALM admin credential, same one used to set up
+      # realms/clients by hand (same values as the keycloak service's own
+      # KEYCLOAK_ADMIN/KEYCLOAK_ADMIN_PASSWORD below, reused not duplicated).
+      # Only required if any tenant has SSO enabled.
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-}
+      # WebX Agent background jobs: this process runs a worker (see
+      # webx-studio/.env.example). Jobs are leased in Strapi, so replicas are safe.
+      AGENT_WORKER_ENABLED: ${AGENT_WORKER_ENABLED:-1}
+      AGENT_WORKER_CONCURRENCY: ${AGENT_WORKER_CONCURRENCY:-3}
+      AGENT_SLICE_TURNS: ${AGENT_SLICE_TURNS:-8}
+      # webx-control, turned on phase by phase (docs/migration-runbook.md); each is off while empty. WEBX_CONTROL_URL with
+      # WEBX_CONTROL_SERVICE_TOKEN: the audit log and the bookkeeping and visitors' records go to webx-control (C3, C5).
+      # WEBX_CONTROL_HOLDS: field-policy, menu-item, tenant (C3). WEBX_CONTROL_QUEUE=1: the job queue (C5). WEBX_CONTROL_REBUILDS=1:
+      # rebuilds asked through webx-control. WEBX_CONTROL_IDENTITY both|control with WEBX_CONTROL_AUTH_TOKEN: sign-in through
+      # webx-control (C4 steps 6, 7). WEBX_ENGINE_CHECKS_ACTING=1, WEBX_WORDPRESS_CHECKS_ACTING=1, WEBX_RUST_CHECKS_ACTING=1: the
+      # operator saying that engine checks webx-control's acting token (steps 8, 9). WEBX_CONTROL_OWNS=1 (C6).
+      # WEBX_LEGACY_SIGN_IN=off (step 11).
+      WEBX_CONTROL_URL: ${WEBX_CONTROL_URL:-}
+      WEBX_CONTROL_SERVICE_TOKEN: ${WEBX_CONTROL_SERVICE_TOKEN:-}
+      WEBX_CONTROL_AUTH_TOKEN: ${WEBX_CONTROL_AUTH_TOKEN:-}
+      WEBX_CONTROL_HOLDS: ${WEBX_CONTROL_HOLDS:-}
+      WEBX_CONTROL_QUEUE: ${WEBX_CONTROL_QUEUE:-}
+      WEBX_CONTROL_REBUILDS: ${WEBX_CONTROL_REBUILDS:-}
+      WEBX_CONTROL_IDENTITY: ${WEBX_CONTROL_IDENTITY:-}
+      WEBX_ENGINE_CHECKS_ACTING: ${WEBX_ENGINE_CHECKS_ACTING:-}
+      WEBX_WORDPRESS_CHECKS_ACTING: ${WEBX_WORDPRESS_CHECKS_ACTING:-}
+      WEBX_RUST_CHECKS_ACTING: ${WEBX_RUST_CHECKS_ACTING:-}
+      WEBX_CONTROL_OWNS: ${WEBX_CONTROL_OWNS:-}
+      WEBX_LEGACY_SIGN_IN: ${WEBX_LEGACY_SIGN_IN:-}
+    # On stop, running job slices finish their current turn and go back to the
+    # queue (the worker waits up to 20s); anything slower is reclaimed after
+    # its lease expires.
+    stop_grace_period: 30s
+    ports:
+      - "${WEBX_PORT:-3000}:3000"
+
+  # Ticks POST /api/internal/releases/process-due on an interval so scheduled
+  # Releases (Releases.tsx's "Schedule" button) actually fire — nothing else
+  # in this stack calls that endpoint (deliberately not an in-process timer
+  # inside `webx` itself: this repo may run multiple `webx` replicas behind a
+  # load balancer, and an in-process interval would tick once per replica,
+  # double-processing the same due release — see the route's own comment).
+  release-scheduler:
+    image: curlimages/curl:8.10.1
+    restart: unless-stopped
+    depends_on:
+      - webx
+    environment:
+      WEBX_SCHEDULER_SECRET: ${WEBX_SCHEDULER_SECRET:?set WEBX_SCHEDULER_SECRET}
+      INTERVAL_SECONDS: ${RELEASE_SCHEDULER_INTERVAL_SECONDS:-60}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          curl -sf -X POST -H "X-Internal-Secret: $$WEBX_SCHEDULER_SECRET" http://webx:3000/api/internal/releases/process-due \
+            || echo "[release-scheduler] tick failed"
+          sleep "$$INTERVAL_SECONDS"
+        done
+
+  # Ticks POST /api/internal/agent/tick so WebX Agent schedules start their
+  # jobs on time, and each webx worker is woken to claim queued jobs (expired
+  # leases are reaped by the claim). Same not-an-in-process-timer reasoning as
+  # release-scheduler above; ticks may overlap safely, since a schedule only
+  # advances by compare-and-set in Strapi.
+  agent-scheduler:
+    image: curlimages/curl:8.10.1
+    restart: unless-stopped
+    depends_on:
+      - webx
+    environment:
+      WEBX_SCHEDULER_SECRET: ${WEBX_SCHEDULER_SECRET:?set WEBX_SCHEDULER_SECRET}
+      INTERVAL_SECONDS: ${AGENT_SCHEDULER_INTERVAL_SECONDS:-60}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          curl -sf -X POST -H "X-Internal-Secret: $$WEBX_SCHEDULER_SECRET" http://webx:3000/api/internal/agent/tick \
+            || echo "[agent-scheduler] tick failed"
+          sleep "$$INTERVAL_SECONDS"
+        done
+
+  # Ticks POST /api/internal/sso/reconcile so removing someone from Keycloak
+  # actually revokes (deactivates) their WebX access instead of leaving a
+  # JIT-provisioned account active forever — see governance.ts's
+  # reconcileSsoDeprovisioning. Same not-an-in-process-timer reasoning as
+  # release-scheduler above. Longer default interval: deprovisioning doesn't
+  # need release-scheduler's 60s promptness.
+  sso-reconcile-scheduler:
+    image: curlimages/curl:8.10.1
+    restart: unless-stopped
+    depends_on:
+      - webx
+    environment:
+      WEBX_SCHEDULER_SECRET: ${WEBX_SCHEDULER_SECRET:?set WEBX_SCHEDULER_SECRET}
+      INTERVAL_SECONDS: ${SSO_RECONCILE_INTERVAL_SECONDS:-900}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          curl -sf -X POST -H "X-Internal-Secret: $$WEBX_SCHEDULER_SECRET" http://webx:3000/api/internal/sso/reconcile \
+            || echo "[sso-reconcile-scheduler] tick failed"
+          sleep "$$INTERVAL_SECONDS"
+        done
+
+  # Nightly Postgres + uploads-volume backup (DEPLOY.md's production
+  # checklist item). Local-only for now — writes into the db-backups volume
+  # on this same host, not off-site; wiring an S3-compatible upload target
+  # is the natural next step once one is chosen. Runs strapi-cms's own
+  # backup-db.js (see that file) rather than duplicating its rotation logic
+  # here in shell.
+  db-backup:
+    build:
+      context: ./strapi-cms
+      dockerfile: Dockerfile.backup
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_CLIENT: postgres
+      DATABASE_HOST: db
+      DATABASE_PORT: 5432
+      DATABASE_NAME: ${DATABASE_NAME:-strapi}
+      DATABASE_USERNAME: ${DATABASE_USERNAME:-strapi}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD}
+      UPLOADS_SRC: /app/uploads-src
+      BACKUP_KEEP: ${BACKUP_KEEP:-30}
+      INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+    volumes:
+      - db-backups:/app/backups
+      - strapi-uploads:/app/uploads-src:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          node scripts/backup-db.js || echo "[db-backup] backup failed"
+          node scripts/restore-test.js || echo "[db-backup] RESTORE DRILL FAILED — the backup just taken may not be restorable"
+          sleep "$$INTERVAL_SECONDS"
+        done
+
+  litellm:
+    # Was `:main-latest` — a floating tag, which silently changes what
+    # ships on every pull, with no diff to review. Worse here than a
+    # typical `:latest`: confirmed live (2026-09-12) that `main-latest`
+    # currently resolves to a *prerelease dev build* (v1.102.0-dev.2), not
+    # even LiteLLM's own latest stable release. Pinned to v1.100.1, the
+    # latest tag LiteLLM's own release history marks stable (also aliased
+    # `main-stable` by the vendor, a floating-but-vetted alternative not
+    # used here, for the same reason: a pinned tag is the same bytes every
+    # time) — bump deliberately, not automatically, per LiteLLM's own
+    # deploy docs recommendation to pin a version rather than a moving tag.
+    image: ghcr.io/berriai/litellm:v1.100.1
+    restart: unless-stopped
+    profiles: ["ai"]
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+    environment:
+      # Was ${LITELLM_MASTER_KEY:-} (silently blank-able) — LiteLLM treats an
+      # unset/empty master key as "no auth required" on its own OpenAI-
+      # compatible endpoints, so an operator who ran this profile without
+      # setting it got a gateway holding real ANTHROPIC/OPENAI/GEMINI keys
+      # reachable with zero auth on whatever LITELLM_PORT is bound to. Found
+      # in a full-codebase audit (2026-09-12). Now hard-required, matching
+      # every other secret in this file.
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      # litellm/config.yaml's webx-kimi model has read os.environ/MOONSHOT_API_KEY
+      # since it was added, but this var was never passed through here — an
+      # operator could set MOONSHOT_API_KEY in their root .env and it would
+      # silently never reach the container, since docker-compose only forwards
+      # env vars a service's own `environment:` block explicitly names. Found
+      # while walking someone through setting up Kimi (2026-09-14).
+      MOONSHOT_API_KEY: ${MOONSHOT_API_KEY:-}
+    ports:
+      # Pure backend gateway — nothing ever reaches it directly from a
+      # browser (every AI feature calls it server-side, from `webx`, over
+      # the internal docker network). Bound to loopback by default so it's
+      # reachable for an operator's own debugging (an SSH tunnel, or a shell
+      # on the host itself) without being open to the network by default;
+      # remove the "127.0.0.1:" prefix to expose it directly if you have a
+      # real reason to (found publicly reachable in a full-codebase audit,
+      # 2026-09-12, combined with the master-key gap above).
+      - "127.0.0.1:${LITELLM_PORT:-4000}:4000"
+
+  # Keycloak — optional (profile "keycloak"): SSO/OIDC identity broker for
+  # tenants with SSO configured (see webx-studio's SsoSettings.tsx /
+  # lib/oidc.ts). v1 scope is manual realm/client setup via Keycloak's own
+  # admin console — no automated realm provisioning. Independently runnable
+  # since local dev doesn't otherwise touch Docker:
+  #   docker compose --profile keycloak up -d keycloak
+  # then set a tenant's Issuer URL (in the SSO settings page) to
+  # http://localhost:${KEYCLOAK_PORT:-8082}/realms/<your-realm>.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    restart: unless-stopped
+    profiles: ["keycloak"]
+    command: ["start-dev"]
+    environment:
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD}
+    ports:
+      - "${KEYCLOAK_PORT:-8082}:8080"
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+
+  # The WebX control plane (webx-control/README.md): tenant registry, identity tokens, bookkeeping, the job queue, and the visitors'
+  # runtime routes (cookie consent, search statistics, captcha, forms with encrypted personal data and files, mail, the site
+  # assistant). Optional; one Rust binary with one SQLite file on the control-data volume (back it up like the database), or, with
+  # WEBX_CONTROL_DATABASE_URL set, Postgres: the `db` service will do, in a schema of its own (webx_control) that db-backup's
+  # pg_dump covers. Moving the file there: `docker compose run --rm -e WEBX_CONTROL_DATABASE_URL=... webx-control copy-db --from
+  # /data/control.db` (DEPLOY.md, "webx-control and the Rust engine on Postgres").
+  # To use it: give `webx` and `strapi` WEBX_CONTROL_URL=http://webx-control:1400 and the same WEBX_CONTROL_SERVICE_TOKEN, and build
+  # public-site with PUBLIC_CONTROL_URL set to this service's public address (behind your reverse proxy, which must set
+  # X-Forwarded-For: the per-address limits key on the entry it adds; WEBX_TRUSTED_PROXIES says how many proxies there are).
+  webx-control:
+    build: ./webx-control
+    restart: unless-stopped
+    profiles: ["control"]
+    environment:
+      # empty: the SQLite file on the control-data volume; e.g. postgres://<user>:<password>@db:5432/<database> for Postgres
+      WEBX_CONTROL_DATABASE_URL: ${WEBX_CONTROL_DATABASE_URL:-}
+      WEBX_CONTROL_SERVICE_TOKEN: ${WEBX_CONTROL_SERVICE_TOKEN:?set WEBX_CONTROL_SERVICE_TOKEN}
+      WEBX_CONTROL_ADMIN_TOKEN: ${WEBX_CONTROL_ADMIN_TOKEN:-}
+      # identity (docs/c4-identity-plan.md, steps 1 and 2; nothing calls these yet). AUTH is Studio's alone and makes people's
+      # tokens and sessions, ENGINE is the engines' read-only credential; each must differ from every other token. SIGNING_KEY
+      # (make one with `webx-control keygen`) belongs in the environment in production; SIGNING_KEY_PREVIOUS is set only while a
+      # key rotation settles (see webx-control/README.md, Identity)
+      WEBX_CONTROL_AUTH_TOKEN: ${WEBX_CONTROL_AUTH_TOKEN:-}
+      WEBX_CONTROL_ENGINE_TOKEN: ${WEBX_CONTROL_ENGINE_TOKEN:-}
+      WEBX_CONTROL_SIGNING_KEY: ${WEBX_CONTROL_SIGNING_KEY:-}
+      WEBX_CONTROL_SIGNING_KEY_PREVIOUS: ${WEBX_CONTROL_SIGNING_KEY_PREVIOUS:-}
+      WEBX_CONTROL_SECRET_KEY: ${WEBX_CONTROL_SECRET_KEY:-}
+      # the SAME value as strapi's PII_ENCRYPTION_KEY, so rows and files move between the two without re-encryption
+      WEBX_PII_KEY: ${PII_ENCRYPTION_KEY:?set PII_ENCRYPTION_KEY}
+      WEBX_PUBLIC_SITE_ORIGINS: ${WEBX_PUBLIC_SITE_ORIGINS:-}
+      # how many reverse proxies of yours stand in front: the per-address limits believe the X-Forwarded-For entry the outermost
+      # of them added, never one the caller wrote; 0 if the service is reachable directly (then the connecting address counts)
+      WEBX_TRUSTED_PROXIES: ${WEBX_TRUSTED_PROXIES:-1}
+      # where the site assistant reads a Strapi workspace's content (a workspace's own engineUrl in the registry wins)
+      WEBX_ENGINE_URL: http://strapi:1337
+      WEBX_SMTP_URL: ${WEBX_SMTP_URL:-}
+      WEBX_MAIL_FROM: ${WEBX_MAIL_FROM:-}
+      WEBX_COMPLAINT_NOTIFY_EMAIL: ${COMPLAINT_NOTIFY_EMAIL:-}
+      # the same two as strapi above: the default workspace and the reference numbers' prefix
+      WEBX_DEFAULT_TENANT: ${WEBX_DEFAULT_TENANT:-}
+      WEBX_REF_PREFIX: ${WEBX_REF_PREFIX:-}
+      LITELLM_URL: ${LITELLM_URL:-}
+      LITELLM_KEY: ${LITELLM_KEY:-}
+    volumes:
+      - control-data:/data
+    ports:
+      - "${WEBX_CONTROL_PORT:-1400}:1400"
+
+volumes:
+  db-data:
+  strapi-uploads:
+  db-backups:
+  keycloak-data:
+  control-data:

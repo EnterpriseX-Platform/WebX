@@ -22,8 +22,8 @@ const CONTROL_ACTIONS = [
 ];
 const badgeOf = (a?: string) =>
   a && CONTROL_WARN.has(a) ? "b-warn" : a && CONTROL_OK.has(a) ? "b-ok" : a && CONTROL_NEW.has(a) ? "b-acc" :
-  a === "delete" || a === "remove_user" || a === "mfa_disable" || a === "security_mfa_require_disable" || a === "delete_api_token" || a === "custom_role_delete" || a === "custom_role_unassign" || a === "sso_deprovisioned" ? "b-warn"
-  : a === "publish" || a === "mfa_enable" || a === "security_mfa_require_enable" || a === "sso_reprovisioned" ? "b-ok"
+  a === "delete" || a === "remove_user" || a === "mfa_disable" || a === "security_mfa_require_disable" || a === "delete_api_token" || a === "custom_role_delete" || a === "custom_role_unassign" || a === "sso_deprovisioned" || a === "sso_require_disable" || a === "sso_autocreate_disable" ? "b-warn"
+  : a === "publish" || a === "mfa_enable" || a === "security_mfa_require_enable" || a === "sso_reprovisioned" || a === "sso_require_enable" || a === "sso_autocreate_enable" ? "b-ok"
   : a === "create" || a === "create_user" || a === "signup" || a === "create_api_token" || a === "sso_jit_provision" || a === "custom_role_create" || a === "custom_role_assign" ? "b-acc"
   : "b-mut";
 
@@ -49,7 +49,7 @@ export default function AuditLog() {
   useEffect(() => { load(); }, [load]);
 
   const fmt = (iso?: string) => { if (!iso) return ""; try { return new Date(iso).toLocaleString(lang === "th" ? "th-TH" : "en-GB", { dateStyle: "medium", timeStyle: "short" }); } catch { return iso; } };
-  const actions = ["create", "update", "publish", "unpublish", "delete", "create_user", "remove_user", "rebuild_public_site", "signup", "mfa_enable", "mfa_disable", "security_mfa_require_enable", "security_mfa_require_disable", "create_api_token", "delete_api_token", "sso_config_update", "sso_jit_provision", "sso_deprovisioned", "sso_reprovisioned", "custom_role_create", "custom_role_update", "custom_role_delete", "custom_role_assign", "custom_role_unassign", ...CONTROL_ACTIONS];
+  const actions = ["create", "update", "publish", "unpublish", "delete", "create_user", "remove_user", "rebuild_public_site", "signup", "mfa_enable", "mfa_disable", "security_mfa_require_enable", "security_mfa_require_disable", "create_api_token", "delete_api_token", "sso_config_update", "sso_jit_provision", "sso_deprovisioned", "sso_reprovisioned", "sso_require_enable", "sso_require_disable", "sso_autocreate_enable", "sso_autocreate_disable", "custom_role_create", "custom_role_update", "custom_role_delete", "custom_role_assign", "custom_role_unassign", ...CONTROL_ACTIONS];
   const shown = filter ? logs.filter((l) => l.action === filter) : logs;
 
   return (

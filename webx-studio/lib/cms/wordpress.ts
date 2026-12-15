@@ -24,6 +24,7 @@ import { CmsError } from "./types";
 import { engineAuth, engineAuthHeaders } from "../engineAuth";
 import { WORDPRESS_URL, WEBX_WP_PII_KEY } from "../config";
 import { genTempPassword } from "./genPassword";
+import { engineId } from "./engineRef";
 
 const BASE = WORDPRESS_URL;
 
@@ -420,7 +421,7 @@ export const wordpressAdapter: CmsAdapter = {
     async get<T = any>(uid: string, id: string): Promise<T | null> {
       const { restBase } = resolvePostType(uid);
       const [r, terms] = await Promise.all([
-        fetch(BASE + "/wp/v2/" + restBase + "/" + encodeURIComponent(id) + "?context=edit", { headers: await authHeaders(), cache: "no-store" }),
+        fetch(BASE + "/wp/v2/" + restBase + "/" + engineId(id) + "?context=edit", { headers: await authHeaders(), cache: "no-store" }),
         wtenantTerms(),
       ]);
       if (!r.ok) throw new CmsError("get failed", r.status);
@@ -443,7 +444,7 @@ export const wordpressAdapter: CmsAdapter = {
       refuseUnkept(uid, data, "update");
       const terms = await wtenantTerms();
       const body = splitAcfFields(uid, encodeJsonFields(uid, tenantKeyToWtenant(data, terms)));
-      const r = await fetch(BASE + "/wp/v2/" + restBase + "/" + encodeURIComponent(id), {
+      const r = await fetch(BASE + "/wp/v2/" + restBase + "/" + engineId(id), {
         method: "POST", headers: await authHeaders({ "Content-Type": "application/json" }), // WP REST uses POST for partial updates
         body: JSON.stringify(body), cache: "no-store",
       });
@@ -452,7 +453,7 @@ export const wordpressAdapter: CmsAdapter = {
     },
     async remove(uid: string, id: string): Promise<void> {
       const { restBase } = resolvePostType(uid);
-      const r = await fetch(BASE + "/wp/v2/" + restBase + "/" + encodeURIComponent(id) + "?force=true", { method: "DELETE", headers: await authHeaders(), cache: "no-store" });
+      const r = await fetch(BASE + "/wp/v2/" + restBase + "/" + engineId(id) + "?force=true", { method: "DELETE", headers: await authHeaders(), cache: "no-store" });
       if (!r.ok) throw new CmsError("delete failed", r.status);
     },
   },
@@ -460,7 +461,7 @@ export const wordpressAdapter: CmsAdapter = {
   publish: {
     async publish(uid: string, id: string): Promise<void> {
       const { restBase } = resolvePostType(uid);
-      const r = await fetch(BASE + "/wp/v2/" + restBase + "/" + encodeURIComponent(id), {
+      const r = await fetch(BASE + "/wp/v2/" + restBase + "/" + engineId(id), {
         method: "POST", headers: await authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ status: "publish" }), cache: "no-store",
       });
@@ -468,7 +469,7 @@ export const wordpressAdapter: CmsAdapter = {
     },
     async unpublish(uid: string, id: string): Promise<void> {
       const { restBase } = resolvePostType(uid);
-      const r = await fetch(BASE + "/wp/v2/" + restBase + "/" + encodeURIComponent(id), {
+      const r = await fetch(BASE + "/wp/v2/" + restBase + "/" + engineId(id), {
         method: "POST", headers: await authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ status: "draft" }), cache: "no-store",
       });
@@ -501,7 +502,7 @@ export const wordpressAdapter: CmsAdapter = {
         const id = terms.byKey.get(tenantKey);
         if (id != null) {
           try {
-            await fetch(BASE + "/wp/v2/media/" + m.id, {
+            await fetch(BASE + "/wp/v2/media/" + engineId(m.id), {
               method: "POST", headers: await authHeaders({ "Content-Type": "application/json" }),
               body: JSON.stringify({ wtenant: [id] }), cache: "no-store",
             });
@@ -526,14 +527,14 @@ export const wordpressAdapter: CmsAdapter = {
       if (patch.caption !== undefined) body.caption = patch.caption ?? "";
       if (patch.alt !== undefined) body.alt_text = patch.alt ?? "";
       if (patch.tags !== undefined) body.acf = { tags: patch.tags ?? "" };
-      const r = await fetch(BASE + "/wp/v2/media/" + id + "?context=edit", {
+      const r = await fetch(BASE + "/wp/v2/media/" + engineId(id) + "?context=edit", {
         method: "POST", headers: await authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body), cache: "no-store",
       });
       if (!r.ok) throw new CmsError("media update failed", r.status);
       return toMediaAsset(await json(r));
     },
     async remove(id): Promise<void> {
-      const r = await fetch(BASE + "/wp/v2/media/" + id + "?force=true", { method: "DELETE", headers: await authHeaders(), cache: "no-store" });
+      const r = await fetch(BASE + "/wp/v2/media/" + engineId(id) + "?force=true", { method: "DELETE", headers: await authHeaders(), cache: "no-store" });
       if (!r.ok) throw new CmsError("media remove failed", r.status);
     },
   },
@@ -610,7 +611,7 @@ export const wordpressAdapter: CmsAdapter = {
       const meR = await fetch(BASE + "/wp/v2/users/me", { headers: await authHeaders(), cache: "no-store" });
       const me = await json(meR);
       const reassign = me?.id ? "&reassign=" + me.id : "";
-      const r = await fetch(BASE + "/wp/v2/users/" + id + "?force=true" + reassign, {
+      const r = await fetch(BASE + "/wp/v2/users/" + engineId(id) + "?force=true" + reassign, {
         method: "DELETE", headers: await authHeaders(), cache: "no-store",
       });
       if (!r.ok) throw new CmsError("remove user failed", r.status);

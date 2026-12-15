@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import Icon from "./Icon";
 import { useLang } from "./LangProvider";
 import { useTenant } from "./TenantProvider";
+// the sign-in rules (lib/cms/signOnRules.ts) under the provider's settings: a door, so an edition that has a card for them draws it here
+import SsoRules from "@edition/SsoRules";
 
 const lbl: any = { display: "block", fontSize: 12, color: "var(--muted)", margin: "10px 0 4px" };
 
@@ -18,6 +20,7 @@ export default function SsoSettings() {
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ t: string; ok: boolean } | null>(null);
   const [copied, setCopied] = useState("");
+  const [saves, setSaves] = useState(0); // how many times the provider was saved here: what the rules below may do depends on it
   // C4 step 7: a workspace that signs in through webx-control keeps its provider there (its mode is an operator's), and has its own
   // callback address
   const [control, setControl] = useState<{ mode: string; callbackPath: string } | null>(null);
@@ -48,7 +51,7 @@ export default function SsoSettings() {
       });
       const j = await r.json().catch(() => ({}));
       setMsg(r.ok ? { t: t("sso.saved"), ok: true } : { t: j.error || "Save failed", ok: false });
-      if (r.ok) { setClientSecret(""); if (clientSecret) setHasSecret(true); }
+      if (r.ok) { setClientSecret(""); if (clientSecret) setHasSecret(true); setSaves((n) => n + 1); }
     } catch { setMsg({ t: "Cannot reach the backend.", ok: false }); }
     finally { setSaving(false); }
   }
@@ -127,6 +130,8 @@ export default function SsoSettings() {
           )}
         </div>
       )}
+
+      {!loading && tenant && <SsoRules tenant={tenant} refresh={saves} />}
 
       <div className="notice"><Icon name="shield" /> {t(control ? "sso.footControl" : "sso.foot")}</div>
     </>

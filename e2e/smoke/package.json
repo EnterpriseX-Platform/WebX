@@ -1,0 +1,12 @@
+{
+  "name": "webx-smoke",
+  "private": true,
+  "version": "0.0.1",
+  "description": "A browser smoke test of a WebX stack that was just started with docker compose (README.md)",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.48.0"
+  }
+}

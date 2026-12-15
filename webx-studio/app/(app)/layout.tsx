@@ -4,6 +4,7 @@ import { engineAuth } from "@/lib/engineAuth";
 import { wordpressMe } from "@/lib/wordpress";
 import { resolveMyTenant, mfaEnforcementStatus, controlWorkspaces, workspaceEngine, workspacePlans } from "@/lib/cms/governance";
 import { controlSession, hasControlCookie } from "@/lib/identity";
+import { planLimitsOn } from "@/lib/plans";
 // Studio's frame. "@edition/" is components/enterprise when that folder is there and components/community when it is not
 // (tsconfig.json), so the same line builds either edition.
 import Shell from "@edition/EditionShell";
@@ -32,7 +33,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     const own = await workspaceEngine(cs.tenantKey).catch(() => null);
     const engine = own === "wordpress" ? "wordpress" : "strapi";
     return (
-      <TenantProvider tenants={tenants} engine={engine} onRust={own === "rust"} activeKey={cs.tenantKey} switchVia="control">
+      <TenantProvider tenants={tenants} engine={engine} onRust={own === "rust"} planLimits={planLimitsOn()} activeKey={cs.tenantKey} switchVia="control">
         <AgentProvider>
           <SessionKeeper />
           <Shell user={user} connected mfaEnforcement={mfa}>{children}</Shell>
@@ -93,7 +94,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const mfa = wp ? null : await mfaEnforcementStatus().catch(() => null);
 
   return (
-    <TenantProvider tenants={tenants} engine={engine}>
+    <TenantProvider tenants={tenants} engine={engine} planLimits={planLimitsOn()}>
       <AgentProvider>
         <SessionKeeper />
         {/* Under WordPress there's no equivalent "extra" console endpoint to

@@ -3,7 +3,8 @@ import { cookies } from "next/headers";
 import { strapiLogin } from "@/lib/strapi";
 import { wordpressLogin } from "@/lib/wordpress";
 import { SESSION_COOKIE, SESSION_TTL, REFRESH_COOKIE, REFRESH_TTL, ENGINE_COOKIE, MFA_PENDING_COOKIE, MFA_PENDING_TTL } from "@/lib/config";
-import { isMfaEnabled, rosterTenantKeyOf } from "@/lib/cms/governance";
+import { isMfaEnabled, passwordSignInRequiresSso, rosterTenantKeyOf } from "@/lib/cms/governance";
+import { MESSAGES as SIGN_ON_MESSAGES } from "@/lib/cms/signOnRules";
 import { clearControlCookies, endCurrentControlSession, identity } from "@/lib/identity";
 import { legacyGone, legacySignInOff } from "@/lib/legacySignIn";
 
@@ -36,12 +37,30 @@ async function passwordRefusedFor(email: string): Promise<NextResponse | null> {
   return null;
 }
 
+/** E2, "Require single sign-on" (lib/cms/signOnRules.ts): a member of a workspace that requires it signs in with it and takes no
+ * password. When the workspace list cannot be read nobody is let in by password, as passwordRefusedFor does for webx-control's
+ * workspaces. Someone on no workspace's roster (an operator) is never refused: docs/sign-on-rules.md. */
+async function ssoRequiredFor(email: string): Promise<NextResponse | null> {
+  try {
+    const key = await passwordSignInRequiresSso(email);
+    return key ? NextResponse.json({ error: SIGN_ON_MESSAGES.passwordRefused, reason: "sso_required", tenant: key }, { status: 403 }) : null;
+  } catch {
+    return NextResponse.json({ error: "Sign-in is temporarily unavailable — please try again shortly." }, { status: 503 });
+  }
+}
+
 export async function POST(req: Request) {
   // C4 step 11: the engines' own sign-in retired
   if (legacySignInOff()) return legacyGone();
   const { email, password, engine } = await req.json().catch(() => ({}));
   if (!email || !password) {
     return NextResponse.json({ error: "Email and password required" }, { status: 400 });
+  }
+  // E2: decided before the password is tried (as the check on webx-control's workspaces below is), so a right password learns nothing
+  // and no engine session is made. A WordPress username is not an e-mail address: it is asked once WordPress has given the account's.
+  if (engine !== "wordpress") {
+    const refusedSso = await ssoRequiredFor(String(email));
+    if (refusedSso) return refusedSso;
   }
   const jar = await cookies();
   const base = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/" };
@@ -66,6 +85,8 @@ export async function POST(req: Request) {
     if (wpEmail) {
       const refused = await passwordRefusedFor(wpEmail);
       if (refused) return refused;
+      const refusedSso = await ssoRequiredFor(wpEmail);
+      if (refusedSso) return refusedSso;
     } else if (identity()) {
       return NextResponse.json({ error: "This account has no e-mail address to check its workspace's sign-in by." }, { status: 403 });
     }

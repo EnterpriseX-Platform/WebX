@@ -240,6 +240,7 @@ describe("evaluateJobOwner", () => {
     tenant: { key: "acme", engine: "strapi", plan: "pro", adminEmails: ["editor@acme.local"], features: { agent: { level: "draft", background: true } } },
     account: { id: 7, email: "editor@acme.local", active: true },
     livePolicy: POLICY,
+    planLimits: true,
     ...over,
   });
 
@@ -262,6 +263,15 @@ describe("evaluateJobOwner", () => {
     assert.deepEqual(evaluateJobOwner(job, facts({ tenant: { ...t, features: { agent: { level: "draft" } } } })), { ok: false, reason: "policy_changed" });
     assert.deepEqual(evaluateJobOwner(job, facts({ livePolicy: { ...POLICY, level: "suggest" } })), { ok: false, reason: "policy_changed" });
     assert.deepEqual(evaluateJobOwner(job, facts({ livePolicy: null })), { ok: false, reason: "policy_changed" });
+  });
+
+  test("with the plan limits off a workspace on the free plan, or on none, still has its jobs run: only the plan stops mattering", () => {
+    const t = facts().tenant!;
+    assert.deepEqual(evaluateJobOwner(job, facts({ planLimits: false, tenant: { ...t, plan: "free" } })), { ok: true, policy: POLICY });
+    assert.deepEqual(evaluateJobOwner(job, facts({ planLimits: false, tenant: { ...t, plan: undefined } })), { ok: true, policy: POLICY });
+    assert.deepEqual(evaluateJobOwner(job, facts({ planLimits: false, tenant: { ...t, plan: "free", features: { agent: { level: "draft" } } } })), { ok: false, reason: "policy_changed" });
+    assert.deepEqual(evaluateJobOwner(job, facts({ planLimits: false, account: { id: 8, active: true } })), { ok: false, reason: "owner_revoked" });
+    assert.deepEqual(evaluateJobOwner(job, facts({ planLimits: false, livePolicy: null })), { ok: false, reason: "policy_changed" });
   });
 
   test("a job never gains reach: the stricter of the saved and live policy applies", () => {

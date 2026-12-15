@@ -35,6 +35,20 @@
 // behind it at all; hitting the limit blocks the next job or run (a 403,
 // same shape as every other plan-limit check in this codebase), it doesn't
 // auto-charge anything.
+//
+// THE SWITCH. WEBX_PLAN_LIMITS decides whether any of these plans applies:
+//   on    every limit below, the plan names and the Plans & Billing page, as they always were;
+//   off   no limit anywhere (items, seats, assistant runs and tokens, jobs, schedules, minutes), no plan names or upgrade
+//         prompts, no Plans & Billing page, and the billing routes answer as they do with no Stripe key; the assistant and
+//         background jobs, which the free plan keeps from a workspace, are there for every workspace;
+//   auto  on exactly where billing is set up (STRIPE_SECRET_KEY), off where it is not.
+// Unset or blank is the build's own default (components/enterprise/planLimitsDefault.ts: "on"; the Community edition's
+// components/community/planLimitsDefault.ts: "auto"). Anything else stops Studio from starting (planLimitsProblems).
+// This file is the one place that reads the variable AND the one place that reads PLAN_LIMITS (limitsFor below); every other
+// file asks planLimit()/limitsFor() or planLimitsOn(), and tests/plan-limits-switch.test.ts fails when one does not.
+// What a plan includes, or costs, is not decided here: the table below is exactly what it was.
+import defaultMode from "@edition/planLimitsDefault";
+
 export type PlanLimits = {
   items: number;
   seats: number;
@@ -61,7 +75,75 @@ export const PLAN_LIMITS: Record<string, PlanLimits> = {
     agentConcurrentJobs: 8, agentQueuedJobs: 200, agentSchedules: 50, agentJobTokenBudget: 2_000_000, agentJobMaxMinutes: 240, agentMonthlyJobTokens: Infinity,
   },
 };
-export const planLimit = (plan?: string) => PLAN_LIMITS[plan || "free"] || PLAN_LIMITS.free;
+
+export type PlanLimitsMode = "on" | "off" | "auto";
+type Env = Record<string, string | undefined>;
+
+const ON_WORDS = ["on", "1", "true", "yes"];
+const OFF_WORDS = ["off", "0", "false", "no"];
+const wordOf = (env: Env) => (env.WEBX_PLAN_LIMITS ?? "").trim().toLowerCase();
+
+/** What WEBX_PLAN_LIMITS says: "on", "off" or "auto". Unset, blank or not understood gives `fallback`, the build's own
+ * default; a word that is not understood also stops Studio from starting (planLimitsProblems), so the fallback for it is only
+ * ever seen by code that runs before that check, or without it. */
+export function planLimitsMode(env: Env = process.env, fallback: PlanLimitsMode = defaultMode): PlanLimitsMode {
+  const word = wordOf(env);
+  if (word === "auto") return "auto";
+  if (ON_WORDS.includes(word)) return "on";
+  if (OFF_WORDS.includes(word)) return "off";
+  return fallback;
+}
+
+/** Whether the plans apply to this server: true keeps every limit, plan name and the billing page, false removes them. Server
+ * code only. A client component cannot read the environment (the browser has none), so the layout passes the answer down:
+ * `useTenant().planLimits`. */
+export function planLimitsOn(env: Env = process.env, fallback: PlanLimitsMode = defaultMode): boolean {
+  if (typeof window !== "undefined") throw new Error("planLimitsOn() reads the server's environment: in the browser use useTenant().planLimits");
+  const mode = planLimitsMode(env, fallback);
+  return mode === "auto" ? Boolean(env.STRIPE_SECRET_KEY) : mode === "on";
+}
+
+/** What is wrong with WEBX_PLAN_LIMITS, for the start-up check (lib/startupChecks.ts): a word that is neither on, off nor auto
+ * (nor an empty value) would be read as the build's default, which is not what whoever typed it meant. */
+export function planLimitsProblems(env: Env = process.env): string[] {
+  const word = wordOf(env);
+  if (!word || word === "auto" || ON_WORDS.includes(word) || OFF_WORDS.includes(word)) return [];
+  return [`WEBX_PLAN_LIMITS must be on, off or auto (or empty, for this build's default), not "${env.WEBX_PLAN_LIMITS}".`];
+}
+
+const UNLIMITED: PlanLimits = Object.freeze({
+  items: Infinity, seats: Infinity, agentRuns: Infinity,
+  agentConcurrentJobs: Infinity, agentQueuedJobs: Infinity, agentSchedules: Infinity,
+  agentJobTokenBudget: Infinity, agentJobMaxMinutes: Infinity, agentMonthlyJobTokens: Infinity,
+});
+
+/** THE one reader of PLAN_LIMITS. `on` is the switch (planLimitsOn() on the server, useTenant().planLimits in the browser);
+ * with it off every plan is unlimited, whatever its name. An unknown or missing plan is the free plan, as it always was. */
+export function limitsFor(plan: string | undefined, on: boolean): PlanLimits {
+  if (!on) return UNLIMITED;
+  return PLAN_LIMITS[plan || "free"] || PLAN_LIMITS.free;
+}
+
+/** The limits of a plan on this server, with the switch read from the environment (server code; see limitsFor). */
+export const planLimit = (plan?: string, on: boolean = planLimitsOn()): PlanLimits => limitsFor(plan, on);
+
+/** Whether the plan includes the WebX Agent and background jobs at all: the free plan, or no plan, does not. With the limits off
+ * nothing is kept back from a workspace, so every one has them. */
+export function planIncludesAssistant(plan: string | undefined, on: boolean = planLimitsOn()): boolean {
+  return !on || Boolean(plan && plan !== "free");
+}
+
+/** A limit as a number that survives JSON, or undefined for "no limit": Infinity is written as null, which a reader of a job's
+ * budget takes as unset but a reader of a cap takes as zero. */
+export const finiteOrUndefined = (n: number): number | undefined => (Number.isFinite(n) ? n : undefined);
+
+/** What the job runners are told is the most background jobs this plan may run at once: a number, as they read it from JSON
+ * (a missing or null cap is zero to them, which would stop every job). An unlimited plan gets a number nobody reaches. */
+export const UNLIMITED_JOB_CAP = 1000;
+export function agentJobCap(plan: string | undefined, on: boolean = planLimitsOn()): number {
+  const n = planLimit(plan, on).agentConcurrentJobs;
+  return Number.isFinite(n) ? n : UNLIMITED_JOB_CAP;
+}
 
 /** true if adding one more user would exceed (or already has exceeded) the
  * plan's seat cap — governance.ts's users.create() throws off this.
@@ -75,8 +157,8 @@ export const planLimit = (plan?: string) => PLAN_LIMITS[plan || "free"] || PLAN_
  * a plan name and a seat count — so pulling it out here gets real coverage
  * on the part that was actually untested, without needing to build (or
  * fake) that harness. */
-export function seatLimitExceeded(plan: string | undefined, currentSeats: number): boolean {
-  const limit = planLimit(plan).seats;
+export function seatLimitExceeded(plan: string | undefined, currentSeats: number, on: boolean = planLimitsOn()): boolean {
+  const limit = planLimit(plan, on).seats;
   return Number.isFinite(limit) && currentSeats >= limit;
 }
 
@@ -86,8 +168,8 @@ export function seatLimitExceeded(plan: string | undefined, currentSeats: number
  * this, same "extract the decision, not the plumbing" reasoning as
  * seatLimitExceeded() above: summing rows needs a live Strapi connection
  * this test suite can't fake, but the decision itself is just two numbers. */
-export function tokenBudgetExceeded(plan: string | undefined, tokensUsedThisMonth: number): boolean {
-  const limit = planLimit(plan).agentMonthlyJobTokens;
+export function tokenBudgetExceeded(plan: string | undefined, tokensUsedThisMonth: number, on: boolean = planLimitsOn()): boolean {
+  const limit = planLimit(plan, on).agentMonthlyJobTokens;
   return Number.isFinite(limit) && tokensUsedThisMonth >= limit;
 }
 
@@ -104,8 +186,8 @@ export function tokenBudgetExceeded(plan: string | undefined, tokensUsedThisMont
  * first — this returns 0 for an unlimited or zero-budget plan rather than
  * a meaningful percentage, since "percent of infinity" and "percent of
  * zero" aren't real answers. */
-export function agentUsagePercent(plan: string | undefined, tokensUsedThisMonth: number): number {
-  const limit = planLimit(plan).agentMonthlyJobTokens;
+export function agentUsagePercent(plan: string | undefined, tokensUsedThisMonth: number, on: boolean = planLimitsOn()): number {
+  const limit = planLimit(plan, on).agentMonthlyJobTokens;
   if (!Number.isFinite(limit) || limit <= 0) return 0;
   return Math.min(100, Math.round((tokensUsedThisMonth / limit) * 100));
 }

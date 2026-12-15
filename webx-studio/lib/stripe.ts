@@ -7,6 +7,7 @@
 import "server-only";
 import Stripe from "stripe";
 import { STRIPE_SECRET_KEY } from "./config";
+import { planLimitsOn } from "./plans";
 
 let client: Stripe | null = null;
 
@@ -16,4 +17,8 @@ export function stripe(): Stripe {
   return client;
 }
 
-export const billingConfigured = (): boolean => Boolean(STRIPE_SECRET_KEY);
+/** Whether this server sells plans: a Stripe key, and the plan limits on (WEBX_PLAN_LIMITS, lib/plans.ts). Every billing route and
+ * the Stripe webhook ask this first, so with the limits off they answer exactly as they do with no key at all: "Billing is not
+ * configured" for the routes that act, an empty answer for the ones that list, and nothing written to a workspace, whatever
+ * Stripe sends and however it is signed. */
+export const billingConfigured = (): boolean => planLimitsOn() && Boolean(STRIPE_SECRET_KEY);

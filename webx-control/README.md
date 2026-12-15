@@ -107,6 +107,7 @@ What a visitor's browser calls without signing in. Anonymous, rate-limited per a
 |---|---|
 | `POST /api/consent-logs?tenant=<key>` body `{data: {consentId, action, categories, language, path, userAgent}}` | log a cookie choice (PDPA evidence); `201 {data: {documentId, createdAt}}` |
 | `POST /api/search-stats/log?tenant=<key>` body `{q, locale, results}` | count one search on the public site, anonymously; `204` whether or not it was kept |
+| `POST /api/page-views?tenant=<key>` no body | count one page load on the public site: one more in the workspace's total for today, and nothing else is kept; `204` whether or not it was counted |
 | `GET /api/captcha` | `{data: {id, question}}`: a sum such as `3 + 4 = ?` for a form to ask; the answer is never sent |
 | `POST /api/assist/ask?tenant=<key>` body `{q, locale}` | the site assistant: `{answer, mode, sources, cited}` |
 | `GET /api/assist/status`; `POST /api/assist/simplify`, `/api/assist/translate`, `/api/assist/find` | whether answers are generated (`{llm}`); the model's rewrite in plain Thai, a translation, and the service finder |
@@ -133,6 +134,18 @@ Strapi; sorts `count` `results` `zeroCount` `lastAt` `query` `createdAt`), which
 (`POST /internal/records/search-stat/import`, below). Studio's search insights add these counts to the engine's per query
 (`webx-studio/lib/cms/stat-merge.ts`, the top 1000 queries of each, without the copied part while they read Strapi's own too); one
 Unicode step of Strapi's normaliser (NFC) is not applied.
+
+**Page views** (`page_views.rs`): one row per workspace and **UTC day**, holding the total of page loads and nothing else. No address,
+user agent, cookie, path, referrer, language or visitor id is stored, and none is read to decide what to count. `POST
+/api/page-views?tenant=<key>` takes no body (one is not read) and adds 1 to today's total; it answers 204 whether or not the load was
+counted, and counts nothing for a request that sends `DNT: 1` or `Sec-GPC: 1` (the address of such a request is not even used for the
+limit). One address may be counted 120 times a minute (429 after that; an allowance of its own). A workspace that is not registered is a
+404, and naming none is the first workspace. Nothing is counted until something calls the route, and no site does until its build
+switches its beacon on (`PUBLIC_PAGE_VIEWS=on` with `PUBLIC_CONTROL_URL`: [docs/page-views.md](../docs/page-views.md) says what is stored and what is not).
+The table is made, empty, when the service starts, and nothing is copied into it from anywhere. Read, with the
+service token, by `GET /internal/page-views?workspace=<key>&from=YYYY-MM-DD&to=YYYY-MM-DD`: `[{ "date": "2026-12-14", "views": 412 }]`,
+oldest first, for the days that have a count (a day with no row is a day nothing was counted, which is not a day with 0). At most 400
+days at a time, and no other parameter.
 
 **The assistant** (a port of `strapi-cms/src/api/assist` and its retrieval and answer rules: `assist.rs`, `llm.rs`). `ask` answers a visitor's
 question (at most 400 characters; `locale` `en` or else `th`) **only from the workspace's own published content**: its pages (each
@@ -686,6 +699,7 @@ cargo test                                                  # registry rules (un
 node tools/parity-test.mjs --reference http://localhost:1337   # same answers as Strapi; admin API; restart
 node tools/build-test.mjs --no-check-export                # a site build reading tenants from here is identical
 node tools/visitors-test.mjs                               # the consent route: stored as given, limits, rate limit, CORS, summary, restart
+node tools/page-views-test.mjs                             # page views: one total for each day and nothing else stored, Do Not Track, the limit, the read route (WEBX_CONTROL_BIN names a debug build)
 node tools/forms-test.mjs                                  # the form inboxes: encryption at rest, references, tracking, captcha, attachments, mail over SMTP
 node tools/migrate-forms-test.mjs                          # moving Strapi's submissions and their files here, against a fake Strapi
 node tools/migrate-wp-forms-test.mjs                       # moving WordPress's submissions and their files here (personal data decrypted from its key), against a fake WordPress

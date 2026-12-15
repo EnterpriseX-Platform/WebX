@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
 
   let login: { token: string; refresh: string | null };
   try {
-    login = await ssoLogin(pending.tenantKey, result.email);
+    login = await ssoLogin(pending.tenantKey, result.email, cfg.fingerprint);
   } catch (e) {
     return back(e instanceof CmsError ? e.message : "sso_failed");
   }

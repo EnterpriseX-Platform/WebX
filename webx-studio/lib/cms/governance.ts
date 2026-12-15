@@ -27,6 +27,7 @@
 // DB lookup Strapi's own hook uses for this exact check, unscoped.
 import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { strapiAdapter } from "./strapi";
 import { wordpressAdapter, ensureWtenantTerm, wordpressFieldNames } from "./wordpress";
 import { createRustAdapter } from "./rust";
@@ -57,6 +58,7 @@ import { controlSessionOrRefuse, identity as identityWiring, replaceAccessToken,
 import type { Member, WorkspaceSettings } from "../identity-core";
 import { requestPublicSiteRebuild, forceRebuildNow, getPublicSiteBuildStatus } from "../publicSiteBuild";
 import { genTempPassword } from "./genPassword";
+import { contentTypeUid, editorRoleOf, engineId, isEngineId, resolveEngineRole } from "./engineRef";
 import { encrypt, decrypt } from "../crypto";
 import { assertIssuerHostIsPublic, issuerIsDiscoveryAddress } from "../oidc";
 import {
@@ -64,13 +66,18 @@ import {
   STRAPI_SCHEDULER_EMAIL, STRAPI_SCHEDULER_PASSWORD,
   WORDPRESS_SCHEDULER_USERNAME, WORDPRESS_SCHEDULER_APP_PASSWORD,
 } from "../config";
-import { planLimit, seatLimitExceeded, tokenBudgetExceeded, agentUsagePercent } from "../plans";
+import { planLimit, planLimitsOn, planIncludesAssistant, agentJobCap, finiteOrUndefined, seatLimitExceeded, tokenBudgetExceeded, agentUsagePercent } from "../plans";
 import { generateSecret, otpauthUri, verifyTOTP, generateRecoveryCodes, hashRecoveryCode } from "../totp";
 import { beginMfaEnrollment } from "./mfaEnrollment";
+import {
+  autoCreateOf, autoCreateShown, canRequireSso, lowestRole, MESSAGES as RULE_MESSAGES, mayChangeSignOnRules, planSsoSignIn, proofHolds, proofsOf,
+  PROOF_REFRESH_MS, providerChangeBlocked, RULE_ACTIONS, requireSsoInForce, signOnRulesChosen, someoneCanStillSignIn, ssoIsUsable, type SignOnRulesView,
+} from "./signOnRules";
 import { keycloakAdminToken, listEnabledKeycloakEmails, realmFromIssuerUrl } from "../keycloakAdmin";
 import { dialectOf } from "../blockDialect";
 import { engineActsForControl, engineChecksRole, rustUrl } from "../controlEngines";
 import { workspaceCredential } from "../workspaceCredentials";
+import { mayChangeAgreement, parseAgreementInput, readStored, toStored, type AgreementView } from "./serviceAgreement";
 
 // trueOwnerOf()/tenantGuard() below are the dedicated cross-tenant write
 // guard for every SCOPED update/delete/publish reaching Strapi through a
@@ -484,9 +491,16 @@ function withTenantFilter(existing: EntryQuery["filter"] | undefined, field: str
  * /api/cms/roles — the real Roles page's own data source) already existed,
  * so blocking the generic route here has no legitimate caller to break,
  * same reasoning as audit-log below. */
-const GENERIC_ROUTE_READ_BLOCKED_UIDS = new Set([AGENT_THREAD_UID, AGENT_JOB_UID, AGENT_SCHEDULE_UID, CUSTOM_ROLE_UID]);
+const GENERIC_ROUTE_READ_BLOCKED_UIDS = new Set([AGENT_THREAD_UID, AGENT_JOB_UID, AGENT_SCHEDULE_UID, CUSTOM_ROLE_UID, SSO_CREDENTIAL_UID, MFA_ENROLLMENT_UID]);
+/** E2: Studio's own records of how people sign in. No screen reads or writes them through the generic entries routes (the sign-in code
+ * uses the engine adapter directly), and a row of the first is what the sign-on rules take as proof that an account is a single sign-on
+ * one (so that whoever turns the requirement on can still sign in): a row anyone with an Editor's rights could write would be no proof.
+ * Blocked for reads (above) and writes (assertBookkeepingWriteAllowed). */
+const SIGN_IN_RECORD_UIDS = new Set([SSO_CREDENTIAL_UID, MFA_ENROLLMENT_UID]);
 
-type TenantSso = { enabled: boolean; issuerUrl?: string; clientId?: string; clientSecretEnc?: string; realm?: string };
+// `requireSso` and `autoCreate` are the sign-on rules (lib/cms/signOnRules.ts), kept with the provider settings on purpose: one place for
+// how a workspace signs in, and `sso` is already one of the fields the generic content routes cannot change (TENANT_GOVERNED_FIELDS).
+type TenantSso = { enabled: boolean; issuerUrl?: string; clientId?: string; clientSecretEnc?: string; realm?: string; requireSso?: boolean; autoCreate?: boolean };
 // `features` is the pre-existing free-form per-tenant JSON bag ("unset = all
 // on" for most flags — see its own schema.json comment); the WebX Agent's
 // own policy lives at features.agent (see resolveAgentPolicy below) without
@@ -495,7 +509,7 @@ type TenantSso = { enabled: boolean; issuerUrl?: string; clientId?: string; clie
 // agent runtime can resolve a caller's block-catalog dialect the same way
 // the Builder itself does (open()'s own tenants.list lookup), instead of a
 // second, divergent fetch.
-type Tenant = { key: string; id: any; documentId?: any; name?: string; brand?: any; engine?: "strapi" | "wordpress" | "rust"; adminEmails?: string[]; plan?: string; subscriptionStatus?: string; stripeCustomerId?: string; stripeSubscriptionId?: string; stripePriceId?: string; sso?: TenantSso; customRoleAssignments?: Record<string, string>; features?: Record<string, any>; publicTemplate?: string };
+type Tenant = { key: string; id: any; documentId?: any; name?: string; brand?: any; engine?: "strapi" | "wordpress" | "rust"; adminEmails?: string[]; plan?: string; subscriptionStatus?: string; stripeCustomerId?: string; stripeSubscriptionId?: string; stripePriceId?: string; sso?: TenantSso; customRoleAssignments?: Record<string, string>; features?: Record<string, any>; publicTemplate?: string; serviceAgreement?: unknown };
 
 // Tenant/field-policy/audit bookkeeping lives in Strapi regardless of which
 // engine THIS session is authenticated against (see the module header), and
@@ -517,8 +531,10 @@ async function strapiBookkeeping<T>(fn: () => Promise<T>): Promise<T> {
   return withServiceToken(token, fn);
 }
 
-let tenantCache: { at: number; byEmail: Map<string, Tenant>; byKey: Map<string, Tenant> } =
-  { at: 0, byEmail: new Map(), byKey: new Map() };
+// `read`: the list has been read at least once by this process (E2: an empty list that was read is an install with no workspace yet,
+// and one that was never read is not known to be anything)
+let tenantCache: { at: number; byEmail: Map<string, Tenant>; byKey: Map<string, Tenant>; read: boolean } =
+  { at: 0, byEmail: new Map(), byKey: new Map(), read: false };
 async function refreshTenantCache(): Promise<typeof tenantCache> {
   const now = Date.now();
   if (now - tenantCache.at > 30_000 || tenantCache.byKey.size === 0) {
@@ -529,11 +545,11 @@ async function refreshTenantCache(): Promise<typeof tenantCache> {
     const byKey = new Map<string, Tenant>();
     data.forEach((t: any) => {
       const adminEmails: string[] = t.adminEmails || [];
-      const tenant: Tenant = { key: t.key, id: t.id, documentId: t.documentId, name: t.name, brand: t.brand, engine: t.engine || "strapi", adminEmails, plan: t.plan, subscriptionStatus: t.subscriptionStatus, stripeCustomerId: t.stripeCustomerId, stripeSubscriptionId: t.stripeSubscriptionId, stripePriceId: t.stripePriceId, sso: t.sso, customRoleAssignments: t.customRoleAssignments, features: t.features, publicTemplate: t.publicTemplate };
+      const tenant: Tenant = { key: t.key, id: t.id, documentId: t.documentId, name: t.name, brand: t.brand, engine: t.engine || "strapi", adminEmails, plan: t.plan, subscriptionStatus: t.subscriptionStatus, stripeCustomerId: t.stripeCustomerId, stripeSubscriptionId: t.stripeSubscriptionId, stripePriceId: t.stripePriceId, sso: t.sso, customRoleAssignments: t.customRoleAssignments, features: t.features, publicTemplate: t.publicTemplate, serviceAgreement: t.serviceAgreement };
       byKey.set(t.key, tenant);
       adminEmails.forEach((e: string) => byEmail.set(String(e).toLowerCase(), tenant));
     });
-    tenantCache = { at: now, byEmail, byKey };
+    tenantCache = { at: now, byEmail, byKey, read: true };
   }
   return tenantCache;
 }
@@ -776,7 +792,7 @@ export async function selfServeSignup(input: {
 
   return withServiceToken(token, async () => {
     const roles = await strapiAdapter.auth.listRoles();
-    const editorRole = roles.find((r) => r.name.toLowerCase() === "editor") ?? roles[0];
+    const editorRole = editorRoleOf(roles); // never the engine's first role: that is its Super Admin
     if (!editorRole) throw new CmsError("Signup is temporarily unavailable", 500);
 
     let tenant: any;
@@ -892,14 +908,29 @@ export async function complianceSecuritySignal(tenantKey: string): Promise<{ tot
 // to Strapi without a human ever seeing that password. SSO logins never call
 // isMfaEnabled — the IdP is the trust boundary once SSO is configured.
 
-async function findSsoCredentialRow(email: string): Promise<any | null> {
+async function findSsoCredentialRow(email: string, o: { strict?: boolean } = {}): Promise<any | null> {
   const token = await schedulerStrapiToken();
-  if (!token) return null;
+  // `strict`: for a question whose answer must not be "no" when the store cannot be asked (passwordSessionEnds): it throws instead
+  if (!token) { if (o.strict) throw new CmsError(RULE_MESSAGES.recordsUnreadable, 503); return null; }
   return withServiceToken(token, async () => {
     const { data } = await strapiAdapter.entries.list<any>(SSO_CREDENTIAL_UID, {
       filter: [{ field: "adminEmail", op: "eq", value: email.toLowerCase() }], pageSize: 1,
     });
     return data[0] ?? null;
+  });
+}
+
+/** The single sign-on records of an account that has just been deleted from the engine. Left behind, they would say a single sign-on
+ * account exists for a person who has none, which is what the sign-on rules go by (and a person added again would find a record whose
+ * account is gone). */
+async function forgetSsoCredential(email: string): Promise<void> {
+  const token = await schedulerStrapiToken();
+  if (!token) return;
+  await withServiceToken(token, async () => {
+    const { data } = await strapiAdapter.entries.list<any>(SSO_CREDENTIAL_UID, {
+      filter: [{ field: "adminEmail", op: "eq", value: email.toLowerCase() }], pageSize: 5,
+    });
+    for (const row of data) await strapiAdapter.entries.remove(SSO_CREDENTIAL_UID, row.documentId ?? row.id);
   });
 }
 
@@ -939,6 +970,9 @@ export async function saveTenantSsoConfig(tenantKey: string, input: {
   const caller = await requireUser();
   const eff = await resolveEffectiveTenant(caller.email);
   assertCanActOnTenant(eff, tenantKey);
+  // E2: the record as it is now, not as the 30-second copy last saw it: this writes the whole of `sso` back, and an older copy would
+  // undo what another save (the sign-on rules, or this screen on another instance) just did
+  invalidateTenantCache();
   const target = await resolveTenantByKey(tenantKey);
   if (!target) throw new CmsError("Unknown workspace", 404);
   // C4 step 7 review: where webx-control keeps the workspace's sign-in, its provider is an operator's there. An administrator who picks
@@ -947,6 +981,12 @@ export async function saveTenantSsoConfig(tenantKey: string, input: {
   if (await switchedMode(tenantKey)) {
     throw new CmsError("This workspace signs in through webx-control: its provider is set by an operator there.", 409);
   }
+  // E2: once a workspace has chosen how people sign in, its provider is its administrators' to change: a provider of someone's own
+  // would let them sign in as anyone the workspace lists (see assertAdminWhereSignOnChosen)
+  assertAdminWhereSignOnChosen(caller, eff, target, "change the provider");
+  // E2: while single sign-on is required, the provider is not changed or switched off from this screen (a typo there would lock
+  // everyone out, and whoever made it would find out only when their own session ended): the requirement is turned off first
+  if (providerChangeBlocked(target.sso, input, requireInForce(target.sso))) throw new CmsError(RULE_MESSAGES.providerLocked, 409);
   if (input.enabled) {
     if (!input.issuerUrl || !input.clientId) throw new CmsError("Issuer URL and Client ID are required to enable SSO", 400);
     try { new URL(input.issuerUrl); } catch { throw new CmsError("Issuer URL must be a valid URL", 400); }
@@ -961,26 +1001,275 @@ export async function saveTenantSsoConfig(tenantKey: string, input: {
       throw new CmsError("SSO isn't supported yet for a WordPress-engine workspace — it currently only bridges into a Strapi admin session.", 400);
     }
   }
-  const existing = target.sso || ({} as TenantSso);
+  // E2: the record as it is now, read again after the checks above (a lookup of the provider's address, and webx-control, take time):
+  // `sso` is written back whole, and what another save did meanwhile (the sign-on rules, or this screen on another instance) is kept
+  invalidateTenantCache();
+  const now = await resolveTenantByKey(tenantKey);
+  if (!now) throw new CmsError("Unknown workspace", 404);
+  // decided again on the record as it is now: a switch chosen, or the requirement turned on, while the lookups above ran counts
+  assertAdminWhereSignOnChosen(caller, eff, now, "change the provider");
+  if (providerChangeBlocked(now.sso, input, requireInForce(now.sso))) throw new CmsError(RULE_MESSAGES.providerLocked, 409);
+  const existing = now.sso || ({} as TenantSso);
+  // E2: the sign-on rules are not this screen's, and stay as they were. One exception: a requirement saved while the provider was
+  // off or unfinished (so not in force) is dropped here, so it cannot come back by itself when the provider is switched on again,
+  // with nobody there who has signed in with it.
+  const rules: Pick<TenantSso, "requireSso" | "autoCreate"> = {};
+  if (existing.autoCreate !== undefined) rules.autoCreate = existing.autoCreate;
+  const droppedRequire = existing.requireSso === true && !requireInForce(existing);
+  if (existing.requireSso !== undefined) rules.requireSso = droppedRequire ? false : existing.requireSso;
   const sso: TenantSso = {
     enabled: Boolean(input.enabled),
     issuerUrl: input.issuerUrl ?? existing.issuerUrl,
     clientId: input.clientId ?? existing.clientId,
     realm: input.realm ?? existing.realm,
     clientSecretEnc: input.clientSecret ? encrypt(input.clientSecret) : existing.clientSecretEnc,
+    ...rules,
   };
-  await strapiBookkeeping(() => tenantStore().entries.update(TENANT_UID, target.documentId ?? target.id, { sso }));
+  await strapiBookkeeping(() => tenantStore().entries.update(TENANT_UID, now.documentId ?? now.id, { sso }));
   invalidateTenantCache();
-  await writeAudit("sso_config_update", TENANT_UID, target.documentId ?? target.id, caller, tenantKey);
+  await writeAudit("sso_config_update", TENANT_UID, now.documentId ?? now.id, caller, tenantKey);
+  if (droppedRequire) await writeAudit(RULE_ACTIONS.requireSso.off, TENANT_UID, now.documentId ?? now.id, caller, tenantKey);
+}
+
+/** A fingerprint of the provider settings a single sign-on works with: issuer, client, realm and the secret as it is stored (its
+ * ciphertext, so there is no secret in it, and a new secret is a new fingerprint). A person's record keeps, for each workspace, the
+ * one their latest sign-in through it completed with (`provedWith`, see rememberSignedIn); the requirement is turned on only by
+ * someone whose is the one of the settings now (canRequireSso). */
+export function providerFingerprint(sso: TenantSso | null | undefined): string {
+  const parts = [sso?.issuerUrl ?? "", sso?.clientId ?? "", sso?.realm ?? "", sso?.clientSecretEnc ?? ""];
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+}
+
+/** Whether "Require single sign-on" holds: it is on, the provider is on and complete (signOnRules.requireSsoInForce), and the
+ * provider's secret can be read. A secret that no longer decrypts (the encryption key was lost or changed) leaves a provider that is
+ * complete on paper and signs nobody in, so the requirement sleeps there like it does for a provider that is off: passwords work,
+ * the provider can be put right, and people can be added and removed as before. */
+function requireInForce(sso: TenantSso | null | undefined): boolean {
+  if (!requireSsoInForce(sso)) return false;
+  try { decrypt(sso!.clientSecretEnc!); return true; } catch { return false; }
+}
+
+/** This person has just completed a sign-in through workspace `workspaceKey`'s provider, with the settings named by `fingerprint`:
+ * written on their own record, under that workspace (one account serves every workspace they sign in to, and a sign-in through one
+ * proves nothing about another), which nobody else writes (the workspace's record is written by its administrators' saves, and a
+ * write there from a sign-in could undo one of them), so that the requirement can be turned on only by someone who is known to get in
+ * with the provider as it is now. Best effort: nobody is refused for it, and nothing is written when the record already says so
+ * within the hour, which is the usual case. */
+async function rememberSignedIn(row: any, workspaceKey: string, fingerprint: string): Promise<void> {
+  if (!row) return;
+  const proofs = proofsOf(row.provedWith);
+  const now = Date.now();
+  if (proofHolds(row.provedWith, workspaceKey, fingerprint, PROOF_REFRESH_MS, now)) return;
+  await strapiAdapter.entries.update(SSO_CREDENTIAL_UID, row.documentId ?? row.id, {
+    provedWith: { ...proofs, [workspaceKey]: { fp: fingerprint, at: new Date(now).toISOString() } },
+  });
+}
+
+/** Whether a person's single sign-on record is for the engine account that exists now. It names that account's number: a record left
+ * from an account that was deleted in the engine's own admin and made again names the old one, and says nothing of the new. A record
+ * that names no account is not held against anyone. */
+function recordIsFor(row: any, accountId: unknown): boolean {
+  const named = row?.strapiUserId;
+  if (named === undefined || named === null || String(named) === "") return true;
+  return accountId !== undefined && accountId !== null && String(named) === String(accountId);
+}
+
+/** Whether this person can sign in through this workspace's single sign-on and may change its rules: the kind of person the requirement
+ * must always leave one of. Their record is for the account that exists now, it says that a sign-in through this workspace's provider,
+ * as it is saved now, completed (not that long ago: it is shown that they get in, not that they got in once), their account is
+ * active (an account the provider no longer lists is switched off, and stays on the roster), and they are an administrator. When
+ * the records cannot be read the answer is an error, not "no": the person asking is told so and nobody is let believe they are the
+ * last. */
+async function isSsoAdministrator(email: string, workspace: Tenant): Promise<boolean> {
+  let row: any = null;
+  let account: Awaited<ReturnType<CmsAdapter["auth"]["findUserByEmail"]>> = null;
+  try {
+    row = await findSsoCredentialRow(email, { strict: true });
+    if (row) account = await withEngineAdapter("strapi", (a) => a.auth.findUserByEmail(email));
+  } catch { throw new CmsError(RULE_MESSAGES.recordsUnreadable, 503); }
+  if (!row || !account || account.isActive === false || !recordIsFor(row, account.id)) return false;
+  if (!proofHolds(row.provedWith, workspace.key, providerFingerprint(workspace.sso))) return false;
+  return mayChangeSignOnRules({ email, roles: account.roles, isSuperAdmin: account.roles.includes("Super Admin") }, workspace);
+}
+
+/** E2: once a workspace has chosen how people sign in (either switch), adding and removing people and changing the provider are for its
+ * administrators, those who may change the rules (signOnRules.mayChangeSignOnRules). Studio has never limited those three to
+ * administrators, which would leave "the lowest role" for a person made on the spot (Author) a name: they could add an Editor, or
+ * point the workspace at a provider of their own and sign in as anyone it lists. A workspace that chose neither is left as it always
+ * was, so nothing changes for one that never touches the switches. */
+function assertAdminWhereSignOnChosen(caller: CurrentUser, eff: Tenant | null, target: Tenant, what: string): void {
+  if (!signOnRulesChosen(target.sso)) return;
+  if (!mayChangeSignOnRules(caller, eff)) throw new CmsError(`Only a workspace administrator can ${what} once the workspace has chosen how people sign in.`, 403);
+}
+
+// ---------- Sign-on rules (E2): "Require single sign-on" and "Create accounts at first sign-in" ----------
+// Kept in the workspace's `sso` settings (lib/cms/signOnRules.ts has the rules and says why), both off until an administrator turns them
+// on. A workspace that signs in through webx-control (C4) keeps how it signs in there, and these are not Studio's to set for it: it
+// shows what webx-control says (its mode "control" refuses passwords altogether; its "making people on the spot" is the operator's).
+
+/** The most people whose single sign-on accounts the screen counts: each is a question to the engine (the filter has no "any of"), asked
+ * every time the card is opened while the requirement is off, so a big roster would make the screen slow and load the engine. A bigger
+ * one is shown without the number; the question before turning the requirement on warns everybody that passwords stop working. */
+const PEOPLE_COUNT_LIMIT = 300;
+/** How many of these people have no single sign-on account (asked eight at a time; a lookup that fails is not counted against them), or
+ * undefined when there are too many to ask about. */
+async function peopleWithoutSsoAccount(roster: string[]): Promise<number | undefined> {
+  if (roster.length > PEOPLE_COUNT_LIMIT) return undefined;
+  let without = 0;
+  for (let i = 0; i < roster.length; i += 8) {
+    const has = await Promise.all(roster.slice(i, i + 8).map((e) => findSsoCredentialRow(e).then(Boolean, () => true)));
+    without += has.filter((h) => !h).length;
+  }
+  return without;
+}
+
+export async function getSignOnRules(tenantKey: string): Promise<SignOnRulesView> {
+  const caller = await requireUser();
+  const eff = await resolveEffectiveTenant(caller.email);
+  assertCanActOnTenant(eff, tenantKey);
+  const target = await resolveTenantByKey(tenantKey);
+  if (!target) throw new CmsError("Unknown workspace", 404);
+  const cs = await controlSettings(tenantKey);
+  if (cs) {
+    const mode = cs.mode === "control" ? "control" : "both";
+    return {
+      requireSso: mode === "control", requireSsoInForce: mode === "control", autoCreate: Boolean(cs.allowJit), autoCreateAsBefore: false,
+      ssoEnabled: Boolean(cs.issuer && cs.clientId), mayChange: false, mayRequire: { ok: false, reason: "control" },
+      managedBy: "control", mode, allowJit: cs.allowJit, jitRole: cs.jitRole,
+    };
+  }
+  const sso = target.sso;
+  const mayChange = mayChangeSignOnRules(caller, eff);
+  let mayRequire: SignOnRulesView["mayRequire"];
+  if (!mayChange) mayRequire = { ok: false, reason: "not_admin" };
+  else {
+    const onRoster = Boolean(caller.email) && (target.adminEmails || []).some((e) => e.toLowerCase() === caller.email!.toLowerCase());
+    // the person's own single sign-on account, asked only when the answer can matter
+    const row = ssoIsUsable(sso) && onRoster && caller.email ? await findSsoCredentialRow(caller.email).catch(() => null) : null;
+    const account = row && recordIsFor(row, caller.id) ? row : null;
+    const verdict = canRequireSso({ settings: sso, engine: target.engine, tenantKey, callerOnRoster: onRoster, callerAccount: account, fingerprint: providerFingerprint(sso) });
+    mayRequire = verdict.ok ? { ok: true } : { ok: false, reason: verdict.reason };
+  }
+  // what turning the requirement on would do to the people who have only a password: told to the one who may do it, before they do
+  const peopleWithoutSso = mayChange && ssoIsUsable(sso) && sso?.requireSso !== true ? await peopleWithoutSsoAccount(target.adminEmails || []) : undefined;
+  return {
+    requireSso: sso?.requireSso === true, requireSsoInForce: requireInForce(sso),
+    autoCreate: autoCreateShown(sso), autoCreateAsBefore: autoCreateOf(sso) === "as_before" && ssoIsUsable(sso),
+    ssoEnabled: ssoIsUsable(sso), mayChange, mayRequire, ...(peopleWithoutSso !== undefined ? { peopleWithoutSso } : {}),
+  };
+}
+
+/** Changes one or both switches; what is left out stays as it was. */
+export async function saveSignOnRules(tenantKey: string, input: { requireSso?: unknown; autoCreate?: unknown }): Promise<SignOnRulesView> {
+  await assertControlManager("change the workspace's sign-on rules");
+  assertNotActing("change the sign-on rules");
+  const caller = await requireUser();
+  const eff = await resolveEffectiveTenant(caller.email);
+  assertCanActOnTenant(eff, tenantKey);
+  // the record as it is now (see saveTenantSsoConfig): `sso` is written back whole
+  invalidateTenantCache();
+  const target = await resolveTenantByKey(tenantKey);
+  if (!target) throw new CmsError("Unknown workspace", 404);
+  for (const k of ["requireSso", "autoCreate"] as const) {
+    if (input[k] !== undefined && typeof input[k] !== "boolean") throw new CmsError(`${k} must be true or false`, 400);
+  }
+  const wantRequire = input.requireSso as boolean | undefined, wantAuto = input.autoCreate as boolean | undefined;
+  if (wantRequire === undefined && wantAuto === undefined) throw new CmsError("Nothing to change", 400);
+  if (await switchedMode(tenantKey)) throw new CmsError(RULE_MESSAGES.control, 409);
+  if (!mayChangeSignOnRules(caller, eff)) throw new CmsError(RULE_MESSAGES.notAdmin, 403);
+
+  // the caller's own single sign-on account is asked before the record is read again, so that only the write sits after that read;
+  // an operator, on no roster, has none to ask for
+  const listed = (e: string | undefined, t: Tenant) => Boolean(e) && (t.adminEmails || []).some((x) => x.toLowerCase() === e!.toLowerCase());
+  // (strict: an engine that cannot be asked is a 503 that says so, not "you have not signed in through single sign-on")
+  const ownRow = wantRequire === true && caller.email && listed(caller.email, target)
+    ? await findSsoCredentialRow(caller.email, { strict: true }).catch(() => { throw new CmsError(RULE_MESSAGES.recordsUnreadable, 503); })
+    : null;
+  const callerAccount = ownRow && recordIsFor(ownRow, caller.id) ? ownRow : null;
+  invalidateTenantCache();
+  const now = await resolveTenantByKey(tenantKey);
+  if (!now) throw new CmsError("Unknown workspace", 404);
+  const existing = now.sso || ({} as TenantSso);
+  const next: TenantSso = { ...existing, enabled: Boolean(existing.enabled) };
+  const changed: string[] = [];
+  if (wantRequire !== undefined && wantRequire !== (existing.requireSso === true)) {
+    // turning it off is always allowed (it is the way out); turning it on only for someone who has got in through single sign-on,
+    // with the provider's settings as they are now
+    if (wantRequire) {
+      const onRoster = listed(caller.email, now);
+      const verdict = canRequireSso({
+        settings: existing, engine: now.engine, tenantKey, callerOnRoster: onRoster, callerAccount: onRoster ? callerAccount : null,
+        fingerprint: providerFingerprint(existing),
+      });
+      if (!verdict.ok) throw new CmsError(verdict.message, verdict.status);
+    }
+    next.requireSso = wantRequire;
+    changed.push(wantRequire ? RULE_ACTIONS.requireSso.on : RULE_ACTIONS.requireSso.off);
+  }
+  // a first choice counts as a change even when it is what the screen showed: it ends "as it always was" (an Editor is made)
+  if (wantAuto !== undefined && existing.autoCreate !== wantAuto) {
+    next.autoCreate = wantAuto;
+    changed.push(wantAuto ? RULE_ACTIONS.autoCreate.on : RULE_ACTIONS.autoCreate.off);
+  }
+  if (changed.length) {
+    await strapiBookkeeping(() => tenantStore().entries.update(TENANT_UID, now.documentId ?? now.id, { sso: next }));
+    invalidateTenantCache();
+    for (const action of changed) await writeAudit(action, TENANT_UID, now.documentId ?? now.id, caller, tenantKey);
+  }
+  return getSignOnRules(tenantKey);
+}
+
+/** For the password sign-in route, before the password is tried: the key of the workspace that requires single sign-on of this
+ * person, or null when they may use a password. Someone on no workspace's roster (the engine's own super admin, an operator) is never
+ * refused, which is the second way out (docs/sign-on-rules.md). A workspace that signs in through webx-control is not decided here:
+ * its mode is (app/api/auth/login). Throws a 503 when the workspace list has never been read by this process: then nobody is let in
+ * by password, as the same route does for webx-control's workspaces (C4 step 6 review). */
+export async function passwordSignInRequiresSso(email: string): Promise<string | null> {
+  // not rosterTenantKeyOf: that reads an empty list as one that could not be read (C4 step 6 review), which on an install with no
+  // workspace yet would refuse every password sign-in, the first operator's too. Here an empty list that was read is "on no roster";
+  // only a list this process has never read is refused (and a later failed read keeps the answer of the last good one).
+  const { byEmail, read } = await refreshTenantCache();
+  if (!read) throw new CmsError("The workspace list cannot be read.", 503);
+  // trimmed as well as lower-cased: the engine may read an address with a space around it as the person's own, and a check that did not
+  // would let that spelling past the requirement
+  const key = byEmail.get(String(email).trim().toLowerCase())?.key ?? null;
+  if (!key) return null;
+  const target = await resolveTenantByKey(key);
+  if (!requireInForce(target?.sso)) return null;
+  // single sign-on is for the Strapi engine only (ssoLogin refuses any other): the requirement is only ever turned on for one, but
+  // the field is a plain value, and a workspace that cannot sign in by single sign-on must not be locked out by it
+  if ((target?.engine || "strapi") !== "strapi") return null;
+  if (await switchedMode(key)) return null;
+  return key;
+}
+
+/** Whether any workspace this process knows requires single sign-on: the renewal of a session asks it first, so that an install where
+ * none does renews as it always did, with no extra call. False when the list cannot be read. */
+export async function someWorkspaceRequiresSso(): Promise<boolean> {
+  const { byKey, read } = await refreshTenantCache();
+  return read && [...byKey.values()].some((t) => (t.engine || "strapi") === "strapi" && requireInForce(t.sso));
+}
+
+/** For the renewal of a session (app/api/auth/refresh): whether it is not renewed, because the person's workspace requires single sign-on
+ * and a password could have opened it: the account has no single sign-on credential. An account that has one has a password nobody
+ * knows (the machine's), so a session of it can only have come from the provider. A session that is not renewed ends with the access
+ * token it has, which is how a password session ends soon after the requirement is turned on and not a day later. Throws as
+ * passwordSignInRequiresSso does; the route renews the session as before when it cannot be decided. */
+export async function passwordSessionEnds(email: string, accountId?: unknown): Promise<boolean> {
+  if (!(await passwordSignInRequiresSso(email))) return false;
+  const row = await findSsoCredentialRow(email, { strict: true });
+  // a record left from an account that was deleted and made again with a password is no sign of a single sign-on session
+  return !row || (accountId !== undefined && !recordIsFor(row, accountId));
 }
 
 /** Server-only variant WITH the decrypted secret — only ever called from
- * the two SSO routes, never browser-reachable. */
-export async function resolveSsoRuntimeConfig(tenantKey: string): Promise<{ issuerUrl: string; clientId: string; clientSecret: string } | null> {
+ * the two SSO routes, never browser-reachable. `fingerprint` names the settings it was made from (providerFingerprint): the callback
+ * hands it back to ssoLogin, which records that a sign-in worked with exactly those. */
+export async function resolveSsoRuntimeConfig(tenantKey: string): Promise<{ issuerUrl: string; clientId: string; clientSecret: string; fingerprint: string } | null> {
   const target = await resolveTenantByKey(tenantKey);
   const sso = target?.sso;
   if (!sso?.enabled || !sso.issuerUrl || !sso.clientId || !sso.clientSecretEnc) return null;
-  try { return { issuerUrl: sso.issuerUrl, clientId: sso.clientId, clientSecret: decrypt(sso.clientSecretEnc) }; }
+  try { return { issuerUrl: sso.issuerUrl, clientId: sso.clientId, clientSecret: decrypt(sso.clientSecretEnc), fingerprint: providerFingerprint(sso) }; }
   catch { return null; }
 }
 
@@ -1090,7 +1379,7 @@ export async function mfaEnforcementStatus(): Promise<{ required: boolean; enrol
 
 /** JIT-provisioning + login orchestration — the callback route's single
  * call once the IdP has confirmed the user's email. */
-export async function ssoLogin(tenantKey: string, rawEmail: string): Promise<{ token: string; refresh: string | null }> {
+export async function ssoLogin(tenantKey: string, rawEmail: string, usedSettings?: string): Promise<{ token: string; refresh: string | null }> {
   const email = rawEmail.trim().toLowerCase();
   const target = await resolveTenantByKey(tenantKey);
   if (!target?.sso?.enabled) throw new CmsError("SSO is not enabled for this workspace", 403);
@@ -1107,14 +1396,22 @@ export async function ssoLogin(tenantKey: string, rawEmail: string): Promise<{ t
   return withServiceToken(schedToken, async () => {
     let row = await findSsoCredentialRow(email);
 
+    // E2: what the workspace does with someone it does not know (lib/cms/signOnRules.ts). A workspace that never chose is "as before":
+    // an Editor is made and put on the roster, exactly as below. Chosen on, the account is made with the lowest role; chosen off, only
+    // someone already on the roster gets in, so a refused person gets no account and no roster entry from this.
+    const onRoster = (target.adminEmails || []).some((e) => e.toLowerCase() === email);
+    const plan = planSsoSignIn(target.sso, { onRoster, hasAccount: Boolean(row) });
+    if (!plan.ok) throw new CmsError(RULE_MESSAGES.unknownUser, 403);
+
     if (!row) {
       // First SSO login for this email — same auth.create() call, same
-      // "Editor" role, same adminEmails roster update as selfServeSignup —
+      // "Editor" role (the lowest, when the workspace chose so), same
+      // adminEmails roster update as selfServeSignup —
       // except the password is machine-generated and never shown to a
       // human; it's encrypted and stored so future SSO logins can mint a
       // fresh Strapi session without anyone typing it.
       const roles = await strapiAdapter.auth.listRoles();
-      const editorRole = roles.find((r) => r.name.toLowerCase() === "editor") ?? roles[0];
+      const editorRole = plan.role === "lowest" ? lowestRole(roles) : editorRoleOf(roles);
       if (!editorRole) throw new CmsError("SSO sign-in is temporarily unavailable", 500);
       const tempPassword = genTempPassword();
       const created = await strapiAdapter.auth.create({
@@ -1133,8 +1430,7 @@ export async function ssoLogin(tenantKey: string, rawEmail: string): Promise<{ t
     // tenant's SSO (see the "one shadow account per email" note), and each
     // of those tenants needs this email in its OWN adminEmails, independent
     // of which tenant happened to trigger the credential's creation.
-    const roster = new Set((target.adminEmails || []).map((e) => e.toLowerCase()));
-    if (!roster.has(email)) {
+    if (plan.joinRoster) {
       await tenantStore().entries.update(TENANT_UID, target.documentId ?? target.id, { adminEmails: [...(target.adminEmails || []), email] });
       invalidateTenantCache();
     }
@@ -1144,13 +1440,13 @@ export async function ssoLogin(tenantKey: string, rawEmail: string): Promise<{ t
     catch { throw new CmsError("SSO credential store is corrupted — contact an administrator", 500); }
 
     let login = await strapiLogin(email, password);
-    if (!login.ok && row.strapiUserId) {
+    if (!login.ok && row.strapiUserId && isEngineId(row.strapiUserId)) {
       // Shadow password drifted from Strapi's own record (changed by hand
       // in Strapi's admin panel, or predates a WEBX_ENCRYPTION_KEY
       // rotation). This password is never used interactively by a human —
       // re-mint rather than lock the user out.
       const fresh = genTempPassword();
-      const r = await fetch(STRAPI_URL + "/admin/users/" + row.strapiUserId, {
+      const r = await fetch(STRAPI_URL + "/admin/users/" + engineId(row.strapiUserId), {
         method: "PUT", headers: adminAuthHeaders(schedToken, { "Content-Type": "application/json" }),
         body: JSON.stringify({ password: fresh }),
       });
@@ -1160,6 +1456,10 @@ export async function ssoLogin(tenantKey: string, rawEmail: string): Promise<{ t
       }
     }
     if (!login.ok) throw new CmsError("SSO sign-in could not complete — contact an administrator", 500);
+    // E2: this sign-in has completed with the provider's settings (the callback says which ones it used; as they were read here
+    // otherwise): written on the person's own record (best effort, nobody is refused for it), so that "Require single sign-on" can be
+    // turned on only by someone who is known to get in with the provider as it is now
+    await rememberSignedIn(row, tenantKey, usedSettings ?? providerFingerprint(target.sso)).catch(() => {});
     return { token: login.token, refresh: login.refresh ?? null };
   });
 }
@@ -1214,23 +1514,23 @@ export async function reconcileSsoDeprovisioning(): Promise<{ tenantsChecked: nu
 
         for (const email of ssoAdmins) {
           const row = credByEmail.get(email.toLowerCase());
-          if (!row?.strapiUserId) continue;
+          if (!row?.strapiUserId || !isEngineId(row.strapiUserId)) continue;
           const stillEnabled = enabledEmails.has(email.toLowerCase());
           const actor: CurrentUser = { id: "sso-reconcile", email, roles: [], isSuperAdmin: false };
 
-          const r = await fetch(STRAPI_URL + "/admin/users/" + row.strapiUserId, { headers: adminAuthHeaders(schedToken) });
+          const r = await fetch(STRAPI_URL + "/admin/users/" + engineId(row.strapiUserId), { headers: adminAuthHeaders(schedToken) });
           if (!r.ok) continue;
           const current = await r.json();
           const isActive = Boolean(current?.data?.isActive);
 
           if (!stillEnabled && isActive) {
-            const upd = await fetch(STRAPI_URL + "/admin/users/" + row.strapiUserId, {
+            const upd = await fetch(STRAPI_URL + "/admin/users/" + engineId(row.strapiUserId), {
               method: "PUT", headers: adminAuthHeaders(schedToken, { "Content-Type": "application/json" }),
               body: JSON.stringify({ isActive: false }),
             });
             if (upd.ok) { summary.deactivated++; await writeAudit("sso_deprovisioned", TENANT_UID, tenant.documentId ?? tenant.id, actor, tenant.key); }
           } else if (stillEnabled && !isActive) {
-            const upd = await fetch(STRAPI_URL + "/admin/users/" + row.strapiUserId, {
+            const upd = await fetch(STRAPI_URL + "/admin/users/" + engineId(row.strapiUserId), {
               method: "PUT", headers: adminAuthHeaders(schedToken, { "Content-Type": "application/json" }),
               body: JSON.stringify({ isActive: true }),
             });
@@ -1784,6 +2084,7 @@ export async function createApiToken(input: {
 }
 
 export async function deleteApiToken(id: number): Promise<void> {
+  if (!Number.isSafeInteger(id) || id < 0) throw new CmsError("That is not a token id.", 400); // the route's Number("x") is NaN
   const user = await requireUnscoped();
   const token = await schedulerStrapiToken();
   if (!token) throw new CmsError("Temporarily unavailable", 500);
@@ -1920,7 +2221,10 @@ async function tenantGuard(uid: string, id: string, eff: Tenant | null, adapter:
 // webhook handler does the same (calls strapiBookkeeping/strapiAdapter
 // directly, never governed.update) for exactly this reason — neither needs
 // an exemption here because neither one goes through this function at all.
-const TENANT_WRITE_LOCKED_FIELDS = new Set(["plan", "subscriptionStatus", "seats", "stripeCustomerId", "stripeSubscriptionId", "stripePriceId"]);
+// `serviceAgreement` (E3) is the same kind of field: what the workspace's agreement with the operator promises, written only by
+// saveServiceAgreement below, which asks for an operator. A workspace's own administrator who could write it here would be
+// writing their own contract.
+const TENANT_WRITE_LOCKED_FIELDS = new Set(["plan", "subscriptionStatus", "seats", "stripeCustomerId", "stripeSubscriptionId", "stripePriceId", "serviceAgreement"]);
 /** Pure and exported specifically so tests can exercise the lock list
  * without standing up a session/tenant/Strapi — see its one call site in
  * assertBookkeepingWriteAllowed just below. */
@@ -1982,10 +2286,21 @@ async function assertOwnsControlRow(uid: string, id: string, eff: Tenant): Promi
   });
   if (String(row?.tenantKey || "") !== eff.key) throw new CmsError("Cross-tenant operation not permitted", 403);
 }
+/** E2: the records of how people sign in are no content (see SIGN_IN_RECORD_UIDS): no write reaches them, whichever generic route it comes by. */
+function assertNotSignInRecord(uid: string): void {
+  if (SIGN_IN_RECORD_UIDS.has(uid)) throw new CmsError("This content type must be managed through its own screen, not written directly.", 403);
+}
 async function assertBookkeepingWriteAllowed(uid: string, id: string | null, eff: Tenant | null, user: CurrentUser, data?: Record<string, any>): Promise<void> {
+  assertNotSignInRecord(uid);
   if (!BOOKKEEPING_UIDS.has(uid)) return;
   if (GENERIC_ROUTE_WRITE_BLOCKED_UIDS.has(uid)) {
     throw new CmsError("This content type must be managed through its own screen, not written directly.", 403);
+  }
+  // E3 review: the service agreement is written by saveServiceAgreement and nowhere else (it checks the figures, asks for an operator
+  // and audits), so not here, whoever asks. An operator is on no workspace's roster and would pass the checks below, which is why
+  // this is above them.
+  if (uid === TENANT_UID && data && Object.prototype.hasOwnProperty.call(data, "serviceAgreement")) {
+    throw new CmsError("Cannot set serviceAgreement directly — the service agreement is changed from its own card, by an operator, and nowhere else.", 403);
   }
   if (uid === FIELD_POLICY_UID) {
     // No tenant dimension on this type (its schema has no tenant field at
@@ -2013,7 +2328,7 @@ async function assertBookkeepingWriteAllowed(uid: string, id: string | null, eff
     // where webx-control keeps the workspace's people, its settings are its administrator's, signed in through webx-control (D22)
     if (await switchedMode(eff.key)) await managerOf(eff.key, "change the workspace's settings");
     const locked = lockedTenantFields(data);
-    if (locked.length) throw new CmsError(`Cannot set ${locked.join(", ")} directly — billing state is managed by checkout/webhooks, not editable here.`, 403);
+    if (locked.length) throw new CmsError(`Cannot set ${locked.join(", ")} directly — billing state is managed by checkout/webhooks, and the service agreement by an operator, not editable here.`, 403);
     const governedChanges = await governedTenantChanges(eff, data);
     if (governedChanges.length) {
       throw new CmsError(`Cannot change ${governedChanges.join(", ")} here — people, roles, single sign-on, security and the assistant's policy each have their own screen.`, 403);
@@ -2382,6 +2697,8 @@ async function removeEngineAccountIfUnlisted(engine: "strapi" | "wordpress", ema
     const account = await withEngineAdapter(engine, (a) => a.auth.findUserByEmail(email));
     if (!account || account.roles.some((r) => r === "Super Admin" || r.toLowerCase() === "administrator")) return false;
     await withEngineAdapter(engine, (a) => a.auth.remove(account.id));
+    // E2: and the record that said it was a single sign-on account (a failure here leaves a record behind, not a failed removal)
+    if (engine === "strapi") await forgetSsoCredential(email).catch(() => {});
     return true;
   } catch {
     return false; // the membership is already gone: an account left behind is a cleanup nit, not a reason to fail the removal
@@ -2524,7 +2841,8 @@ export async function resolveAgentPolicy(user: CurrentUser): Promise<AgentPolicy
   const engine = eff.engine === "wordpress" ? "wordpress" : eff.engine === "rust" ? "rust" : "strapi";
   // a Rust workspace (R3) is reached on webx-control's acting token alone: off where this Studio is not set up for that
   if (engine === "rust" && !engineActsForControl("rust")) return { ...empty, tenantKey: eff.key, dialect, engine, reason: "engine" };
-  if (eff.plan === "free" || !eff.plan) return { ...empty, tenantKey: eff.key, dialect, engine, reason: "plan" };
+  // the free plan has no assistant; with the plan limits off (WEBX_PLAN_LIMITS, lib/plans.ts) no workspace is on a plan that keeps it back
+  if (!planIncludesAssistant(eff.plan)) return { ...empty, tenantKey: eff.key, dialect, engine, reason: "plan" };
 
   const tenantAgent = (eff.features || {}).agent || {};
   let level: AgentLevel = isAgentLevel(tenantAgent.level) ? tenantAgent.level : "off";
@@ -2608,6 +2926,51 @@ export async function saveAgentPolicy(tenantKey: string, input: AgentTenantSetti
   await strapiBookkeeping(() => tenantStore().entries.update(TENANT_UID, target.documentId ?? target.id, { features }));
   invalidateTenantCache();
   await writeAudit("agent_policy_update", TENANT_UID, target.documentId ?? target.id, caller, tenantKey);
+}
+
+// ---------- Service agreement (E3) ----------
+// The figures a workspace's agreement with whoever runs the service promises (lib/cms/serviceAgreement.ts has the rules). They are kept
+// on the workspace's own row, in the field the generic content routes cannot write (TENANT_WRITE_LOCKED_FIELDS), next to the plan
+// and the billing state: a person with the workspace's own administrator rights is shown them and cannot change them. Only an
+// operator can (CurrentUser.isSuperAdmin: the engine's Super Admin, or a super admin signed in through webx-control; the engine's
+// Super Admin role is never given out from inside a workspace, see the user screens above), and a person on a workspace's roster
+// can read their own workspace's only.
+
+function agreementView(target: Tenant, caller: CurrentUser): AgreementView {
+  const { figures, updatedAt } = readStored(target.serviceAgreement);
+  return { tenant: target.key, figures, updatedAt, canEdit: mayChangeAgreement(caller) };
+}
+
+/** A workspace's agreement as its own people see it (`tenantKey` empty: the caller's own workspace). */
+export async function getServiceAgreement(tenantKey?: string): Promise<AgreementView> {
+  const caller = await requireUser();
+  const eff = await resolveEffectiveTenant(caller.email);
+  const key = tenantKey || eff?.key || "";
+  if (!key) throw new CmsError("Say which workspace.", 400);
+  assertCanActOnTenant(eff, key);
+  const target = await resolveTenantByKey(key);
+  if (!target) throw new CmsError("Unknown workspace", 404);
+  return agreementView(target, caller);
+}
+
+/** Replaces a workspace's agreement with the figures sent (one that is left out is not set). An operator only: the answer to anyone
+ * else is the same whatever they send, and the figures are checked after that. Audited. */
+export async function saveServiceAgreement(tenantKey: string, input: unknown): Promise<AgreementView> {
+  assertNotActing("change the service agreement");
+  const caller = await requireUser();
+  if (!mayChangeAgreement(caller)) throw new CmsError("Only an operator can change the service agreement.", 403);
+  const eff = await resolveEffectiveTenant(caller.email);
+  assertCanActOnTenant(eff, tenantKey);
+  const target = await resolveTenantByKey(tenantKey);
+  if (!target) throw new CmsError("Unknown workspace", 404);
+  const parsed = parseAgreementInput(input);
+  if (!parsed.ok) throw new CmsError(parsed.message, 400);
+  const savedAt = new Date().toISOString();
+  const stored = toStored(parsed.figures, savedAt);
+  await strapiBookkeeping(() => tenantStore().entries.update(TENANT_UID, target.documentId ?? target.id, { serviceAgreement: stored }));
+  invalidateTenantCache();
+  await writeAudit("service_agreement_update", TENANT_UID, target.documentId ?? target.id, caller, tenantKey);
+  return { tenant: target.key, figures: parsed.figures, updatedAt: stored ? savedAt : null, canEdit: true };
 }
 
 /** Monthly agent-run budget (PLAN_LIMITS.agentRuns) — counted from the
@@ -3004,7 +3367,12 @@ async function insertAgentJob(user: CurrentUser, eff: Tenant, policy: AgentPolic
     threadId: j.threadId, template: j.template, title: j.title.trim().slice(0, 120), goal: j.goal, params: j.params,
     lang: j.lang, requiredLevel: j.requiredLevel, policySnapshot: jobPolicyOf(policy), onQuestion: "wait",
     runState: "queued", attempts: 0, checkpointSeq: 0, eventSeq: 0, tokensUsed: 0, checkpoint: j.checkpoint ?? null,
-    budget: { maxTokens: within(j.budget?.maxTokens, limits.agentJobTokenBudget), maxMinutes: within(j.budget?.maxMinutes, limits.agentJobMaxMinutes) },
+    // no number where the plan sets none (limits off, or an unlimited plan): the runner reads a missing budget as unlimited, and
+    // Infinity would be stored as null
+    budget: {
+      maxTokens: finiteOrUndefined(within(j.budget?.maxTokens, limits.agentJobTokenBudget)),
+      maxMinutes: finiteOrUndefined(within(j.budget?.maxMinutes, limits.agentJobMaxMinutes)),
+    },
   }));
   await recordAgentRunStart(user, `job:${created?.documentId}`);
   await writeAudit("agent_job_create", AGENT_JOB_UID, created?.documentId ?? null, user, eff.key);
@@ -3035,7 +3403,8 @@ export async function previewAgentJob(input: { template?: string; params?: any; 
   const job = await expandJob(eff, policy, input.template, input.params, input.lang === "th" ? "th" : "en");
   return {
     template: job.template, title: job.title, requiredLevel: job.requiredLevel, count: job.count, items: job.items,
-    estimatedTokens: job.estimatedTokens, tokenBudget: limits.agentJobTokenBudget,
+    // null where a job has no token budget (plan limits off): the screens then say what the job is expected to use, with no budget to compare
+    estimatedTokens: job.estimatedTokens, tokenBudget: finiteOrUndefined(limits.agentJobTokenBudget) ?? null,
   };
 }
 
@@ -3123,7 +3492,7 @@ export async function agentJobsSummary(): Promise<{ active: number; waiting: num
 export async function agentJobCaps(): Promise<{ caps: Record<string, number>; defaultCap: number }> {
   const { byKey } = await refreshTenantCache();
   const caps: Record<string, number> = {};
-  for (const [key, t] of byKey) caps[key] = t.features?.agent?.background ? planLimit(t.plan).agentConcurrentJobs : 0;
+  for (const [key, t] of byKey) caps[key] = t.features?.agent?.background ? agentJobCap(t.plan) : 0;
   return { caps, defaultCap: 0 };
 }
 
@@ -3171,6 +3540,7 @@ async function checkOwner(row: OwnedRow) {
     tenant: tenant ? { key: tenant.key, engine, plan: tenant.plan, adminEmails: tenant.adminEmails, features: tenant.features } : null,
     account: account ? { id: account.id, email: account.email, active: account.isActive !== false } : null,
     livePolicy: live && live.level !== "off" ? jobPolicyOf(live) : null,
+    planLimits: planLimitsOn(),
   });
   // the owner must still be one of the workspace's people there (or a super admin), enabled, and for a job that writes, one whose role
   // there writes (as starting it needed, assertControlJobLevel)
@@ -3398,7 +3768,8 @@ export async function processAgentScheduleTick(): Promise<TickReport> {
           job: {
             tenantKey: tenant.key, ownerEmail: s.ownerEmail, ownerUserId: s.ownerUserId, engine, template: job.template,
             title: s.name || job.title, goal: job.goal, params: job.params, lang, requiredLevel: job.requiredLevel,
-            policySnapshot: policy, onQuestion: "auto", budget: { maxTokens: limits.agentJobTokenBudget, maxMinutes: limits.agentJobMaxMinutes },
+            policySnapshot: policy, onQuestion: "auto",
+            budget: { maxTokens: finiteOrUndefined(limits.agentJobTokenBudget), maxMinutes: finiteOrUndefined(limits.agentJobMaxMinutes) },
           },
         };
       });
@@ -3598,6 +3969,18 @@ async function withContentAdapter<T>(uid: string, fn: (adapter: CmsAdapter) => P
   return fn(await activeAdapter());
 }
 
+/** The content type and the entry a call names, checked first, before any lookup or rule that goes by them: the routes hand over what
+ * the address of the request said, Next decodes it a segment at a time, and every check below and the engine itself must see the same
+ * plain words. An id of "../api::tenant.tenant/<id>" used to pass each check as an entry of the type before it, and then fold into the
+ * workspace registry's address on the scheduler's credential (found in the E3 review, 15 Dec 2026; lib/cms/engineRef.ts). */
+function assertContentType(uid: unknown): void {
+  contentTypeUid(uid);
+}
+function assertEntryRef(uid: unknown, id: unknown): void {
+  contentTypeUid(uid);
+  engineId(id);
+}
+
 export const governed = {
   schema: { listContentTypes: async () => (await activeAdapter()).schema.listContentTypes() },
   auth: {
@@ -3654,6 +4037,12 @@ export const governed = {
       }
       const mode = await switchedMode(tenantKey);
       if (mode) return addControlMember(target, mode, input, caller);
+      // E2: once the workspace has chosen how people sign in, adding people is its administrators' (see assertAdminWhereSignOnChosen)
+      assertAdminWhereSignOnChosen(caller, eff, target, "add people");
+      // E2: while single sign-on is required an account made with a password is one nobody can use: the password is refused, and the
+      // provider's sign-in cannot take over an account that exists (it would make a second one for the same address). So people join
+      // by signing in with the provider, and are not added here
+      if ((target.engine || "strapi") === "strapi" && requireInForce(target.sso)) throw new CmsError(RULE_MESSAGES.addWhileRequired, 409);
       // Seat limit applies to the TARGET tenant regardless of whether the
       // caller is scoped or an unscoped super admin adding someone on a
       // tenant's behalf — unlike content items, there's no "no tenant to
@@ -3680,13 +4069,15 @@ export const governed = {
         // admin regardless of what the custom role's permissions said,
         // since nothing in WP's own capability system reflects a custom
         // role at all — found live while building the WordPress backstop.
-        const base = roles.find((r) => r.name.toLowerCase() === "editor") ?? roles[0];
+        const base = editorRoleOf(roles); // never the engine's first role: on Strapi that is its Super Admin
         if (!base) throw new CmsError("Could not provision the account's base role", 500);
         engineInput = { ...input, roleId: base.id };
-      } else if (eff && roles.some((r) => String(r.id) === String(input.roleId) && isEngineSuperRole(r.name))) {
+      } else {
         // the engine's Super Admin role belongs to no workspace: a workspace's own administrator does not hand it out (found in step 7:
-        // such an account manages the engine itself, its API tokens included, outside every workspace)
-        throw new CmsError("A workspace administrator cannot give the engine's Super Admin role.", 403);
+        // such an account manages the engine itself, its API tokens included, outside every workspace). The role is found by the id the
+        // engine lists and that id goes on, not the text that was sent: the engine reads "01" as 1, and as text it was no role at all
+        // (found in the E3 review; lib/cms/engineRef.ts)
+        engineInput = { ...input, roleId: resolveEngineRole(roles, input.roleId, isEngineSuperRole, Boolean(eff)).id };
       }
       const result = await withEngineAdapter(target.engine || "strapi", (a) => a.auth.create(engineInput));
       const current = new Set((target.adminEmails || []).map((e) => e.toLowerCase()));
@@ -3749,6 +4140,9 @@ export const governed = {
         return { removed: true, accountDeleted };
       }
 
+      // E2: once the workspace has chosen how people sign in, removing people is its administrators' (see assertAdminWhereSignOnChosen)
+      assertAdminWhereSignOnChosen(caller, eff, target, "remove people");
+
       // Revoking workspace membership is the primary, always-happens effect
       // — this is what actually controls whether they can reach this
       // tenant's data, same as create() granting it via the same list.
@@ -3756,6 +4150,12 @@ export const governed = {
       // sent, so an e-mail on no roster next to another account's id deleted that account, a Super Admin's included).
       if (!(target.adminEmails || []).some((e) => e.toLowerCase() === email)) throw new CmsError("Not a member of this workspace", 404);
       const remaining = (target.adminEmails || []).filter((e) => e.toLowerCase() !== email);
+      // E2: while single sign-on is required, the last administrator who can sign in with it is not removed: nobody could change the
+      // rules after that (an Author the provider made can sign in, and cannot)
+      // (only when the person leaving is one of those who count: taking anybody else off cannot make it worse)
+      if (requireInForce(target.sso) && (await isSsoAdministrator(email, target)) && !(await someoneCanStillSignIn(remaining, (e) => isSsoAdministrator(e, target)))) {
+        throw new CmsError(RULE_MESSAGES.lastSsoMember, 409);
+      }
       await strapiBookkeeping(() =>
         tenantStore().entries.update(TENANT_UID, target.documentId ?? target.id, { adminEmails: remaining })
       );
@@ -3789,6 +4189,7 @@ export const governed = {
       return (await activeAdapter()).media.list({ ...opts, tenantKey: eff?.key });
     },
     async update(id: string, patch: { caption?: string | null; alt?: string | null; tags?: string | null }): Promise<MediaAsset> {
+      engineId(id); // one plain segment, before anything else (lib/cms/engineRef.ts)
       assertNotActing("change media");
       await assertControlContentWrite(null, "change media");
       const user = await requireUser();
@@ -3796,6 +4197,7 @@ export const governed = {
       return (await activeAdapter()).media.update(id, patch, eff?.key);
     },
     async remove(id: string): Promise<void> {
+      engineId(id); // one plain segment, before anything else (lib/cms/engineRef.ts)
       assertNotActing("delete media");
       await assertControlContentWrite(null, "delete media");
       const user = await requireUser();
@@ -3805,6 +4207,7 @@ export const governed = {
   },
 
   async list<T = any>(uid: string, query?: EntryQuery): Promise<EntryList<T>> {
+    assertContentType(uid);
     await assertControlReachable(uid, "read");
     const acting = assertActingUid(uid);
     if (GENERIC_ROUTE_READ_BLOCKED_UIDS.has(uid)) {
@@ -3948,6 +4351,7 @@ export const governed = {
     });
   },
   async get<T = any>(uid: string, id: string, opts?: { locale?: string }): Promise<T | null> {
+    assertEntryRef(uid, id);
     await assertControlReachable(uid, "read");
     const acting = assertActingUid(uid);
     if (GENERIC_ROUTE_READ_BLOCKED_UIDS.has(uid)) {
@@ -4023,6 +4427,7 @@ export const governed = {
   /** A file attached to a submission the control plane holds (a complaint's attachment, an application's résumé), for an editor who
    * may see that form in that workspace. Served as a download, never inline. */
   async formFile(id: string): Promise<Response> {
+    engineId(id); // one plain segment: "." would otherwise ask webx-control for the list of files
     assertNotActing("read a submission's file");
     const user = await requireUser();
     const eff = await resolveEffectiveTenant(user.email);
@@ -4044,6 +4449,7 @@ export const governed = {
     return new Response(r.body, { status: 200, headers });
   },
   async create<T = any>(uid: string, data: Record<string, any>): Promise<T> {
+    assertContentType(uid);
     await assertControlReachable(uid);
     assertActingUid(uid);
     await assertControlContentWrite(uid, "create content");
@@ -4072,6 +4478,7 @@ export const governed = {
     return result;
   },
   async update<T = any>(uid: string, id: string, data: Record<string, any>, opts?: { locale?: string }): Promise<T> {
+    assertEntryRef(uid, id);
     await assertControlReachable(uid);
     assertActingUid(uid);
     const user = await requireUser();
@@ -4109,6 +4516,7 @@ export const governed = {
     return result;
   },
   async remove(uid: string, id: string, opts?: { locale?: string }): Promise<void> {
+    assertEntryRef(uid, id);
     await assertControlReachable(uid);
     assertNotActing("delete content");
     const user = await requireUser();
@@ -4134,6 +4542,8 @@ export const governed = {
     await writeAudit("delete", uid, id, user, eff?.key ?? null);
   },
   async publish(uid: string, id: string, opts?: { locale?: string }): Promise<void> {
+    assertEntryRef(uid, id);
+    assertNotSignInRecord(uid);
     await assertControlReachable(uid);
     await assertControlContentWrite(uid, "publish");
     assertNotActing("publish content");
@@ -4141,6 +4551,8 @@ export const governed = {
     await doPublish(uid, id, user, opts);
   },
   async unpublish(uid: string, id: string, opts?: { locale?: string }): Promise<void> {
+    assertEntryRef(uid, id);
+    assertNotSignInRecord(uid);
     await assertControlReachable(uid);
     await assertControlContentWrite(uid, "unpublish");
     assertNotActing("unpublish content");
@@ -4208,6 +4620,8 @@ async function assertReviewApprovedIfEngaged(uid: string, id: string, tenantKey:
 // one release can mix engines regardless of which one this session (if any)
 // is authenticated against — see adapterFor above.
 async function doPublish(uid: string, id: string, actor: CurrentUser, opts?: { locale?: string }, adapter?: CmsAdapter, onBehalfOf?: Tenant | null, via?: { actor: string; targetRef: string }): Promise<void> {
+  // E2: the records of how people sign in are no content, whoever publishes (a scheduled release names its items as it likes)
+  assertNotSignInRecord(uid);
   // A scheduled release publishes as the scheduler, who is in no workspace: the workspace that made the release stands in for it,
   // so the same checks run as for that workspace's own editor (an item that is another workspace's is refused) and the audit
   // row is the workspace's own. On a Rust workspace it publishes as the person who scheduled it instead (releasePublisher), and
@@ -4424,8 +4838,11 @@ export async function processDueReleases(): Promise<{ processed: number; failed:
       }
       for (const it of items) {
         if (!it?.contentType || !it?.documentRef) continue;
-        const adapter = adapterFor(it.contentType);
         try {
+          // items are a plain JSON field that a member who writes releases can fill with anything. A name that is no content type fails
+          // this item, as any other refusal does, and never the whole tick: it used to throw here, outside the try, and every release
+          // after it, in every workspace, was held back for as long as it stayed scheduled (found in the review of the content route fix)
+          const adapter = adapterFor(contentTypeUid(it.contentType));
           if (rel.tenantKey && !owner) throw new Error(`workspace ${rel.tenantKey} not found`);
           if (owner?.engine === "rust") {
             if (!publisher) throw new Error(cannot);

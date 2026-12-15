@@ -5,7 +5,7 @@ import Link from "next/link";
 import Icon from "./Icon";
 import CommandPalette from "./CommandPalette";
 import NewWorkspace from "./NewWorkspace";
-import { NAV } from "@/lib/nav";
+import { navFor } from "@/lib/nav";
 import { useLang } from "./LangProvider";
 import { useTenant } from "./TenantProvider";
 import { useAgent } from "./agent/AgentProvider";
@@ -27,7 +27,7 @@ export default function Shell({
   const pathname = usePathname();
   const router = useRouter();
   const { t, lang, setLang } = useLang();
-  const { tenants, currentKey, setCurrentKey, current, engine, onRust } = useTenant();
+  const { tenants, currentKey, setCurrentKey, current, engine, onRust, planLimits } = useTenant();
   const agent = useAgent();
   // Local copy so enrolling can lift the block immediately (Security's
   // onEnabled) without waiting for a full navigation to re-run the layout.
@@ -65,7 +65,8 @@ export default function Shell({
   }
 
   const initials = user.name.split(" ").map((s) => s[0]).slice(0, 2).join("").toUpperCase() || "WX";
-  const groups = Array.from(new Set(NAV.map((n) => n.group)));
+  const nav = navFor(planLimits);
+  const groups = Array.from(new Set(nav.map((n) => n.group)));
 
   return (
     <div className="shell">
@@ -101,7 +102,7 @@ export default function Shell({
           {groups.map((g) => (
             <div key={g}>
               <div className="nav-h">{t("group." + g)}</div>
-              {NAV.filter((n) => n.group === g).map((n) => {
+              {nav.filter((n) => n.group === g).map((n) => {
                 const active = pathname.startsWith("/" + n.id);
                 return (
                   <Link key={n.id} href={"/" + n.id} className={active ? "on" : ""}>

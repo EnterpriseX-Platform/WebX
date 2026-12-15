@@ -2672,7 +2672,7 @@ export interface ApiSsoCredentialSsoCredential
   extends Struct.CollectionTypeSchema {
   collectionName: 'sso_credentials';
   info: {
-    description: 'Per-user JIT-provisioned Strapi admin shadow password for SSO logins (Strapi CE has no native admin SSO). Encrypted at rest.';
+    description: "Per-user JIT-provisioned Strapi admin shadow password for SSO logins (Strapi CE has no native admin SSO). Encrypted at rest. provedWith says, per workspace, which provider settings (a fingerprint, no secret) the person's latest completed single sign-on sign-in through it used, and when: the sign-on rules go by it (docs/sign-on-rules.md).";
     displayName: 'SSO Credential';
     pluralName: 'sso-credentials';
     singularName: 'sso-credential';
@@ -2696,6 +2696,7 @@ export interface ApiSsoCredentialSsoCredential
     passwordEnc: Schema.Attribute.Text &
       Schema.Attribute.Required &
       Schema.Attribute.Private;
+    provedWith: Schema.Attribute.JSON & Schema.Attribute.Private;
     publishedAt: Schema.Attribute.DateTime;
     strapiUserId: Schema.Attribute.String & Schema.Attribute.Private;
     tenantKey: Schema.Attribute.String & Schema.Attribute.Required;
@@ -2781,6 +2782,7 @@ export interface ApiTenantTenant extends Struct.CollectionTypeSchema {
       Schema.Attribute.DefaultTo<'gov-portal'>;
     publishedAt: Schema.Attribute.DateTime;
     seats: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<3>;
+    serviceAgreement: Schema.Attribute.JSON;
     social: Schema.Attribute.JSON;
     sso: Schema.Attribute.JSON;
     stripeCustomerId: Schema.Attribute.String & Schema.Attribute.Private;

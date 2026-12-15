@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { legacyGone, legacySignInOff } from "@/lib/legacySignIn";
 import { cookies } from "next/headers";
-import { verifyLoginMfaCode } from "@/lib/cms/governance";
+import { passwordSignInRequiresSso, verifyLoginMfaCode } from "@/lib/cms/governance";
+import { MESSAGES as SIGN_ON_MESSAGES } from "@/lib/cms/signOnRules";
 import { CmsError } from "@/lib/cms/types";
 import {
   SESSION_COOKIE, SESSION_TTL, REFRESH_COOKIE, REFRESH_TTL, ENGINE_COOKIE,
@@ -52,6 +53,16 @@ export async function POST(req: Request) {
     staged = JSON.parse(pending);
   } catch {
     return NextResponse.json({ error: "Session expired — please sign in again" }, { status: 401 });
+  }
+
+  // E2: a workspace that began to require single sign-on between the password and this code takes no password session either
+  try {
+    if (await passwordSignInRequiresSso(String(staged.email || ""))) {
+      jar.delete(MFA_PENDING_COOKIE);
+      return NextResponse.json({ error: SIGN_ON_MESSAGES.passwordRefused, reason: "sso_required" }, { status: 403 });
+    }
+  } catch {
+    return NextResponse.json({ error: "Sign-in is temporarily unavailable — please try again shortly." }, { status: 503 });
   }
 
   try {

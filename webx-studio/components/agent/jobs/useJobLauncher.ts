@@ -15,7 +15,8 @@ import {
 
 export type Preview = {
   template: TemplateKey; title: string; requiredLevel: AgentLevel; count: number;
-  items: { title: string; detail?: string }[]; estimatedTokens: number | null; tokenBudget: number;
+  /** `tokenBudget`: the most AI tokens one job may use on this plan; null where a job has no such budget (the plan limits are off) */
+  items: { title: string; detail?: string }[]; estimatedTokens: number | null; tokenBudget: number | null;
 };
 
 /** `asked` is a template an address names, if any: the page opens with it chosen when the workspace's autonomy level allows it. */
