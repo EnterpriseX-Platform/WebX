@@ -7,6 +7,7 @@ import { isMfaEnabled, passwordSignInRequiresSso, rosterTenantKeyOf } from "@/li
 import { MESSAGES as SIGN_ON_MESSAGES } from "@/lib/cms/signOnRules";
 import { clearControlCookies, endCurrentControlSession, identity } from "@/lib/identity";
 import { legacyGone, legacySignInOff } from "@/lib/legacySignIn";
+import { sealMfaPending } from "@/lib/mfaPending";
 
 /** C4 step 6, WEBX_CONTROL_IDENTITY=control: a member of a workspace that signs in only through webx-control (its mode is
  * "control") may not use the old password sign-in. C4 step 7 review, in any workspace that signs in through webx-control ("both"
@@ -113,9 +114,11 @@ export async function POST(req: Request) {
   // Real per-user MFA (see governance.ts's MFA functions) — opt-in per
   // admin, so an un-enrolled account's login is completely unaffected by
   // any of this. An enrolled account's real token isn't promoted to the
-  // actual session cookie yet: it's stashed in a short-lived, distinct
-  // cookie until a correct code lands at /api/auth/mfa/verify-login. Still
-  // httpOnly throughout — the token never reaches client JS either way.
+  // actual session cookie yet: it's kept in a short-lived, distinct cookie
+  // until a correct code lands at /api/auth/mfa/verify-login. That cookie
+  // is sealed (lib/mfaPending.ts): httpOnly alone keeps a cookie from the
+  // page's scripts, not from whoever typed the password and reads the
+  // answer, who would otherwise hold the engine's token and skip the code.
   let mfaOn: boolean;
   try {
     mfaOn = await isMfaEnabled(email);
@@ -128,7 +131,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Sign-in is temporarily unavailable — please try again shortly." }, { status: 503 });
   }
   if (mfaOn) {
-    jar.set(MFA_PENDING_COOKIE, JSON.stringify({ token: res.token, refresh: res.refresh ?? null, email }), {
+    jar.set(MFA_PENDING_COOKIE, sealMfaPending({ token: res.token, refresh: res.refresh ?? null, email: String(email) }), {
       ...base, maxAge: MFA_PENDING_TTL,
     });
     return NextResponse.json({ mfaRequired: true });

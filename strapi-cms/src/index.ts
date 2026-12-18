@@ -12,6 +12,7 @@ import { acting as actingWiring, actingConfig, validTenantKey, verifyActingToken
 import { actingAccess, contentActionOf, policyRoleName } from './utils/acting-rules';
 import { isServiceAccount, workspaceOfServiceAccount } from './utils/service-accounts';
 import { controlHolds } from './utils/control-holds';
+import { cachedPolicies, forbiddenFor, readAll, readControlPolicies, type PolicySlot } from './utils/field-policy';
 import { publishedOnly } from './utils/published-only';
 
 /** content type ที่ผูกกับ tenant (ต้อง scope) — exported so
@@ -105,30 +106,22 @@ function warnIfTenantRelationMissingFromScoped(strapi: any) {
 }
 
 /** Field-level RBAC — policy cache + strip ฟิลด์ที่ role ปัจจุบันไม่มีสิทธิ์เขียน (hidden/readonly) */
-let policyCache: { at: number; list: any[] } = { at: 0, list: [] };
+/** A policy row names the workspace it is for (utils/field-policy.ts): what holds a workspace's people is its own rows and the platform's
+ * (those that name none), so the cache is one list for each workspace, and the one for no workspace is every row. */
+const policyCache = new Map<string, PolicySlot>();
 /** C3: once Studio keeps the field policies in webx-control (WEBX_CONTROL_HOLDS names field-policy, here as on Studio), they are read
- * from there (GET /engine/field-policies, with the engines' credential), not from this Strapi's own copy, which stops changing. */
-async function getFieldPolicies(strapi: any) {
-  const now = Date.now();
-  if (now - policyCache.at > 15000) {
+ * from there (GET /engine/field-policies, with the engines' credential), not from this Strapi's own copy, which stops changing. The
+ * workspace is asked for (`?tenant=`), so that the answer is its rows and not the first 500 of every workspace's; a webx-control that does not
+ * know the parameter answers with every row, and the rows are narrowed to the workspace here either way (policiesFor). */
+async function getFieldPolicies(strapi: any, tenantKey: string | null) {
+  // a read that fails keeps the last list (none at the very start) and is asked for again in 15 seconds, with a line in the log each time
+  return cachedPolicies(policyCache, tenantKey || '', Date.now(), async () => {
     const cfg = controlHolds('field-policy') ? actingConfig() : null;
-    try {
-      let list: any[];
-      if (cfg) {
-        const r = await fetch(`${cfg.base}/engine/field-policies`, { headers: { Authorization: `Bearer ${cfg.engineToken}` }, signal: AbortSignal.timeout(5000) });
-        if (!r.ok) throw new Error(`webx-control's field policies answered ${r.status}`);
-        const body: any = await r.json();
-        list = Array.isArray(body?.data) ? body.data : [];
-      } else {
-        list = await strapi.db.query('api::field-policy.field-policy').findMany({ limit: 500 });
-      }
-      policyCache = { at: now, list };
-    } catch {
-      // the last list read stays (none at the very start), and is asked for again in 15 seconds
-      policyCache = { at: now, list: policyCache.list };
-    }
-  }
-  return policyCache.list;
+    if (cfg) return readControlPolicies(cfg, tenantKey);
+    // a workspace's rows and the platform's (no key, or an empty one), read to the end
+    const where = tenantKey ? { $or: [{ tenantKey }, { tenantKey: null }, { tenantKey: '' }] } : {};
+    return readAll((offset, limit) => strapi.db.query('api::field-policy.field-policy').findMany({ where, orderBy: { id: 'asc' }, offset, limit }));
+  }, (message) => strapi.log.warn(message));
 }
 async function roleNamesOf(strapi: any, user: any): Promise<string[]> {
   const roles = user?.roles || [];
@@ -149,20 +142,15 @@ async function isSuperAdmin(strapi: any, user: any): Promise<boolean> {
 }
 /** `signed`: the call is made for someone on webx-control's token (C4 step 8), who is policed as the Strapi role their base role stands
  * for (utils/acting-rules.ts), and as a super admin only if webx-control says they are one. */
-async function stripPolicyFields(strapi: any, user: any, uid: string, data: any, signed?: ActingClaims) {
+async function stripPolicyFields(strapi: any, user: any, uid: string, data: any, signed: ActingClaims | undefined, tenantKey: string | null) {
   if (!data || typeof data !== 'object') return data;
   if (signed ? signed.superAdmin : await isSuperAdmin(strapi, user)) return data; // super admins bypass field policies
-  const policies = await getFieldPolicies(strapi);
+  const policies = await getFieldPolicies(strapi, tenantKey);
   if (!policies.length) return data;
   const names = signed ? [policyRoleName(signed.role)].filter((n): n is string => Boolean(n)) : await roleNamesOf(strapi, user);
   if (!names.length) return data;
-  const forbidden = new Set<string>();
-  for (const p of policies) {
-    if (p.contentType === uid && names.includes(p.role)) {
-      (Array.isArray(p.hidden) ? p.hidden : []).forEach((f: string) => forbidden.add(f));
-      (Array.isArray(p.readonly) ? p.readonly : []).forEach((f: string) => forbidden.add(f));
-    }
-  }
+  // the workspace's own rows and the platform's: what another workspace's administrators set does not hold this one's people
+  const forbidden = forbiddenFor(policies, tenantKey, uid, names);
   if (!forbidden.size) return data;
   const out: any = {};
   for (const k of Object.keys(data)) if (!forbidden.has(k)) out[k] = data[k];
@@ -419,7 +407,7 @@ export default {
 
       // Field-level RBAC — strip ฟิลด์ที่ role นี้ห้ามเขียน ก่อนบันทึกจริง
       if ((action === 'create' || action === 'update') && adminEmail && context.params?.data) {
-        try { context.params.data = await stripPolicyFields(strapi, adminUser, context.uid, context.params.data, signed); } catch (e) { /* fail-open */ }
+        try { context.params.data = await stripPolicyFields(strapi, adminUser, context.uid, context.params.data, signed, eff?.key ?? null); } catch (e: any) { strapi.log.warn(`[field-policy] not applied to a ${action} of ${context.uid} (fail-open): ${e?.message ?? e}`); }
         if (crp && (crp.hidden.length || crp.readonly.length)) {
           const forbidden = new Set<string>([...crp.hidden, ...crp.readonly]);
           const out: any = {};

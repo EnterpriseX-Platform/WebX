@@ -9,7 +9,8 @@
 // really succeeds. This route can't be tricked into "upgrading" a tenant on
 // its own (there is no write path here for that at all).
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser, resolveEffectiveTenant } from "@/lib/cms/governance";
+import { assertBillingAdministrator, requireUser, resolveEffectiveTenant } from "@/lib/cms/governance";
+import { refusalOf } from "@/lib/cms/route-helpers";
 import { stripe, billingConfigured } from "@/lib/stripe";
 import { STRIPE_PRICE_ID_PRO } from "@/lib/config";
 
@@ -28,6 +29,9 @@ export async function POST(req: NextRequest) {
 
   const eff = await resolveEffectiveTenant(user.email);
   if (!eff) return NextResponse.json({ error: "No workspace to bill — sign in as a workspace admin." }, { status: 403 });
+  // what a workspace pays for is its administrators' to change, in every workspace: not any member's
+  const refused = await refusalOf(() => assertBillingAdministrator(user, eff, "change the plan"));
+  if (refused) return refused;
 
   const origin = req.nextUrl.origin;
   try {

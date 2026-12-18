@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import Icon from "./Icon";
 import { useLang } from "./LangProvider";
 import { useTenant } from "./TenantProvider";
+import { offerOf } from "@/lib/cms/signOnRules";
 // the sign-in rules (lib/cms/signOnRules.ts) under the provider's settings: a door, so an edition that has a card for them draws it here
 import SsoRules from "@edition/SsoRules";
 
@@ -24,22 +25,31 @@ export default function SsoSettings() {
   // C4 step 7: a workspace that signs in through webx-control keeps its provider there (its mode is an operator's), and has its own
   // callback address
   const [control, setControl] = useState<{ mode: string; callbackPath: string } | null>(null);
+  // whether this person may save the provider (null: not known yet): the server says, with the checks a save makes itself, and Save is
+  // drawn for those it lets through only
+  const [mayChange, setMayChange] = useState<boolean | null>(null);
+  const offer = offerOf(mayChange);
   const tenant = currentKey && currentKey !== "workspace" ? currentKey : "";
 
   useEffect(() => {
     if (!tenant) { setLoading(false); return; }
-    setLoading(true);
+    let current = true; // only the answer for the workspace picked now may fill the screen: a slower one for the last would be saved under this one's name
+    setLoading(true); setMayChange(null);
     fetch("/api/cms/sso?tenant=" + encodeURIComponent(tenant))
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
+        if (!current) return;
         if (j) {
           setEnabled(Boolean(j.enabled)); setIssuerUrl(j.issuerUrl || ""); setClientId(j.clientId || "");
           setHasSecret(Boolean(j.hasSecret));
           setControl(j.managedBy === "control" ? { mode: j.mode, callbackPath: j.callbackPath } : null);
         }
+        // when this cannot be asked Save is offered, as before: the server decides at the click
+        setMayChange(j ? j.mayChange !== false : true);
       })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .catch(() => { if (current) setMayChange(true); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
   }, [tenant]);
 
   async function save() {
@@ -69,9 +79,11 @@ export default function SsoSettings() {
       <div className="vh">
         <div><h1>{t("nav.sso")}</h1><p>{t("sso.sub")}</p></div>
         <div className="vh-act">
-          <button className="btn btn--p" onClick={save} disabled={saving || loading || !tenant || Boolean(control)} hidden={Boolean(control)}>
-            <Icon name="lock" />{saving ? t("sso.saving") : t("sso.save")}
-          </button>
+          {!control && offer.shown && (
+            <button className="btn btn--p" onClick={save} disabled={saving || loading || !tenant || !offer.usable}>
+              <Icon name="lock" />{saving ? t("sso.saving") : t("sso.save")}
+            </button>
+          )}
         </div>
       </div>
 
@@ -85,20 +97,21 @@ export default function SsoSettings() {
             <p className="muted" style={{ marginTop: 0 }} data-testid="sso-control">{t("sso.control").replace("{mode}", control.mode)}</p>
           ) : (
             <label style={{ display: "flex", alignItems: "center", gap: 9, cursor: "pointer", fontSize: 13.5, color: "var(--ink2)", marginBottom: 4 }}>
-              <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> {t("sso.enabled")}
+              <input type="checkbox" checked={enabled} disabled={!offer.usable} onChange={(e) => setEnabled(e.target.checked)} /> {t("sso.enabled")}
             </label>
           )}
+          {!control && !offer.shown && <p className="muted" style={{ margin: "6px 0 0" }} data-testid="sso-admin-only">{t("sso.adminOnly")}</p>}
 
           <label style={lbl}>{t("sso.issuer")}</label>
-          <input className="rv-assignee" style={{ width: "100%" }} type="text" value={issuerUrl} readOnly={Boolean(control)}
+          <input className="rv-assignee" style={{ width: "100%" }} type="text" value={issuerUrl} readOnly={Boolean(control) || !offer.usable}
             onChange={(e) => setIssuerUrl(e.target.value)} placeholder="https://keycloak.example.com/realms/your-realm" />
 
           <label style={lbl}>{t("sso.clientId")}</label>
-          <input className="rv-assignee" style={{ width: "100%" }} type="text" value={clientId} readOnly={Boolean(control)}
+          <input className="rv-assignee" style={{ width: "100%" }} type="text" value={clientId} readOnly={Boolean(control) || !offer.usable}
             onChange={(e) => setClientId(e.target.value)} placeholder="webx-studio" />
 
           <label style={lbl}>{t("sso.clientSecret")}</label>
-          <input className="rv-assignee" style={{ width: "100%" }} type="password" value={clientSecret} readOnly={Boolean(control)}
+          <input className="rv-assignee" style={{ width: "100%" }} type="password" value={clientSecret} readOnly={Boolean(control) || !offer.usable}
             onChange={(e) => setClientSecret(e.target.value)} placeholder={hasSecret ? t("sso.clientSecretSaved") : "••••••••"} />
 
           <label style={lbl}>{t(control ? "sso.redirectUriOwn" : "sso.redirectUri")}</label>

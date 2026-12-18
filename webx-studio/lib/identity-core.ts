@@ -10,6 +10,7 @@
 // one that does (rule R12). When webx-control cannot be asked and the last answer is older than that, the session is
 // refused: Studio fails closed.
 import crypto from "node:crypto";
+import { isPathSegment } from "./cms/engineRef";
 
 export type IdentityMode = "off" | "both" | "control";
 export type IdentityConfig = { mode: Exclude<IdentityMode, "off">; baseUrl: string; token: string };
@@ -287,6 +288,15 @@ export function isBrokerError(e: unknown): e is BrokerError {
   return e instanceof Error && x?.name === "BrokerError" && typeof x.status === "number" && typeof x.reason === "string";
 }
 
+/** A workspace's key, a session's or a release's id or a person's e-mail address as one segment of an address on webx-control, or a
+ * BrokerError of 400 before anything is sent. Not `encodeURIComponent` alone: that leaves "." and ".." as they are, which fetch folds
+ * into the path around them, and webx-control reads an escaped slash as one (lib/cms/engineRef.ts, isPathSegment). The workspace's key
+ * of a sign-in page and the e-mail address of a sign-in form are typed by whoever opens the page. */
+function segment(v: unknown): string {
+  if (!isPathSegment(v)) throw new BrokerError(400, "bad_id", "That is not an id Studio can pass on.");
+  return encodeURIComponent(String(v));
+}
+
 export type SignInRequest = {
   issuer: string; subject: string; email: string; emailVerified: boolean; amr: string[];
   ip?: string | null; userAgent?: string | null; tenantKey: string;
@@ -358,7 +368,7 @@ export function createBroker(cfg: IdentityConfig, fetchImpl: typeof fetch = fetc
     /** How a workspace signs in: null when webx-control has no settings for it. */
     async workspace(tenantKey: string): Promise<WorkspaceSignIn | null> {
       try {
-        const { data } = await call("GET", `/internal/tenants/${encodeURIComponent(tenantKey)}/identity`);
+        const { data } = await call("GET", `/internal/tenants/${segment(tenantKey)}/identity`);
         return data;
       } catch (e) {
         if (e instanceof BrokerError && e.status === 404) return null;
@@ -389,16 +399,16 @@ export function createBroker(cfg: IdentityConfig, fetchImpl: typeof fetch = fetc
       return p;
     },
     async switchTo(sid: string, tenantKey: string): Promise<SessionTokens> {
-      return (await call("POST", `/internal/sessions/${encodeURIComponent(sid)}/switch`, { tenantKey })).data;
+      return (await call("POST", `/internal/sessions/${segment(sid)}/switch`, { tenantKey })).data;
     },
     async end(sid: string): Promise<void> {
-      try { await call("DELETE", `/internal/sessions/${encodeURIComponent(sid)}`); }
+      try { await call("DELETE", `/internal/sessions/${segment(sid)}`); }
       catch (e) { if (!(e instanceof BrokerError && e.status === 404)) throw e; }
     },
     async status(sid: string): Promise<SessionStatus | null> {
       try {
         // asked on page loads: a webx-control that does not answer within 3 seconds is taken as unreachable (and the session refused)
-        return parseStatus((await call("GET", `/internal/sessions/${encodeURIComponent(sid)}`, undefined, 3000)).data);
+        return parseStatus((await call("GET", `/internal/sessions/${segment(sid)}`, undefined, 3000)).data);
       } catch (e) {
         if (e instanceof BrokerError && e.status === 404) return null;
         throw e;
@@ -416,7 +426,7 @@ export function createBroker(cfg: IdentityConfig, fetchImpl: typeof fetch = fetc
      * kept): null when webx-control has none for it, which means legacy. */
     async settings(tenantKey: string): Promise<WorkspaceSettings | null> {
       try {
-        return (await call("GET", `/internal/tenants/${encodeURIComponent(tenantKey)}/settings`, undefined, 5000)).data;
+        return (await call("GET", `/internal/tenants/${segment(tenantKey)}/settings`, undefined, 5000)).data;
       } catch (e) {
         if (e instanceof BrokerError && e.status === 404) return null;
         throw e;
@@ -424,16 +434,16 @@ export function createBroker(cfg: IdentityConfig, fetchImpl: typeof fetch = fetc
     },
     /** An administrator changes how the workspace signs in; webx-control checks that `accessToken`'s person may. */
     async saveSettings(tenantKey: string, accessToken: string, change: SettingsChange): Promise<WorkspaceSettings> {
-      return (await call("PUT", `/internal/tenants/${encodeURIComponent(tenantKey)}/settings`, change, 8000, { person: accessToken })).data;
+      return (await call("PUT", `/internal/tenants/${segment(tenantKey)}/settings`, change, 8000, { person: accessToken })).data;
     },
     async members(tenantKey: string): Promise<Member[]> {
-      const { data } = await call("GET", `/internal/tenants/${encodeURIComponent(tenantKey)}/members`);
+      const { data } = await call("GET", `/internal/tenants/${segment(tenantKey)}/members`);
       return Array.isArray(data) ? data : [];
     },
     /** A member, or a super admin (who may act in every workspace); null for anyone else. */
     async member(tenantKey: string, email: string): Promise<Member | null> {
       try {
-        return (await call("GET", `/internal/tenants/${encodeURIComponent(tenantKey)}/members/${encodeURIComponent(email)}`, undefined, 5000)).data;
+        return (await call("GET", `/internal/tenants/${segment(tenantKey)}/members/${segment(email)}`, undefined, 5000)).data;
       } catch (e) {
         if (e instanceof BrokerError && e.status === 404) return null;
         throw e;
@@ -441,13 +451,13 @@ export function createBroker(cfg: IdentityConfig, fetchImpl: typeof fetch = fetc
     },
     /** Adds a person or changes their role there; `created` when webx-control made the person. */
     async saveMember(tenantKey: string, email: string, accessToken: string, body: { role: string; customRole?: string | null; name?: string }): Promise<{ member: Member; created: boolean }> {
-      const { status, data } = await call("PUT", `/internal/tenants/${encodeURIComponent(tenantKey)}/members/${encodeURIComponent(email)}`, body, 8000, { person: accessToken });
+      const { status, data } = await call("PUT", `/internal/tenants/${segment(tenantKey)}/members/${segment(email)}`, body, 8000, { person: accessToken });
       return { member: data, created: status === 201 };
     },
     /** False when they were not a member. */
     async removeMember(tenantKey: string, email: string, accessToken: string): Promise<boolean> {
       try {
-        await call("DELETE", `/internal/tenants/${encodeURIComponent(tenantKey)}/members/${encodeURIComponent(email)}`, undefined, 8000, { person: accessToken });
+        await call("DELETE", `/internal/tenants/${segment(tenantKey)}/members/${segment(email)}`, undefined, 8000, { person: accessToken });
         return true;
       } catch (e) {
         if (e instanceof BrokerError && e.status === 404) return false;
@@ -467,12 +477,12 @@ export function createBroker(cfg: IdentityConfig, fetchImpl: typeof fetch = fetc
     /** The person behind `accessToken` vouches for `releaseId` of `tenantKey` to publish at `scheduledAt` (ISO 8601, UTC); webx-control
      * checks that they are signed in there and may publish. They are who it publishes as from now on, in place of whoever vouched before. */
     async saveReleaseGrant(tenantKey: string, releaseId: string, accessToken: string, body: { scheduledAt: string }): Promise<ReleaseGrant> {
-      return (await call("PUT", `/internal/tenants/${encodeURIComponent(tenantKey)}/release-grants/${encodeURIComponent(releaseId)}`, body, 8000, { person: accessToken })).data;
+      return (await call("PUT", `/internal/tenants/${segment(tenantKey)}/release-grants/${segment(releaseId)}`, body, 8000, { person: accessToken })).data;
     },
     /** Who a release publishes as, and when it is due; null when nobody has vouched for it (or it was withdrawn). */
     async releaseGrant(tenantKey: string, releaseId: string): Promise<ReleaseGrant | null> {
       try {
-        return (await call("GET", `/internal/tenants/${encodeURIComponent(tenantKey)}/release-grants/${encodeURIComponent(releaseId)}`, undefined, 5000)).data;
+        return (await call("GET", `/internal/tenants/${segment(tenantKey)}/release-grants/${segment(releaseId)}`, undefined, 5000)).data;
       } catch (e) {
         if (e instanceof BrokerError && e.status === 404) return null;
         throw e;
@@ -482,7 +492,7 @@ export function createBroker(cfg: IdentityConfig, fetchImpl: typeof fetch = fetc
      * so the broker credential is enough. */
     async removeReleaseGrant(tenantKey: string, releaseId: string): Promise<boolean> {
       try {
-        await call("DELETE", `/internal/tenants/${encodeURIComponent(tenantKey)}/release-grants/${encodeURIComponent(releaseId)}`, undefined, 5000);
+        await call("DELETE", `/internal/tenants/${segment(tenantKey)}/release-grants/${segment(releaseId)}`, undefined, 5000);
         return true;
       } catch (e) {
         if (e instanceof BrokerError && e.status === 404) return false;
@@ -493,7 +503,7 @@ export function createBroker(cfg: IdentityConfig, fetchImpl: typeof fetch = fetc
      * null when webx-control keeps none for it (the shared account then serves, as before: the rollback). */
     async engineCredential(tenantKey: string, kind: "strapi" | "wordpress" | "rust"): Promise<{ principal: string; secret: string } | null> {
       try {
-        const { data } = await call("GET", `/internal/engines/${encodeURIComponent(tenantKey)}/credential/${kind}`, undefined, 5000);
+        const { data } = await call("GET", `/internal/engines/${segment(tenantKey)}/credential/${segment(kind)}`, undefined, 5000);
         return typeof data?.principal === "string" && typeof data?.secret === "string" ? { principal: data.principal, secret: data.secret } : null;
       } catch (e) {
         if (e instanceof BrokerError && e.status === 404) return null;

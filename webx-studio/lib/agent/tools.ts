@@ -11,7 +11,7 @@
 // catalog without a second copy).
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { governed, listGovernableContentTypes, getContentTypeSchema } from "@/lib/cms/governance";
+import { governed, isStudioRecordType, listGovernableContentTypes, getContentTypeSchema } from "@/lib/cms/governance";
 import { CmsError } from "@/lib/cms/types";
 import { structured } from "@/lib/llm";
 import { toBuilder, toWire, builderType, isTemplateDialect, type Dialect } from "@/lib/blockDialect";
@@ -266,6 +266,13 @@ function assertContentTypeAllowed(ctx: AgentRunContext, uid: string) {
   }
   if (ctx.allowedContentTypes && !ctx.allowedContentTypes.includes(uid)) {
     throw new CmsError(`The agent is not allowed to work with ${uid} in this workspace.`, 403);
+  }
+  // Studio's own records (page versions, the search index, the A/B counters, the payment ledger, the workspace registry, ...) are no
+  // content. With no list of allowed types (the default) any uid a model named got as far as governed.*, which scopes or refuses each
+  // of them too; this is the one place that says the agent does not take them from a model's words at all (tests/agent-path-scope.test.ts).
+  // The agent's own page snapshot and review filing name their types themselves (cmsOf(ctx).create below) and do not come through here.
+  if (isStudioRecordType(uid)) {
+    throw new CmsError(`${uid} holds Studio's own records, not content: the agent does not work with it.`, 403);
   }
 }
 

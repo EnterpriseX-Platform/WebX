@@ -29,7 +29,7 @@ WebX Studio re-implements most of what Strapi reserves for its Enterprise plan, 
 - **Review / approval workflow** — submit an entry for review, then a Kanban board (In review → Changes → Approved → Published) moves it through stages with assignee + history; approving & publishing also publishes the live entry.
 - **Releases** — group entries and **Publish now** or **Schedule**; a backend job auto-publishes scheduled releases when their time arrives (on a Rust workspace, as the person who scheduled it).
 - **Audit log** — every admin content change (who / what / when) is captured server-side by a document-service middleware and shown as a filterable feed.
-- **Field-level RBAC** — per-role **Field Access** policies hide or lock individual fields for a content type; enforced **server-side** (forbidden fields are stripped from writes), not just hidden in the UI. Super admins bypass.
+- **Field-level RBAC** — per-role **Field Access** policies hide or lock individual fields for a content type; enforced **server-side** (forbidden fields are stripped from writes), not just hidden in the UI. Super admins bypass. A policy belongs to a workspace (its `tenantKey`): it holds that workspace's people, and only that workspace's administrators (an Editor or above, with no custom role) change it. A row naming no workspace is the platform's: it holds every workspace, every workspace's people see what it locks, and only an operator changes it (`webx-control/tools/assign-field-policies.mjs` hands such rows to the workspaces).
 
 > Not included: **admin SSO (SAML/OIDC)** — that is genuinely Enterprise-only for the Strapi admin panel and can't be minted from the BFF on CE.
 

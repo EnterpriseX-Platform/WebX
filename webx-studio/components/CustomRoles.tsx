@@ -4,6 +4,7 @@ import Icon from "./Icon";
 import { useLang } from "./LangProvider";
 import { useTenant } from "./TenantProvider";
 import { cms } from "@/lib/cms";
+import { offerOf } from "@/lib/cms/signOnRules";
 import type { AgentLevel } from "@/lib/agent/types";
 
 type CType = { uid: string; label: string };
@@ -52,6 +53,14 @@ export default function CustomRoles() {
   // permissions object) — kept separate from `perms` (a real content-type
   // uid never starts with "__") so the table above never has to special-case it.
   const [agentLevel, setAgentLevel] = useState<"" | AgentLevel>("");
+  // Whether this person may change roles in the workspace picked: the server answers with the checks saving and deleting a role make
+  // themselves, and a button that would only answer 403 is not offered (a role can still be opened to read). The answer is kept with
+  // the workspace it was asked for, so a workspace picked after it never goes by it (not known yet: the buttons are drawn and cannot
+  // be pressed). `why` is "sign-in" when only the way the person signed in is missing, where webx-control keeps the people
+  const [access, setAccess] = useState<{ tenant: string; roles: boolean; why?: string } | null>(null);
+  const here = access && access.tenant === tenant ? access : null;
+  const offer = offerOf(here ? here.roles : null);
+  const ro = !offer.usable; // the form is only for reading: nothing in it can be changed, and there is nothing to save
 
   const load = useCallback(async () => {
     if (!tenant) { setLoading(false); return; }
@@ -66,6 +75,18 @@ export default function CustomRoles() {
     } catch {} finally { setLoading(false); }
   }, [tenant]);
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!tenant) return;
+    let current = true;
+    const answer = (roles: boolean, why?: string) => { if (current) setAccess({ tenant, roles, why }); };
+    // when this cannot be asked the buttons are offered, as before: the server decides on every click
+    fetch("/api/cms/auth/access?tenant=" + encodeURIComponent(tenant))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => answer(j && typeof j.roles === "boolean" ? j.roles : true, j && j.why === "sign-in" ? "sign-in" : undefined))
+      .catch(() => answer(true));
+    return () => { current = false; };
+  }, [tenant]);
 
   function startCreate() { setEditingKey(""); setName(""); setPerms({}); setExpanded(null); setMsg(null); setAgentLevel(""); }
   function startEdit(r: Role) {
@@ -131,10 +152,12 @@ export default function CustomRoles() {
     <>
       <div className="vh">
         <div><h1>{t("nav.roles")}</h1><p>{t("cr.sub")}</p></div>
-        {editingKey === null && (
-          <div className="vh-act"><button className="btn btn--p" onClick={startCreate} disabled={!tenant}><Icon name="lock" />{t("cr.new")}</button></div>
+        {editingKey === null && offer.shown && (
+          <div className="vh-act"><button className="btn btn--p" onClick={startCreate} disabled={!tenant || !offer.usable}><Icon name="lock" />{t("cr.new")}</button></div>
         )}
       </div>
+
+      {!offer.shown && <div className="notice" data-testid="roles-admin-only" style={{ marginBottom: 16 }}><Icon name="shield" /> {t(here && here.why === "sign-in" ? "cr.signInControl" : "cr.adminOnly")}</div>}
 
       {msg && <div className="panel" style={{ marginBottom: 14 }}><span className={"badge " + (msg.ok ? "b-ok" : "b-warn")}><span className="dot" />{msg.ok ? "OK" : "!"}</span><span style={{ marginLeft: 10, color: msg.ok ? "var(--ok)" : "var(--bad)", fontWeight: 600 }}>{msg.t}</span></div>}
 
@@ -151,8 +174,14 @@ export default function CustomRoles() {
                   <b>{r.name}</b>
                   <div className="muted mono" style={{ fontSize: 12 }}>{r.roleKey} · {Object.keys(r.permissions || {}).length} {t("cr.typesConfigured")}</div>
                 </div>
-                <button className="btn btn--g" onClick={() => startEdit(r)}>{t("cr.edit")}</button>
-                <button className="btn btn--g" onClick={() => remove(r.roleKey)}><Icon name="trash" />{t("cr.delete")}</button>
+                {offer.shown ? (
+                  <>
+                    <button className="btn btn--g" onClick={() => startEdit(r)} disabled={!offer.usable}>{t("cr.edit")}</button>
+                    <button className="btn btn--g" onClick={() => remove(r.roleKey)} disabled={!offer.usable}><Icon name="trash" />{t("cr.delete")}</button>
+                  </>
+                ) : (
+                  <button className="btn btn--g" onClick={() => startEdit(r)}>{t("cr.view")}</button>
+                )}
               </div>
             ))}
           </div>
@@ -161,12 +190,12 @@ export default function CustomRoles() {
         <div className="panel" style={{ padding: 16 }}>
           <label className="vb-fld" style={{ marginBottom: 14 }}>
             <span>{t("cr.name")}</span>
-            <input className="rv-assignee" style={{ width: "100%" }} type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("cr.namePh")} />
+            <input className="rv-assignee" style={{ width: "100%" }} type="text" value={name} readOnly={ro} onChange={(e) => setName(e.target.value)} placeholder={t("cr.namePh")} />
           </label>
 
           <label className="vb-fld" style={{ marginBottom: 14, maxWidth: 320 }}>
             <span>{t("cr.agentLevel")}</span>
-            <select className="vb-sel" style={{ width: "100%" }} value={agentLevel} onChange={(e) => setAgentLevel(e.target.value as "" | AgentLevel)}>
+            <select className="vb-sel" style={{ width: "100%" }} value={agentLevel} disabled={ro} onChange={(e) => setAgentLevel(e.target.value as "" | AgentLevel)}>
               <option value="">{t("ag.levelInherit")}</option>
               {AGENT_LEVELS.map((lv) => <option key={lv} value={lv}>{t(AGENT_LEVEL_KEY[lv])}</option>)}
             </select>
@@ -192,12 +221,12 @@ export default function CustomRoles() {
                       <td className="mono">{ct.label}</td>
                       {ACTIONS.map((a) => (
                         <td key={a.key} style={{ textAlign: "center" }}>
-                          <input type="checkbox" checked={Boolean(p[a.key])} onChange={(e) => setAction(ct.uid, a.key, e.target.checked)} />
+                          <input type="checkbox" checked={Boolean(p[a.key])} disabled={ro} onChange={(e) => setAction(ct.uid, a.key, e.target.checked)} />
                         </td>
                       ))}
                       <td style={{ textAlign: "center" }}>
                         {PAGE_LIKE.has(ct.uid) && (
-                          <input type="checkbox" checked={Boolean(p.embedCode)} onChange={(e) => setAction(ct.uid, "embedCode", e.target.checked)} title={t("cr.embedcodehint")} />
+                          <input type="checkbox" checked={Boolean(p.embedCode)} disabled={ro} onChange={(e) => setAction(ct.uid, "embedCode", e.target.checked)} title={t("cr.embedcodehint")} />
                         )}
                       </td>
                       <td>
@@ -218,8 +247,8 @@ export default function CustomRoles() {
                                 {fields.map((f) => (
                                   <tr key={f}>
                                     <td className="mono">{f}</td>
-                                    <td style={{ textAlign: "center" }}><input type="checkbox" checked={(p.hidden || []).includes(f)} onChange={() => toggleField(ct.uid, "hidden", f)} /></td>
-                                    <td style={{ textAlign: "center" }}><input type="checkbox" checked={(p.readonly || []).includes(f)} onChange={() => toggleField(ct.uid, "readonly", f)} disabled={(p.hidden || []).includes(f)} /></td>
+                                    <td style={{ textAlign: "center" }}><input type="checkbox" checked={(p.hidden || []).includes(f)} disabled={ro} onChange={() => toggleField(ct.uid, "hidden", f)} /></td>
+                                    <td style={{ textAlign: "center" }}><input type="checkbox" checked={(p.readonly || []).includes(f)} onChange={() => toggleField(ct.uid, "readonly", f)} disabled={ro || (p.hidden || []).includes(f)} /></td>
                                   </tr>
                                 ))}
                               </tbody>
@@ -235,8 +264,10 @@ export default function CustomRoles() {
           </table>
 
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 16 }}>
-            <button type="button" className="btn btn--g" onClick={cancel} disabled={saving}>{t("e.cancel")}</button>
-            <button type="button" className="btn btn--p" onClick={save} disabled={saving || !name.trim()}>{saving ? t("cr.saving") : t("cr.save")}</button>
+            <button type="button" className="btn btn--g" onClick={cancel} disabled={saving}>{t(ro ? "cr.back" : "e.cancel")}</button>
+            {!ro && (
+              <button type="button" className="btn btn--p" onClick={save} disabled={saving || !name.trim()}>{saving ? t("cr.saving") : t("cr.save")}</button>
+            )}
           </div>
         </div>
       )}

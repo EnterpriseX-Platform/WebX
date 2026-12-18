@@ -47,7 +47,8 @@ export default function AgentPanel() {
           <div className="ag-empty" data-testid="agent-empty">
             <Icon name="spark" />
             <p>{t(REASON_KEY[policy!.reason || ""] || "ag.emptyGeneric")}</p>
-            {policy!.reason === "plan" && <a className="btn btn--g btn-sm" href="/billing">{t("ag.upgrade")}</a>}
+            {/* the plans are for the workspace's administrators to change: no link for anyone else (unknown: drawn, as before) */}
+            {policy!.reason === "plan" && policy!.admin !== false && <a className="btn btn--g btn-sm" href="/billing">{t("ag.upgrade")}</a>}
           </div>
         )}
 

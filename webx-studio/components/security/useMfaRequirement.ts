@@ -2,8 +2,8 @@
 // Workspace-admin-only: require every admin in this workspace to turn on
 // two-factor authentication. Off by default (see governance.ts's own
 // saveMfaRequirement/mfaEnforcementStatus) — this only ever has something to show
-// for a genuine workspace administrator (not someone acting under a
-// custom role), same rule the save call itself enforces server-side.
+// for a workspace administrator (the one definition adding a person asks:
+// docs/administrators.md), the very check the save call enforces server-side.
 // Studio's own card (MfaRequirement.tsx) draws it, and another screen can draw the same setting another way.
 import { useEffect, useState } from "react";
 import { useLang } from "../LangProvider";

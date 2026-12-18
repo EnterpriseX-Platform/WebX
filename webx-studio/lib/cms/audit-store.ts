@@ -9,6 +9,7 @@
 // No "server-only" import: it is plain fetch, so tests can load it.
 import type { CmsAdapter, EntryList, EntryQuery } from "./types";
 import { CmsError } from "./types";
+import { pathSegment } from "./engineRef";
 
 export type ControlAuditConfig = { baseUrl: string; token: string };
 
@@ -55,7 +56,7 @@ export function createControlAuditAdapter(cfg: ControlAuditConfig): CmsAdapter {
         return { data: rows, total: j.meta?.pagination?.total ?? rows.length, pageCount: j.meta?.pagination?.pageCount ?? 1 };
       },
       async get<T = any>(_uid: string, id: string): Promise<T | null> {
-        return (await call("GET", "audit/" + encodeURIComponent(id))).data as T;
+        return (await call("GET", "audit/" + pathSegment(id))).data as T;
       },
       async create<T = any>(_uid: string, data: Record<string, any>): Promise<T> {
         return (await call("POST", "audit", { data })).data as T;

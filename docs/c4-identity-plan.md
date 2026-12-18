@@ -44,10 +44,15 @@ loop, although the comment in `lib/keycloakAdmin.ts:40` says the caller treats a
 - WordPress sign-in: username plus Application Password, checked against `/wp/v2/users/me` (`login/route.ts:21-33`,
   `lib/wordpress.ts:9-24`). The cookie holds `base64(user:appPassword)` itself (`lib/wordpress.ts:5-6`); it never expires or
   rotates (`app/api/auth/refresh/route.ts:11-17`).
-- MFA, Strapi accounts only: with a TOTP row, the real Strapi token and refresh token wait in an unsigned JSON cookie
-  (`webx_mfa_pending`, 5 min) until `/api/auth/mfa/verify-login` accepts a code (`login/route.ts:51-67`,
-  `app/api/auth/mfa/verify-login/route.ts:15-42`). WordPress returns before the MFA check (`login/route.ts:21-33`) and the
-  app layout skips the enforcement lookup for it (`app/(app)/layout.tsx:52`).
+- MFA, Strapi accounts only: with a TOTP row, the real Strapi token and refresh token wait in a sealed cookie (AES-256-GCM under a
+  key from `STRAPI_INTERNAL_SECRET`, `lib/mfaPending.ts` and `lib/sealedCookie.ts`: the browser can neither use nor change it, it
+  expires on the server's clock and is used once; `webx_mfa_pending`, 5 min) until `/api/auth/mfa/verify-login` accepts a code
+  (`login/route.ts:51-67`, `app/api/auth/mfa/verify-login/route.ts:15-42`). The key is only as strong as that secret, which has to
+  be long and random (compose and `.env.example` make one); with none set, each Studio process makes up a key of its own and a
+  restart ends a sign-in that waits. "Used once" is kept in the memory of the process that sees it spent, as the wrong-code
+  counter is (`verifyLoginMfaCode`, 8 in 10 minutes, counted when a code arrives, before the engine is asked): a restart, or a second
+  copy of Studio, starts both empty. WordPress returns before the MFA check
+  (`login/route.ts:21-33`) and the app layout skips the enforcement lookup for it (`app/(app)/layout.tsx:52`).
 - SSO: `sso/login` parks the PKCE verifier, state and `next` in an unsigned JSON cookie (10 min,
   `app/api/auth/sso/login/route.ts:25`). `sso/callback` exchanges the code with `openid-client` (`lib/oidc.ts:132-143`: no
   `nonce`; `email_verified` is returned but ignored, `:141-142`, `sso/callback/route.ts:21-30`), then `ssoLogin()` turns the
@@ -73,7 +78,7 @@ loop, although the comment in `lib/keycloakAdmin.ts:40` says the caller treats a
 | `webx_session` (`cfg:4-5`) | Strapi admin token, or the WordPress Basic string | 1800 s | `login/route.ts:30,69`, `mfa/verify-login/route.ts:37`, `refresh/route.ts:24`, `sso/callback/route.ts:37`, `signup/route.ts:18` |
 | `webx_session_engine` (`cfg:11`) | `strapi` or `wordpress` | 1800 s | the same, except `refresh` |
 | `webx_refresh` (`cfg:13-14`) | Strapi's rotating refresh token | 86400 s | the same, except the WordPress branch of `login` |
-| `webx_mfa_pending` (`cfg:21-22`) | `{token, refresh, email}` as JSON | 300 s | `login/route.ts:63` |
+| `webx_mfa_pending` (`cfg:21-22`) | `{token, refresh, email}`, sealed (AES-256-GCM, `lib/mfaPending.ts`) | 300 s | `login/route.ts:63` |
 | `webx_sso_pending` (`cfg:29-30`) | `{tenantKey, codeVerifier, state, next}` as JSON | 600 s | `sso/login/route.ts:25` |
 
 All are httpOnly, `SameSite=Lax`, `Path=/`, and `Secure` only when `NODE_ENV=production` (`login/route.ts:14`); none has a
@@ -96,6 +101,9 @@ All are httpOnly, `SameSite=Lax`, `Path=/`, and `Secure` only when `NODE_ENV=pro
   (`gov:805, 818, 1870`). Creating or removing users, creating, deleting and assigning custom roles, and the SSO settings
   check only that the workspace is the caller's (`gov:729-735, 1137-1213, 2870-2958`; routes under `app/api/cms/{auth/users,roles,sso}`).
   By reading: a member with a restrictive custom role can delete that role or reassign themselves. Not run.
+  (As it stood when this was written. Since 15 Dec 2026 adding and removing people, the provider, a custom role, the plan, the
+  agent's settings, the second-factor requirement and other people's jobs are a workspace administrator's, by one rule: see
+  `administrators.md`.)
 - MFA: TOTP rows in Strapi (`api::mfa-enrollment`), secret stored as given (`gov:1276, 1367-1368`), recovery codes as
   unsalted SHA-256 (`lib/totp.ts:81-83`), a code accepted at +-1 step with no replay record (`:56-62`), attempts counted per
   process (`gov:1331-1357`). `startMfaEnrollment` overwrites an enabled row with `enabled: false` on a session alone
@@ -964,7 +972,7 @@ rows in the audit log record the address a person signs in from (rule R11, secti
 
 | Threat | Risk in this codebase | Control to build, and the test |
 |---|---|---|
-| Session fixation, login CSRF | No pre-login session id exists, so classic fixation is absent. The SSO state is an unsigned JSON cookie without `__Host-` (`sso/login/route.ts:25`), so a sibling subdomain can plant it; the MFA pending cookie carries the real engine token (`login/route.ts:63`); no `nonce` (`lib/oidc.ts:118-124`) | `__Host-` cookies in production; pending state in control with only an opaque id in the cookie; `state` + `nonce` + PKCE. Test: replay a callback with another browser's state; set the cookie from a fake sibling origin |
+| Session fixation, login CSRF | No pre-login session id exists, so classic fixation is absent. The SSO state is an unsigned JSON cookie without `__Host-` (`sso/login/route.ts:25`), so a sibling subdomain can plant it; the MFA pending cookie carries the real engine token (`login/route.ts:63`), sealed so that the browser cannot use it (`lib/mfaPending.ts`); no `nonce` (`lib/oidc.ts:118-124`) | `__Host-` cookies in production; pending state in control with only an opaque id in the cookie; `state` + `nonce` + PKCE. Test: replay a callback with another browser's state; set the cookie from a fake sibling origin |
 | CSRF | No token, no Origin check (`git grep`); `Lax` still sends cookies from same-site sibling origins such as another subdomain | Step 0 Origin/`Sec-Fetch-Site` check on every non-GET `/api/*`; refresh cookie `Strict` on `Path=/api/auth`. Test: a route-table test over `app/api/**/route.ts` posting cross-origin with the cookie, expecting 403 |
 | Token theft, replay | The cookie is the engine's own token: a stolen WordPress cookie is a never-expiring credential (`lib/wordpress.ts:5-6`); logout revokes nothing (`logout/route.ts:5-11`) | 15 min access token; refresh rotation with reuse detection; logout revokes `sid`; sessions list and "sign out everywhere"; `auth_time` or `mfa` required for user, role, SSO and MFA changes; redact `Authorization` and `X-WebX-Acting` in logs. Test: reuse an old refresh token; `/api/cms/auth/me` is 401 right after logout |
 | Signing key, rotation | One key, seed unencrypted in SQLite unless set from the environment (`idn:31, 59-73`); `kid` ignored (`idn:196-216`); no rotation procedure in `DEPLOY.md` (grep finds none) | Two-key JWKS, `kid`-strict verify, key from the environment in production, documented rotation (overlap at least 15 min; emergency: drop the old key, refresh tokens survive); callers refetch on an unknown `kid` at most once a minute, cache 5 min, accept a stale JWKS up to 24 h. Test: rotate under load |

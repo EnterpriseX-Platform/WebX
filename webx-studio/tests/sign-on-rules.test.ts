@@ -15,7 +15,7 @@ import path from "node:path";
 import { DICT } from "../lib/i18n";
 import {
   autoCreateOf, autoCreateShown, canRequireSso, lowestRole, MESSAGES, mayChangeSignOnRules, planSsoSignIn, providerChangeBlocked, RULE_ACTIONS,
-  PROOF_MAX_AGE_MS, PROOF_REFRESH_MS, proofHolds, proofsOf, RULE_FAULTS, requireSsoInForce, ruleFault, signOnRulesChosen, someoneCanStillSignIn, ssoIsUsable,
+  offerOf, PROOF_MAX_AGE_MS, PROOF_REFRESH_MS, proofHolds, proofsOf, RULE_FAULTS, requireSsoInForce, ruleFault, someoneCanStillSignIn, ssoIsUsable,
 } from "../lib/cms/signOnRules";
 
 if (typeof (globalThis as any).AsyncLocalStorage !== "function") (globalThis as any).AsyncLocalStorage = AsyncLocalStorage;
@@ -86,6 +86,12 @@ describe("the rules: both off until somebody chooses", () => {
     assert.equal(mayChangeSignOnRules({ email: "ava@acme.test", roles: ["Author"], isSuperAdmin: false }, ws), false, "a person made with the lowest role (an Author) changes none of the sign-on rules");
     assert.equal(mayChangeSignOnRules({ email: "Cat@acme.test", roles: ["Editor"], isSuperAdmin: false }, ws), false, "a custom role is not an administrator");
     assert.equal(mayChangeSignOnRules({ email: "lea@acme.test", roles: ["Editor"], isSuperAdmin: false, manages: false }, ws), false);
+    // where webx-control keeps the people its word for the session is the answer both ways (D22): an administrator it made a session for
+    // is one with no engine account of their own (a Rust workspace's people have none) or an engine role below Editor, and an Editor it
+    // says does not manage the workspace is not, whatever else is known of them
+    assert.equal(mayChangeSignOnRules({ email: "lea@acme.test", roles: [], isSuperAdmin: false, manages: true }, ws), true);
+    assert.equal(mayChangeSignOnRules({ email: "ava@acme.test", roles: ["Author"], isSuperAdmin: false, manages: true }, ws), true);
+    assert.equal(mayChangeSignOnRules({ email: "ops@webx.test", roles: ["Super Admin"], isSuperAdmin: true, manages: false }, ws), false, "webx-control's `false` stands, whatever the engine says of the account");
     assert.equal(mayChangeSignOnRules({ email: "ops@webx.test", roles: ["Super Admin"], isSuperAdmin: true }, null), true, "an operator, on no workspace");
     assert.equal(mayChangeSignOnRules({ email: "lea@acme.test", roles: ["Editor"], isSuperAdmin: false }, null), false);
   });
@@ -146,12 +152,10 @@ describe("the rules: both off until somebody chooses", () => {
     assert.ok(PROOF_REFRESH_MS < PROOF_MAX_AGE_MS, "a record is written again well before its time would run out");
   });
 
-  it("says a workspace has chosen how people sign in once either switch was ever set, and not before", () => {
-    assert.equal(signOnRulesChosen(undefined), false);
-    assert.equal(signOnRulesChosen(SSO), false);
-    for (const chosen of [{ requireSso: false }, { requireSso: true }, { autoCreate: false }, { autoCreate: true }]) {
-      assert.equal(signOnRulesChosen({ ...SSO, ...chosen }), true, JSON.stringify(chosen));
-    }
+  it("offers what only an administrator may do to those the server says may, leaves it out for the rest, and does not use it before it knows", () => {
+    assert.deepEqual(offerOf(true), { shown: true, usable: true });
+    assert.deepEqual(offerOf(false), { shown: false, usable: false }, "a button that could only answer 403 is not drawn");
+    assert.deepEqual(offerOf(null), { shown: true, usable: false }, "until the server has said, it is there and cannot be pressed");
   });
 
   it("holds the provider still while the requirement is in force, and lets the same values be saved again", () => {
@@ -249,6 +253,63 @@ describe("what names the rules outside them", () => {
     assert.match(read("app", "api", "auth", "mfa", "verify-login", "route.ts"), /passwordSignInRequiresSso\(String\(staged\.email/);
   });
 
+  it("draws Add, Remove and Save only for those the server says may use them, and says why to the rest, in both languages", () => {
+    const users = read("components", "UsersTable.tsx");
+    assert.ok(users.includes('"/api/cms/auth/access?tenant="'), "the Users screen asks the server who may");
+    assert.match(users, /setAccess\(\{ tenant: pageTenant, people, why \}\)/, "the answer is kept with the workspace it was asked for");
+    assert.match(users, /const here = access && access\.tenant === pageTenant \? access : null;/, "so a workspace picked after it never goes by it");
+    assert.match(users, /\.then\(\(j\) => answer\(j && typeof j\.people === "boolean" \? j\.people : true, j && j\.why === "sign-in" \? "sign-in" : undefined\)\)/, "the answer is what the screen goes by (and where it cannot be had, the server decides at each click)");
+    assert.match(users, /\.catch\(\(\) => answer\(true\)\)/);
+    assert.match(users, /const answer = \(people: boolean, why\?: string\) => \{ if \(current\) setAccess/, "an answer for a workspace no longer picked is dropped");
+    assert.match(users, /const offer = offerOf\(here \? here\.people : null\)/);
+    assert.equal((users.match(/\{offer\.shown && \(/g) || []).length, 2, "Add, and each row's Remove, are drawn only where the answer is not no");
+    assert.match(users, /data-testid="add-user-btn"[^\n]*disabled=\{[^}]*!offer\.usable/, "and cannot be pressed before it is known");
+    assert.match(users, /data-testid="remove-user-btn"[\s\S]{0,300}disabled=\{[^}]*!offer\.usable/);
+    assert.match(users, /data-testid="user-role"[^\n]*disabled=\{[^}]*!offer\.usable/, "a person's role, where webx-control keeps it, is the same");
+    assert.match(users, /\{!offer\.shown && <div className="notice" data-testid="users-admin-only"[^\n]*t\(here && here\.why === "sign-in" \? "u\.signInControl" : "u\.adminOnly"\)/, "and a line says why: the role, or the way they signed in where webx-control keeps the people");
+    const sso = read("components", "SsoSettings.tsx");
+    assert.match(sso, /setMayChange\(j \? j\.mayChange !== false : true\)/, "the answer is what the screen goes by (and where it cannot be had, the server decides at the click)");
+    assert.match(sso, /\{!control && offer\.shown && \(\s*<button className="btn btn--p" onClick=\{save\} disabled=\{[^}]*!offer\.usable\}>/, "Save is left out for the rest, and cannot be pressed before it is known");
+    assert.ok(!/\bhidden=\{/.test(sso), "no `hidden` attribute stands in for leaving it out: .btn's display wins over it");
+    assert.equal((sso.match(/readOnly=\{Boolean\(control\) \|\| !offer\.usable\}/g) || []).length, 3, "the issuer, the client and its secret are read-only to the rest");
+    assert.match(sso, /type="checkbox" checked=\{enabled\} disabled=\{!offer\.usable\}/);
+    assert.match(sso, /\{!control && !offer\.shown && <p [^\n]*data-testid="sso-admin-only"[^\n]*t\("sso\.adminOnly"\)/, "and a line says why");
+    assert.match(sso, /let current = true;[\s\S]*setLoading\(true\); setMayChange\(null\);/, "what was said of the workspace before is forgotten when another is picked");
+    assert.match(sso, /\.then\(\(j\) => \{\s*if \(!current\) return;/, "and an answer for one no longer picked is dropped");
+    assert.match(sso, /\.catch\(\(\) => \{ if \(current\) setMayChange\(true\); \}\)[\s\S]*\.finally\(\(\) => \{ if \(current\) setLoading\(false\); \}\);\s*return \(\) => \{ current = false; \};/);
+    for (const key of ["u.adminOnly", "u.signInControl", "sso.adminOnly"]) {
+      const w = DICT[key];
+      assert.ok(w && w.en.trim() && /[\u0E00-\u0E7F]/.test(w.th), key + " has its English and its Thai");
+    }
+  });
+
+  it("draws the Roles screen's buttons only for those the server says may change a role, lets the rest read, and says why, in both languages", () => {
+    const roles = read("components", "CustomRoles.tsx");
+    assert.ok(roles.includes('"/api/cms/auth/access?tenant="'), "the Roles screen asks the server who may");
+    assert.match(roles, /const answer = \(roles: boolean, why\?: string\) => \{ if \(current\) setAccess\(\{ tenant, roles, why \}\); \};/, "the answer is kept with the workspace it was asked for, and one for a workspace no longer picked is dropped");
+    assert.match(roles, /const here = access && access\.tenant === tenant \? access : null;/, "so a workspace picked after it never goes by it");
+    assert.match(roles, /\.then\(\(j\) => answer\(j && typeof j\.roles === "boolean" \? j\.roles : true, j && j\.why === "sign-in" \? "sign-in" : undefined\)\)/, "and where it cannot be had, the server decides at each click");
+    assert.match(roles, /const offer = offerOf\(here \? here\.roles : null\);\s*const ro = !offer\.usable;/);
+    assert.match(roles, /\{editingKey === null && offer\.shown && \(\s*<div className="vh-act"><button className="btn btn--p" onClick=\{startCreate\} disabled=\{[^}]*!offer\.usable\}>/, "New is drawn only where the answer is not no, and cannot be pressed before it is known");
+    assert.match(roles, /\{offer\.shown \? \(\s*<>\s*<button className="btn btn--g" onClick=\{\(\) => startEdit\(r\)\} disabled=\{!offer\.usable\}>[\s\S]{0,160}onClick=\{\(\) => remove\(r\.roleKey\)\} disabled=\{!offer\.usable\}>/, "Edit and Delete likewise");
+    assert.match(roles, /\) : \(\s*<button className="btn btn--g" onClick=\{\(\) => startEdit\(r\)\}>\{t\("cr\.view"\)\}<\/button>/, "and the rest open a role to read it");
+    assert.match(roles, /\{!offer\.shown && <div className="notice" data-testid="roles-admin-only"[^\n]*t\(here && here\.why === "sign-in" \? "cr\.signInControl" : "cr\.adminOnly"\)/, "with a line that says why");
+    // while reading nothing in the form can be changed, and there is no Save
+    assert.match(roles, /type="text" value=\{name\} readOnly=\{ro\}/);
+    assert.match(roles, /value=\{agentLevel\} disabled=\{ro\}/);
+    assert.match(roles, /checked=\{Boolean\(p\[a\.key\]\)\} disabled=\{ro\}/);
+    assert.match(roles, /checked=\{Boolean\(p\.embedCode\)\} disabled=\{ro\}/);
+    assert.match(roles, /checked=\{\(p\.hidden \|\| \[\]\)\.includes\(f\)\} disabled=\{ro\}/);
+    assert.match(roles, /disabled=\{ro \|\| \(p\.hidden \|\| \[\]\)\.includes\(f\)\}/);
+    assert.equal((roles.match(/<input type="checkbox"/g) || []).length, 4, "the four kinds of box are all pinned above");
+    assert.match(roles, /\{!ro && \(\s*<button type="button" className="btn btn--p" onClick=\{save\}/, "and there is no Save");
+    assert.match(roles, /\{t\(ro \? "cr\.back" : "e\.cancel"\)\}/);
+    for (const key of ["cr.adminOnly", "cr.signInControl", "cr.view", "cr.back"]) {
+      const w = DICT[key];
+      assert.ok(w && w.en.trim() && /[\u0E00-\u0E7F]/.test(w.th), key + " has its English and its Thai");
+    }
+  });
+
   it("is not part of what the generic routes may write: the workspace's sign-in stays in `sso`", () => {
     assert.match(read("lib", "cms", "governance.ts"), /const TENANT_GOVERNED_FIELDS = \[[^\]]*"sso"/);
   });
@@ -285,6 +346,7 @@ let credentialsDown = false;
 /** the scheduled releases the engine holds, and the publish calls it was sent */
 let releases: any[] = [];
 let published: string[] = [];
+let customRoles: any[] = [];
 
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input instanceof Request ? input.url : input);
@@ -346,6 +408,13 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (cm) {
     const uid = decodeURIComponent(cm[1]);
     const id = cm[2] ? decodeURIComponent(cm[2]) : undefined;
+    if (uid === "api::custom-role.custom-role") {
+      const at = () => customRoles.findIndex((r) => r.documentId === id || String(r.id) === id);
+      if (method === "POST") { const row = { id: nextId++, documentId: "cr-" + nextId, ...body }; customRoles.push(row); return json({ data: row }); }
+      if (method === "PUT" && id) { const i = at(); if (i < 0) return json({ error: "not found" }, 404); Object.assign(customRoles[i], body); return json({ data: customRoles[i] }); }
+      if (method === "DELETE" && id) { const i = at(); if (i >= 0) customRoles.splice(i, 1); return json({ data: {} }); }
+      return list(customRoles);
+    }
     if (uid === "api::tenant.tenant") {
       if (method === "PUT" && id) {
         const t = tenants.find((x) => x.documentId === id || String(x.id) === id);
@@ -441,6 +510,15 @@ const setProvider = (jar: Jar, tenant: string, body: unknown) => call(jar, "PUT"
 const removeMember = (jar: Jar, tenant: string, email: string) =>
   call(jar, "DELETE", `/api/cms/auth/users/9?tenant=${tenant}&email=${encodeURIComponent(email)}`, (req) => lib.user.DELETE(req, { params: Promise.resolve({ id: "9" }) }));
 const addMember = (jar: Jar, tenant: string, body: unknown) => call(jar, "POST", `/api/cms/auth/users?tenant=${tenant}`, lib.users.POST, body);
+/** what the Users screen asks before it draws Add and Remove, and what the provider screen is told about Save */
+const accessOf = (jar: Jar, tenant: string) => call(jar, "GET", `/api/cms/auth/access?tenant=${tenant}`, lib.access.GET);
+const providerOf = (jar: Jar, tenant: string) => call(jar, "GET", `/api/cms/sso?tenant=${tenant}`, lib.sso.GET);
+const rolesOf = (jar: Jar, tenant: string) => call(jar, "GET", `/api/cms/roles?tenant=${tenant}`, lib.roles.GET);
+const saveRole = (jar: Jar, tenant: string, body: unknown) => call(jar, "POST", `/api/cms/roles?tenant=${tenant}`, lib.roles.POST, body);
+const changeRole = (jar: Jar, tenant: string, key: string, body: unknown) =>
+  call(jar, "PUT", `/api/cms/roles/${key}?tenant=${tenant}`, (req) => lib.roleKey.PUT(req, { params: Promise.resolve({ key }) }), body);
+const deleteRole = (jar: Jar, tenant: string, key: string) =>
+  call(jar, "DELETE", `/api/cms/roles/${key}?tenant=${tenant}`, (req) => lib.roleKey.DELETE(req, { params: Promise.resolve({ key }) }));
 const tenantRow = (key: string) => tenants.find((t) => t.key === key);
 const actionsOf = (action: string) => audit.filter((a) => a.action === action);
 const accountOf = (email: string) => accounts.find((a) => a.email === email);
@@ -500,7 +578,13 @@ function reset() {
     { id: 2, documentId: "c-gil", adminEmail: "gil@hooli.test", tenantKey: "hooli", passwordEnc: encrypt("machine-gil"), strapiUserId: "46", provedWith: proofFor("hooli") },
     { id: 3, documentId: "c-kim", adminEmail: "kim@elsewhere.test", tenantKey: "elsewhere", passwordEnc: encrypt("machine-kim"), strapiUserId: "48" },
   ];
+  // acme's Editor cat is held back by a custom role; globex has one of its own
+  customRoles = [
+    { id: 7, documentId: "cr-reviewer", tenantKey: "acme", roleKey: "reviewer", name: "Reviewer", permissions: {} },
+    { id: 8, documentId: "cr-writer", tenantKey: "globex", roleKey: "writer", name: "Writer", permissions: {} },
+  ];
   lib.gov.invalidateTenantCache();
+  lib.gov.invalidateCustomRoleCache();
 }
 
 describe("the sign-on rules where they are enforced", () => {
@@ -523,7 +607,11 @@ describe("the sign-on rules where they are enforced", () => {
       sso: await import("../app/api/cms/sso/route"),
       user: await import("../app/api/cms/auth/users/[id]/route"),
       users: await import("../app/api/cms/auth/users/route"),
+      access: await import("../app/api/cms/auth/access/route"),
+      roles: await import("../app/api/cms/roles/route"),
+      roleKey: await import("../app/api/cms/roles/[key]/route"),
       config: await import("../lib/config"),
+      pending: await import("../lib/mfaPending"),
       NextRequest: (await import("next/server")).NextRequest,
       Mutable: (await import("next/dist/server/web/spec-extension/adapters/request-cookies" as any)).MutableRequestCookiesAdapter,
       work: work.workAsyncStorage as any,
@@ -790,7 +878,8 @@ describe("the sign-on rules where they are enforced", () => {
 
     it("takes back the second step of a password sign-in begun before it was turned on", async () => {
       const jar = new Jar();
-      jar.kept.set(lib.config.MFA_PENDING_COOKIE, { value: JSON.stringify({ token: "tok-pam@hooli.test", refresh: null, email: "pam@hooli.test" }), path: "/" });
+      // the password step's cookie as the password step makes it (lib/mfaPending.ts: sealed since 15 Dec 2026)
+      jar.kept.set(lib.config.MFA_PENDING_COOKIE, { value: lib.pending.sealMfaPending({ token: "tok-pam@hooli.test", refresh: null, email: "pam@hooli.test" }), path: "/" });
       const r = await call(jar, "POST", "/api/auth/mfa/verify-login", lib.verify.POST, { code: "123456" });
       assert.equal(r.status, 403);
       assert.equal(r.json.reason, "sso_required");
@@ -1288,42 +1377,74 @@ describe("the sign-on rules where they are enforced", () => {
 
   describe("who may add and remove people and change the provider", () => {
     const newPerson = { email: "zed@acme.test", firstname: "Zed", lastname: "Acme", roleId: 2 };
-
-    it("is as it always was while the workspace has chosen neither switch", async () => {
-      const ava = sessionOf("ava@acme.test"); // an Author
-      const added = await addMember(ava, "acme", newPerson);
-      assert.equal(added.status, 200, JSON.stringify(added.json));
-      assert.equal((await removeMember(ava, "acme", "zed@acme.test")).status, 200);
-      assert.equal((await setProvider(ava, "acme", { enabled: true, issuerUrl: SSO.issuerUrl, clientId: SSO.clientId })).status, 200);
-    });
-
-    it("is for administrators once either switch has been chosen: an Author is refused, and nothing is written", async () => {
-      assert.equal((await setRules(sessionOf("lea@acme.test"), "acme", { autoCreate: false })).status, 200);
-      const roster = [...tenantRow("acme").adminEmails];
-      const provider = JSON.stringify(tenantRow("acme").sso);
-      const accountsBefore = accounts.length;
-      for (const who of ["ava@acme.test", "cat@acme.test"]) { // an Author, and an Editor with a custom role
-        const s = sessionOf(who);
-        const add = await addMember(s, "acme", newPerson);
-        assert.equal(add.status, 403, who + " add: " + JSON.stringify(add.json));
-        assert.match(add.json.error, /Only a workspace administrator can add people/);
-        const remove = await removeMember(s, "acme", "ann@acme.test");
-        assert.equal(remove.status, 403, who + " remove");
-        assert.match(remove.json.error, /remove people/);
-        const provide = await setProvider(s, "acme", { enabled: true, issuerUrl: "https://mine.example.test/realms/x", clientId: "mine" });
-        assert.equal(provide.status, 403, who + " provider");
-        assert.match(provide.json.error, /change the provider/);
+    const MINE = { enabled: true, issuerUrl: "https://mine.example.test/realms/x", clientId: "mine" };
+    /** refused for who the person is, which is not the other reasons for a 403 (a plan's seats, a role the workspace may not give) */
+    const forWho = (r: { status: number; json: any }) => r.status === 403 && /^Only a workspace administrator can /.test(String(r.json?.error));
+    /** an Author and an Editor with a custom role try all three: refused, and nothing in the roster, the provider or the engine changed */
+    async function refusedAndNothingWritten(workspace: string, who: string[], victim: string) {
+      const row = () => tenantRow(workspace);
+      const before = JSON.stringify([row().adminEmails, row().sso, row().customRoleAssignments ?? null, accounts.map((a) => [a.id, a.email, a.isActive, a.roles.map((r) => r.id)]), credentials.length]);
+      const audited = audit.length;
+      for (const email of who) {
+        const s = sessionOf(email);
+        const add = await addMember(s, workspace, { ...newPerson, email: "zed@" + workspace + ".test" });
+        assert.equal(add.status, 403, email + " add: " + JSON.stringify(add.json));
+        assert.equal(add.json.error, "Only a workspace administrator can add people.");
+        const remove = await removeMember(s, workspace, victim);
+        assert.equal(remove.status, 403, email + " remove: " + JSON.stringify(remove.json));
+        assert.equal(remove.json.error, "Only a workspace administrator can remove people.");
+        const provide = await setProvider(s, workspace, MINE);
+        assert.equal(provide.status, 403, email + " provider: " + JSON.stringify(provide.json));
+        assert.equal(provide.json.error, "Only a workspace administrator can change the provider.");
       }
-      assert.deepEqual(tenantRow("acme").adminEmails, roster);
-      assert.equal(JSON.stringify(tenantRow("acme").sso), provider);
-      assert.equal(accounts.length, accountsBefore);
-      // an administrator (an Editor with no custom role), and an operator, are not refused
-      assert.equal((await addMember(sessionOf("ann@acme.test"), "acme", newPerson)).status, 200);
-      assert.equal((await removeMember(sessionOf("lea@acme.test"), "acme", "zed@acme.test")).status, 200);
-      assert.equal((await setProvider(sessionOf("ops@webx.test"), "acme", { enabled: true, issuerUrl: SSO.issuerUrl, clientId: SSO.clientId })).status, 200);
+      assert.equal(JSON.stringify([row().adminEmails, row().sso, row().customRoleAssignments ?? null, accounts.map((a) => [a.id, a.email, a.isActive, a.roles.map((r) => r.id)]), credentials.length]), before, "nothing was written");
+      assert.equal(audit.length, audited, "nothing was audited either: nothing was done");
+    }
+
+    it("is for administrators in a workspace that never chose either switch: an Author and a custom-role member are refused", async () => {
+      const sso = tenantRow("acme").sso;
+      assert.ok(!("requireSso" in sso) && !("autoCreate" in sso), "acme has chosen nothing");
+      await refusedAndNothingWritten("acme", ["ava@acme.test", "cat@acme.test"], "ann@acme.test"); // an Author, and an Editor with a custom role
     });
 
-    it("holds for the requirement too, and stays once it has been turned off: that was a choice", async () => {
+    it("is for administrators in a workspace with no single sign-on at all", async () => {
+      tenantRow("globex").adminEmails.push("gus@globex.test");
+      accounts.push({ id: 60, email: "gus@globex.test", password: "gus-password", isActive: true, roles: [ROLES[2]] });
+      lib.gov.invalidateTenantCache();
+      assert.equal(tenantRow("globex").sso, undefined);
+      await refusedAndNothingWritten("globex", ["gus@globex.test"], "nan@globex.test");
+      assert.equal((await addMember(sessionOf("nan@globex.test"), "globex", { ...newPerson, email: "zed@globex.test" })).status, 200, "its Editor adds");
+    });
+
+    it("lets a member with Strapi's Editor role and no custom role, and an operator, do all three, in a workspace that never chose either", async () => {
+      assert.equal((await addMember(sessionOf("ann@acme.test"), "acme", newPerson)).status, 200);
+      assert.ok(tenantRow("acme").adminEmails.includes("zed@acme.test"));
+      assert.equal((await removeMember(sessionOf("lea@acme.test"), "acme", "zed@acme.test")).status, 200);
+      assert.ok(!tenantRow("acme").adminEmails.includes("zed@acme.test"));
+      assert.equal((await setProvider(sessionOf("ann@acme.test"), "acme", { enabled: true, issuerUrl: SSO.issuerUrl, clientId: SSO.clientId })).status, 200);
+      assert.equal((await addMember(sessionOf("ops@webx.test"), "acme", { ...newPerson, email: "yan@acme.test" })).status, 200, "an operator adds");
+      assert.equal((await removeMember(sessionOf("ops@webx.test"), "acme", "yan@acme.test")).status, 200, "and removes");
+      assert.equal((await setProvider(sessionOf("ops@webx.test"), "acme", { enabled: true, issuerUrl: SSO.issuerUrl, clientId: "webx-two" })).status, 200, "and sets the provider");
+      assert.equal(actionsOf("create_user").length, 2);
+      assert.equal(actionsOf("remove_user").length, 2);
+    });
+
+    it("is the same whatever the workspace has chosen, on or off, or nothing", async () => {
+      for (const chosen of [{}, { autoCreate: true }, { autoCreate: false }, { requireSso: false }, { requireSso: true }]) {
+        reset();
+        tenantRow("acme").sso = { ...SSO, ...chosen };
+        lib.gov.invalidateTenantCache();
+        const ava = sessionOf("ava@acme.test");
+        assert.equal((await addMember(ava, "acme", newPerson)).status, 403, JSON.stringify(chosen) + " add");
+        assert.equal((await removeMember(ava, "acme", "ann@acme.test")).status, 403, JSON.stringify(chosen) + " remove");
+        assert.equal((await setProvider(ava, "acme", MINE)).status, 403, JSON.stringify(chosen) + " provider");
+        const admin = await removeMember(sessionOf("lea@acme.test"), "acme", "ann@acme.test");
+        assert.ok(!forWho(admin), JSON.stringify(chosen) + ": an administrator is not refused for who they are: " + JSON.stringify(admin.json));
+        assert.equal(admin.status, 200, JSON.stringify(chosen) + ": and is let through: " + JSON.stringify(admin.json));
+      }
+    });
+
+    it("holds for the requirement too, and stays once it has been turned off", async () => {
       // hooli requires single sign-on; eve is an Author its provider made
       tenantRow("hooli").adminEmails.push("eve@hooli.test");
       accounts.push({ id: 50, email: "eve@hooli.test", password: "machine-eve", isActive: true, roles: [ROLES[2]] });
@@ -1333,9 +1454,165 @@ describe("the sign-on rules where they are enforced", () => {
       assert.equal((await addMember(eve(), "hooli", { ...newPerson, email: "zed@hooli.test" })).status, 403);
       assert.equal((await setRules(sessionOf("gil@hooli.test"), "hooli", { requireSso: false })).status, 200);
       assert.equal(tenantRow("hooli").sso.requireSso, false);
-      assert.equal((await addMember(eve(), "hooli", { ...newPerson, email: "zed@hooli.test" })).status, 403, "turned off is still a choice");
+      assert.equal((await addMember(eve(), "hooli", { ...newPerson, email: "zed@hooli.test" })).status, 403, "turned off, it is the same");
       assert.equal((await removeMember(eve(), "hooli", "pam@hooli.test")).status, 403);
       assert.equal((await addMember(sessionOf("pam@hooli.test"), "hooli", { ...newPerson, email: "zed@hooli.test" })).status, 200, "an administrator adds as before");
+    });
+
+    it("refuses for who the person is, and not for a choice the workspace made", async () => {
+      for (const [email, workspace] of [["ava@acme.test", "acme"], ["cat@acme.test", "acme"]] as const) {
+        const s = sessionOf(email);
+        for (const r of [await addMember(s, workspace, newPerson), await removeMember(s, workspace, "ann@acme.test"), await setProvider(s, workspace, MINE)]) {
+          assert.equal(r.status, 403);
+          assert.ok(!/chosen|choose|switch|sign in/i.test(r.json.error), "the refusal is about who, and not about a choice the workspace made: " + r.json.error);
+        }
+      }
+    });
+
+    describe("what the screens are told, so no button is offered that would answer 403", () => {
+      const CASES: [string, boolean][] = [["lea@acme.test", true], ["ann@acme.test", true], ["ava@acme.test", false], ["cat@acme.test", false], ["ops@webx.test", true]];
+
+      it("is yes for an administrator and an operator and no for the rest, for adding and removing people and for changing roles", async () => {
+        for (const [email, may] of CASES) {
+          const a = await accessOf(sessionOf(email), "acme");
+          assert.equal(a.status, 200, email);
+          assert.deepEqual(a.json, { people: may, roles: may }, email);
+        }
+      });
+
+      it("agrees with what adding and removing do: each person the screen says no to is refused, and each it says yes to is not", async () => {
+        let n = 0;
+        for (const [email, workspace] of [...CASES.map(([e]) => [e, "acme"] as const), ["nan@globex.test", "globex"] as const, ["gil@hooli.test", "hooli"] as const]) {
+          const said = (await accessOf(sessionOf(email), workspace)).json.people;
+          const add = await addMember(sessionOf(email), workspace, { ...newPerson, email: `zed${n++}@${workspace}.test` });
+          const remove = await removeMember(sessionOf(email), workspace, "nobody@" + workspace + ".test"); // not on the roster: refused for who, or found missing
+          assert.equal(forWho(add), !said, email + " add: " + JSON.stringify(add.json));
+          assert.equal(forWho(remove), !said, email + " remove: " + JSON.stringify(remove.json));
+        }
+      });
+
+      it("is the provider screen's too: Save is for those a save lets through", async () => {
+        for (const [email, may] of CASES) {
+          const p = await providerOf(sessionOf(email), "acme");
+          assert.equal(p.status, 200, email);
+          assert.equal(p.json.mayChange, may, email);
+          assert.equal(p.json.enabled, true);
+          assert.equal(p.json.hasSecret, true);
+          assert.ok(!("clientSecretEnc" in p.json) && !("clientSecret" in p.json), "the secret is still never sent");
+        }
+      });
+
+      it("answers no to a refusal and yes to a check that passes, and says nothing at all when the check could not be made", async () => {
+        const { CmsError } = await import("../lib/cms/types");
+        assert.equal(await lib.gov.lets(() => {}), true);
+        assert.equal(await lib.gov.lets(async () => {}), true);
+        assert.equal(await lib.gov.lets(() => { throw new CmsError("no", 403); }), false);
+        assert.equal(await lib.gov.lets(async () => { throw new CmsError("no", 403); }), false);
+        await assert.rejects(lib.gov.lets(() => { throw new CmsError("down", 503); }), /down/, "a webx-control that cannot be asked is not a no");
+        await assert.rejects(lib.gov.lets(async () => { throw new CmsError("gone", 404); }), /gone/);
+        await assert.rejects(lib.gov.lets(() => { throw new Error("broken"); }), /broken/);
+      });
+
+      it("keeps one workspace's people from asking about another's, a workspace that is not there, and a signed-out caller", async () => {
+        assert.equal((await accessOf(sessionOf("lea@acme.test"), "globex")).status, 403);
+        assert.equal((await accessOf(sessionOf("ops@webx.test"), "nowhere")).status, 404);
+        assert.equal((await accessOf(new Jar(), "acme")).status, 401);
+        assert.equal((await providerOf(sessionOf("lea@acme.test"), "globex")).status, 403);
+      });
+    });
+  });
+
+  describe("who may change a custom role", () => {
+    const NEW_ROLE = { name: "Writers", permissions: {} };
+    const WIDER = { name: "Reviewer", permissions: { "api::page.page": { view: true, create: true, update: true, delete: true, publish: true } } };
+    const NEW_PERSON = { email: "zed@acme.test", firstname: "Zed", lastname: "Acme", roleId: 2 };
+    const MINE = { enabled: true, issuerUrl: "https://mine.example.test/realms/x", clientId: "mine" };
+    const state = () => JSON.stringify([customRoles, tenantRow("acme").customRoleAssignments ?? null]);
+    /** refused for who the person is, which is not any other refusal */
+    const forWho = (r: { status: number; json: any }) => r.status === 403 && r.json?.error === "Only a workspace administrator can change roles.";
+
+    it("is for administrators: an Author and a member held back by a custom role are refused for making, changing and deleting, and nothing is written or audited", async () => {
+      for (const email of ["ava@acme.test", "cat@acme.test"]) {
+        const s = sessionOf(email);
+        const before = state(), audited = audit.length;
+        for (const r of [await saveRole(s, "acme", NEW_ROLE), await changeRole(s, "acme", "reviewer", WIDER), await deleteRole(s, "acme", "reviewer")]) {
+          assert.ok(forWho(r), email + ": " + r.status + " " + JSON.stringify(r.json));
+        }
+        assert.equal(state(), before, email + ": nothing was written");
+        assert.equal(audit.length, audited, email + ": nothing was audited either");
+      }
+    });
+
+    it("refuses before it looks at anything: a role that is not there and a name that is not given are refused the same way", async () => {
+      const ava = sessionOf("ava@acme.test"), lea = sessionOf("lea@acme.test");
+      assert.ok(forWho(await deleteRole(ava, "acme", "no-such-role")), "delete");
+      assert.ok(forWho(await changeRole(ava, "acme", "no-such-role", NEW_ROLE)), "change");
+      assert.ok(forWho(await saveRole(ava, "acme", { name: "" })), "make");
+      assert.equal((await deleteRole(lea, "acme", "no-such-role")).status, 404, "an administrator is told it is not there");
+      assert.equal((await saveRole(lea, "acme", { name: "" })).status, 400, "and what is wrong with the name");
+    });
+
+    it("lets a member with the Editor role and no custom role, and an operator, make, change and delete one, and deleting it takes it off those who held it", async () => {
+      const made = await saveRole(sessionOf("lea@acme.test"), "acme", NEW_ROLE);
+      assert.equal(made.status, 200, JSON.stringify(made.json));
+      const row = customRoles.find((r) => r.tenantKey === "acme" && r.name === "Writers");
+      assert.ok(row, "it is made");
+      assert.equal((await changeRole(sessionOf("ann@acme.test"), "acme", row.roleKey, { name: "Writers", permissions: { "api::page.page": { view: true } } })).status, 200);
+      assert.deepEqual(customRoles.find((r) => r.roleKey === row.roleKey).permissions, { "api::page.page": { view: true } });
+      assert.equal((await deleteRole(sessionOf("ops@webx.test"), "acme", "reviewer")).status, 200, "an operator deletes");
+      assert.ok(!customRoles.some((r) => r.tenantKey === "acme" && r.roleKey === "reviewer"));
+      assert.deepEqual(tenantRow("acme").customRoleAssignments, {}, "and cat no longer holds it");
+      assert.deepEqual([actionsOf("custom_role_create").length, actionsOf("custom_role_update").length, actionsOf("custom_role_delete").length], [1, 1, 1]);
+    });
+
+    it("shuts the way round the check for an administrator: a member held back by a role cannot lift it, nor can an Author lift somebody else's", async () => {
+      const cat = sessionOf("cat@acme.test"), ava = sessionOf("ava@acme.test");
+      assert.equal((await addMember(cat, "acme", NEW_PERSON)).status, 403, "held back, refused to add");
+      assert.ok(forWho(await deleteRole(cat, "acme", "reviewer")), "and refused to delete the role that holds them");
+      assert.ok(forWho(await deleteRole(ava, "acme", "reviewer")), "an Author is refused to delete it for them");
+      assert.deepEqual(tenantRow("acme").customRoleAssignments, { "cat@acme.test": "reviewer" }, "so they are held still");
+      assert.equal((await addMember(cat, "acme", NEW_PERSON)).status, 403, "and still not an administrator: add");
+      assert.equal((await removeMember(cat, "acme", "ann@acme.test")).status, 403, "remove");
+      assert.equal((await setProvider(cat, "acme", MINE)).status, 403, "and the provider");
+      assert.ok(!accountOf("zed@acme.test"), "nobody was made");
+    });
+
+    it("is still for every member to read: the roles of their own workspace, and of no other", async () => {
+      for (const email of ["ava@acme.test", "cat@acme.test", "ann@acme.test"]) {
+        const r = await rolesOf(sessionOf(email), "acme");
+        assert.equal(r.status, 200, email);
+        assert.deepEqual(r.json.map((x: any) => x.roleKey), ["reviewer"], email);
+      }
+      assert.equal((await rolesOf(sessionOf("ava@acme.test"), "globex")).status, 403);
+    });
+
+    it("keeps one workspace's administrator out of another's roles", async () => {
+      const nan = sessionOf("nan@globex.test");
+      for (const r of [await saveRole(nan, "acme", NEW_ROLE), await changeRole(nan, "acme", "reviewer", WIDER), await deleteRole(nan, "acme", "reviewer")]) {
+        assert.equal(r.status, 403, JSON.stringify(r.json));
+      }
+      assert.ok(customRoles.some((r) => r.tenantKey === "acme" && r.roleKey === "reviewer"), "acme's role is still there");
+    });
+
+    it("refuses to assign one when it is not an administrator that asks, whoever calls it", async () => {
+      await assert.rejects(inRequest(sessionOf("ava@acme.test"), () => lib.gov.assignCustomRole("acme", "ann@acme.test", "reviewer")), /Only a workspace administrator can change roles\./);
+      await assert.rejects(inRequest(sessionOf("cat@acme.test"), () => lib.gov.assignCustomRole("acme", "cat@acme.test", null)), /Only a workspace administrator can change roles\./);
+      assert.deepEqual(tenantRow("acme").customRoleAssignments, { "cat@acme.test": "reviewer" }, "nothing was written");
+      await inRequest(sessionOf("lea@acme.test"), () => lib.gov.assignCustomRole("acme", "ann@acme.test", "reviewer"));
+      assert.equal(tenantRow("acme").customRoleAssignments["ann@acme.test"], "reviewer", "an administrator does");
+    });
+
+    it("is what the Roles screen is told, and agrees with what making and deleting a role do", async () => {
+      const CASES: [string, boolean][] = [["lea@acme.test", true], ["ann@acme.test", true], ["ava@acme.test", false], ["cat@acme.test", false], ["ops@webx.test", true]];
+      let n = 0;
+      for (const [email, may] of CASES) {
+        const a = await accessOf(sessionOf(email), "acme");
+        assert.equal(a.json.roles, may, email);
+        const made = await saveRole(sessionOf(email), "acme", { name: "Probe " + n++, permissions: {} });
+        const gone = await deleteRole(sessionOf(email), "acme", "no-such-role"); // an administrator finds nothing there
+        assert.equal(forWho(made), !may, email + " make: " + JSON.stringify(made.json));
+        assert.equal(forWho(gone), !may, email + " delete: " + JSON.stringify(gone.json));
+      }
     });
   });
 
@@ -1368,26 +1645,26 @@ describe("the sign-on rules where they are enforced", () => {
       assert.equal(tenantRow("acme").sso.autoCreate, false);
     });
 
-    it("decides who may change the provider on the record as it is when it writes: a choice made while the checks ran counts", async () => {
-      const ava = sessionOf("ava@acme.test"); // an Author
-      const input = { enabled: true, issuerUrl: SSO.issuerUrl, clientId: SSO.clientId };
-      assert.equal((await rulesOf(sessionOf("lea@acme.test"), "acme")).json.autoCreateAsBefore, true, "acme had chosen nothing when this process read it");
+    it("decides whether the provider is held on the record as it is when it writes: a requirement turned on while the checks ran counts", async () => {
+      const lea = sessionOf("lea@acme.test");
+      const input = { enabled: true, issuerUrl: SSO.issuerUrl, clientId: "webx-two" };
+      assert.equal((await rulesOf(lea, "acme")).json.requireSso, false, "acme required nothing when this process read it");
       // how often a save reads the workspace list from a cold start: the last of those reads is the one right before it writes
       lib.gov.invalidateTenantCache();
       tenantListReads = 0;
-      assert.equal((await setProvider(sessionOf("lea@acme.test"), "acme", input)).status, 200);
+      assert.equal((await setProvider(lea, "acme", input)).status, 200);
       const last = tenantListReads;
       assert.ok(last >= 2, "it reads the list at its start and again before it writes: " + last);
-      // the same save by an Author, with another administrator recording a choice just before its last read: only the check made on
-      // that last read can stop it (the first read still says nobody has chosen)
+      // the same kind of save, with another instance turning the requirement on just before its last read: only the check made on that
+      // last read can stop it (the first read still says nothing is required)
       lib.gov.invalidateTenantCache();
       tenantListReads = 0;
       let fired = false;
-      tenantListHook = (n) => { if (n === last) { tenantRow("acme").sso = { ...SSO, autoCreate: false }; fired = true; } };
-      const r = await setProvider(ava, "acme", input);
+      tenantListHook = (n) => { if (n === last) { tenantRow("acme").sso = { ...SSO, clientId: "webx-two", requireSso: true }; fired = true; } };
+      const r = await setProvider(lea, "acme", { ...input, clientId: "webx-three" });
       assert.ok(fired, "the record was changed before the last read");
-      assert.equal(r.status, 403, JSON.stringify(r.json));
-      assert.deepEqual(tenantRow("acme").sso, { ...SSO, autoCreate: false }, "nothing was written");
+      assert.equal(r.status, 409, JSON.stringify(r.json));
+      assert.deepEqual(tenantRow("acme").sso, { ...SSO, clientId: "webx-two", requireSso: true }, "nothing was written");
     });
 
     it("lets the provider be changed once the requirement is turned off", async () => {

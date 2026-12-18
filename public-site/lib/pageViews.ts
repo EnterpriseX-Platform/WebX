@@ -23,7 +23,7 @@ export type Facts = {
 /**
  * Has the visitor asked not to be counted? Do Not Track is a string ("1", or the older "yes", is on; "0", "unspecified" and nothing are
  * not), kept on `navigator` and, in older browsers, on `window` or as `msDoNotTrack`; Global Privacy Control is `true` on `navigator`.
- * (components/site/searchAnalytics.ts looks for GPC on `window`; the specification puts it on `navigator`. Left as it is: not this file's business.)
+ * (The search reporter, components/site/searchAnalytics.ts, asks this same function, of the real browser: one rule for both.)
  * A browser that cannot even be asked is treated as one that said yes: not counting a visitor is the safe mistake.
  */
 export function asksNotToBeCounted(facts: Facts): boolean {

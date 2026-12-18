@@ -1,7 +1,9 @@
 # Sign-on rules: "Require single sign-on" and "Create accounts at first sign-in"
 
 Status: built, and off. Both switches start off, and nothing is switched on for any workspace by building them. A workspace
-that never touches them behaves exactly as it did.
+that never touches them signs people in exactly as it did. One thing is not a switch and does change for every workspace: who may
+add people, remove people, change the provider and change a custom role (section 3, item 9; section 7 says what that means for a
+workspace that exists).
 
 Two settings a workspace's administrator can choose, beside the workspace's single sign-on provider:
 
@@ -116,11 +118,25 @@ does not apply then (way out 1, section 5).
    encryption key was lost or changed), passwords work again until it is saved afresh: refusing them as well would lock everyone
    out. The screen shows the switch as saved and not in force, people can be added with a password and removed, and the provider
    can be put right. Saving it afresh drops the saved requirement, with an audit row (item 5), so it does not come back by itself.
-9. **Once a workspace has chosen either switch, adding and removing people and changing the provider are for its administrators**
-   (403 otherwise: "Only a workspace administrator can add people once the workspace has chosen how people sign in."). Studio has
-   never limited those three to administrators, and without this the lowest role would be only a name: a person made on the spot
-   with it could add an Editor with a password, or point the workspace at a provider of their own and sign in as anyone it lists.
-   A workspace that chose neither is left as it always was (section 7 says what that leaves, and what is recommended).
+9. **Adding and removing people, changing the provider and changing a custom role are for a workspace's administrators, in every
+   workspace**, whether or not it chose either switch (403 otherwise: "Only a workspace administrator can add people.", "...
+   remove people.", "... change the provider.", "... change roles."). An administrator is who may change the rules (section 6): a member with Strapi's Editor role or above
+   and no custom role, or an operator (the engine's Super Admin). A person made on the spot with the lowest role (an Author), or
+   given a custom role, is not one. Without this the lowest role would be only a name: Studio used to leave these to any
+   member of a workspace that had chosen neither switch (section 7 says what the change means for a workspace that exists). A
+   custom role is for them too because it is what says who counts as an administrator (a member who holds one is not): reading the
+   roles stays for every member.
+   Where webx-control keeps a workspace's people, the same is asked of the signed-in session there as before (an administrator
+   without a custom role, or a super admin), and the provider is an operator's. The Users screen shows Add and Remove (and a
+   person's role, where webx-control keeps them), the Roles screen its New, Edit and Delete buttons (a role can still be opened to
+   read it), and the single sign-on screen its Save button, only to those who may use them:
+   the server tells each screen by running the checks the actions run (`GET /api/cms/auth/access?tenant=<key>` answers
+   `{ "people": true, "roles": true }`, each `true` or `false`, and `GET /api/cms/sso` carries `mayChange`), so nobody is offered a button that could only
+   answer 403. A member who may not sees the list and the settings read-only, with a line that says why. Where webx-control keeps
+   a workspace's people, a person who signed in with the engine's own password is refused whatever their role (the actions need a
+   session webx-control made), so their line tells them to sign in with the organisation's account, and the answer says
+   `"why": "sign-in"`. The same person is an administrator for the plan, the agent's settings and other people's jobs and
+   schedules too: `administrators.md` has the one definition and the list.
 10. **The records the rules go by are kept out of reach.** The record that says a person has a single sign-on account
     (`sso-credential`) and the multi-factor enrolments are not readable, writable, published or unpublished through the generic
     content routes, by anyone, and a scheduled release that names one fails with the same message instead of publishing it. A
@@ -188,7 +204,7 @@ checked (turning the requirement on, removing a person).
 `mayRequire` says which of these stops the switch: `engine`, `sso_off`, `not_via_sso`, `provider_untested`, `not_admin`, `control`.
 
 The API is the same in every edition. The switches are drawn on the single sign-on screen only where the edition has them; the
-single sign-on screen of the other editions is unchanged, and the enforcement above is the same everywhere.
+single sign-on screen of the other editions has no switches, and the enforcement above is the same everywhere.
 
 Every change writes one row to the Audit log: `sso_require_enable`, `sso_require_disable`, `sso_autocreate_enable`,
 `sso_autocreate_disable` (words in English and Thai in `lib/i18n.ts`, and in the log's filter).
@@ -250,11 +266,14 @@ Every change writes one row to the Audit log: `sso_require_enable`, `sso_require
   account has to exist, and the record has to name it), but stays until someone removes it; the multi-factor enrolment of a
   deleted account stays too. The re-making of a machine password goes by the account number the record names, without asking the
   engine whose that account is.
-- **A workspace that chose neither switch keeps Studio's old rules for who may add and remove people and change the provider**:
-  any member can, an Author included, so an Author there can add an Editor with a password or point the provider at one of their
-  own (section 3, item 9, closes that once a switch has been chosen, and not before, so a workspace that never touches the
-  switches behaves exactly as it did). Limiting those three to administrators for every workspace is recommended and is a change
-  of behaviour for all of them: it is left as a decision.
+- **Who may add and remove people, change the provider and change a custom role changed for every workspace** (section 3, item 9). A workspace that
+  had chosen neither switch used to leave these to any member, an Author included. Now only its administrators and an
+  operator can, from the first request after Studio is updated: nothing is migrated and there is no setting to turn on. What an
+  existing workspace notices: a member who is not an administrator (an Author, or anyone with a custom role) and who added or
+  removed people, set the provider or changed a role for the others is told "Only a workspace administrator can ...", and the
+  screens no longer offer them the buttons; an administrator or an operator does it instead. A workspace with no administrator at all (everyone an
+  Author) needs an operator to add one. What is already in place does not change: the people, the provider and the roles stay as
+  they were.
 - **The rules' audit rows are best effort**, like every audit row in Studio: a failure to write one is swallowed, so a change can
   stand without its row if the engine fails at that moment.
 - **The provider's e-mail address is taken as it comes.** Studio's own single sign-on does not check that the provider marks the
@@ -284,9 +303,10 @@ source for each workspace, the one that signs its people in.
 | What | Where |
 |---|---|
 | The rules: defaults, who may change them, what a sign-in does | `webx-studio/lib/cms/signOnRules.ts` |
-| Reading and writing the switches; the password check; the sign-in plan; the provider held still and proven per person; the last administrator; who may add and remove people | `webx-studio/lib/cms/governance.ts` (`getSignOnRules`, `saveSignOnRules`, `passwordSignInRequiresSso`, `someWorkspaceRequiresSso`, `passwordSessionEnds`, `ssoLogin`, `providerFingerprint`, `rememberSignedIn`, `saveTenantSsoConfig`, `governed.auth.create`, `governed.auth.remove`, `forgetSsoCredential`) |
+| Reading and writing the switches; the password check; the sign-in plan; the provider held still and proven per person; the last administrator; who may add and remove people and change a custom role | `webx-studio/lib/cms/governance.ts` (`getSignOnRules`, `saveSignOnRules`, `passwordSignInRequiresSso`, `someWorkspaceRequiresSso`, `passwordSessionEnds`, `ssoLogin`, `providerFingerprint`, `rememberSignedIn`, `saveTenantSsoConfig`, `governed.auth.create`, `governed.auth.remove`, `saveCustomRole`, `deleteCustomRole`, `assignCustomRole`, `forgetSsoCredential`) |
 | The one field the rules added to the engine's content model | `content-model/api/sso-credential/sso-credential/schema.json` (`provedWith`, JSON, private) |
 | The password sign-in, its second step, the renewal | `webx-studio/app/api/auth/login/route.ts`, `app/api/auth/mfa/verify-login/route.ts`, `app/api/auth/refresh/route.ts` |
 | The rules API | `webx-studio/app/api/cms/sso/rules/route.ts` |
+| What the Users, Roles and single sign-on screens are told about who may use Add, Remove, the role buttons and Save | `webx-studio/app/api/cms/auth/access/route.ts`, `GET /api/cms/sso` (`mayChange`), `offerOf` in `lib/cms/signOnRules.ts` |
 | What the sign-in page says | `webx-studio/components/login/messages.ts`, `useSignIn.ts` |
-| Tests: off is unchanged; on is enforced; nobody is locked out; accounts made on and off | `webx-studio/tests/sign-on-rules.test.ts` |
+| Tests: off is unchanged; on is enforced; nobody is locked out; accounts made on and off; who may add, remove, change the provider and change a role | `webx-studio/tests/sign-on-rules.test.ts` |

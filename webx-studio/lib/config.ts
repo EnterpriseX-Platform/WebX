@@ -14,10 +14,12 @@ export const REFRESH_COOKIE = process.env.WEBX_REFRESH_COOKIE || "webx_refresh";
 export const REFRESH_TTL = Number(process.env.WEBX_REFRESH_TTL || 60 * 60 * 24); // 24h
 // Real per-user MFA (see lib/totp.ts + governance.ts's MFA functions) —
 // after password verification succeeds for an MFA-enrolled account, the
-// real Strapi token is stashed here (short-lived, distinct cookie) instead
+// real Strapi token is kept here (short-lived, distinct cookie) instead
 // of going straight into SESSION_COOKIE, until a correct code lands at
-// /api/auth/mfa/verify-login and promotes it. Never reaches client JS,
-// same httpOnly model as the real session cookie.
+// /api/auth/mfa/verify-login and promotes it. The value is sealed
+// (lib/mfaPending.ts, AES-256-GCM under STRAPI_INTERNAL_SECRET): the
+// browser holds it and can't read, use or change it, whoever typed the
+// password. Same httpOnly model as the real session cookie besides.
 export const MFA_PENDING_COOKIE = process.env.WEBX_MFA_PENDING_COOKIE || "webx_mfa_pending";
 export const MFA_PENDING_TTL = Number(process.env.WEBX_MFA_PENDING_TTL || 300); // 5 minutes
 // SSO (Keycloak/OIDC) login-in-progress — the PKCE code_verifier + OAuth

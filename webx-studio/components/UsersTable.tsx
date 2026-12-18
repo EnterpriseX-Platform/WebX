@@ -4,6 +4,7 @@ import Icon from "./Icon";
 import { useLang } from "./LangProvider";
 import { useTenant } from "./TenantProvider";
 import { cms, CmsError, type AdminUser } from "@/lib/cms";
+import { offerOf } from "@/lib/cms/signOnRules";
 
 const lbl: any = { display: "block", fontSize: 12, color: "var(--muted)", margin: "10px 0 4px" };
 
@@ -26,6 +27,13 @@ export default function UsersTable() {
   // webx-control's base roles this Studio gives (viewer only where Strapi checks the acting token, C4 step 8)
   const [baseRoles, setBaseRoles] = useState<string[]>(["admin", "editor", "author"]);
   const viaControl = users.some((u) => u.controlRole !== undefined);
+  // Whether this person may add and remove people in the workspace picked: the server answers with the checks adding and removing make
+  // themselves, and a button that would only answer 403 is not offered. The answer is kept with the workspace it was asked for, so a
+  // workspace picked after it never goes by it (not known yet: the buttons are drawn and cannot be pressed). `why` is "sign-in" when
+  // the only thing missing is the way the person signed in, where webx-control keeps the people
+  const [access, setAccess] = useState<{ tenant: string; people: boolean; why?: string } | null>(null);
+  const here = access && access.tenant === pageTenant ? access : null;
+  const offer = offerOf(here ? here.people : null);
 
   // Keeps this page following the sidebar switcher by default, without
   // fighting a manual pick from the local workspace picker below (that one
@@ -62,6 +70,12 @@ export default function UsersTable() {
     let current = true; // the workspace's roles, likewise only while it is still the one picked
     load();
     if (pageTenant) {
+      // when this cannot be asked the buttons are offered, as before: the server decides on every click
+      const answer = (people: boolean, why?: string) => { if (current) setAccess({ tenant: pageTenant, people, why }); };
+      fetch("/api/cms/auth/access?tenant=" + encodeURIComponent(pageTenant))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => answer(j && typeof j.people === "boolean" ? j.people : true, j && j.why === "sign-in" ? "sign-in" : undefined))
+        .catch(() => answer(true));
       fetch("/api/cms/roles?tenant=" + encodeURIComponent(pageTenant)).then((r) => (r.ok ? r.json() : [])).then((list) => { if (current) setCustomRoles(Array.isArray(list) ? list : []); }).catch(() => {});
       cms.auth.listRoles(pageTenant).then((rs) => {
         const ids = rs.map((r) => String(r.id)).filter((id) => ["admin", "editor", "author", "viewer"].includes(id));
@@ -98,8 +112,12 @@ export default function UsersTable() {
     <>
       <div className="vh">
         <div><h1>{t("nav.users")}</h1><p>{t("u.sub")}</p></div>
-        <button data-testid="add-user-btn" className="btn btn--p" onClick={() => setShowAdd(true)} disabled={!pageTenant}><Icon name="plus" /> {t("u.add")}</button>
+        {offer.shown && (
+          <button data-testid="add-user-btn" className="btn btn--p" onClick={() => setShowAdd(true)} disabled={!pageTenant || !offer.usable}><Icon name="plus" /> {t("u.add")}</button>
+        )}
       </div>
+
+      {!offer.shown && <div className="notice" data-testid="users-admin-only" style={{ marginBottom: 16 }}><Icon name="shield" /> {t(here && here.why === "sign-in" ? "u.signInControl" : "u.adminOnly")}</div>}
 
       {manageable.length > 1 && (
         <div className="panel" style={{ marginBottom: 16, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -131,7 +149,7 @@ export default function UsersTable() {
                       <div className="muted mono" style={{ fontSize: 11, marginTop: 3 }}>{u.email}</div>
                     </td>
                     <td>{viaControl ? (
-                      <select data-testid="user-role" className="vb-sel" disabled={roleBusy === u.email}
+                      <select data-testid="user-role" className="vb-sel" disabled={roleBusy === u.email || !offer.usable}
                         value={u.customRole ? "custom:" + u.customRole : u.controlRole || ""} onChange={(e) => changeRole(u, e.target.value)}>
                         {baseRoles.map((r) => <option key={r} value={r}>{t("u.role." + r)}</option>)}
                         {u.controlRole && !baseRoles.includes(u.controlRole) && !u.customRole && <option value={u.controlRole} disabled>{u.controlRole}</option>}
@@ -146,15 +164,17 @@ export default function UsersTable() {
                       ? <span className="badge b-ok"><span className="dot" />{t("u.active")}</span>
                       : <span className="badge b-mut"><span className="dot" />{t("u.inactive")}</span>}</td>
                     <td style={{ textAlign: "right" }}>
-                      <button
-                        data-testid="remove-user-btn"
-                        className={"btn " + (confirmId === u.id ? "btn--p" : "btn--g")}
-                        style={{ padding: "4px 10px", fontSize: 12 }}
-                        disabled={removingId === u.id}
-                        onClick={() => removeUser(u)}
-                      >
-                        <Icon name="trash" /> {confirmId === u.id ? t("u.removeConfirm") : t("u.remove")}
-                      </button>
+                      {offer.shown && (
+                        <button
+                          data-testid="remove-user-btn"
+                          className={"btn " + (confirmId === u.id ? "btn--p" : "btn--g")}
+                          style={{ padding: "4px 10px", fontSize: 12 }}
+                          disabled={removingId === u.id || !offer.usable}
+                          onClick={() => removeUser(u)}
+                        >
+                          <Icon name="trash" /> {confirmId === u.id ? t("u.removeConfirm") : t("u.remove")}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}

@@ -3,10 +3,9 @@
 // Reviews board. It never writes the entry directly — a human approves and
 // Applies it (safe agentic write-op, human-in-the-loop).
 import { NextRequest, NextResponse } from "next/server";
-import { engineAuth, engineAuthHeaders } from "@/lib/engineAuth";
+import { engineAuth } from "@/lib/engineAuth";
 import { structured, llmConfigured } from "@/lib/llm";
-import { STRAPI_URL } from "@/lib/config";
-import { governed } from "@/lib/cms/governance";
+import { governed, isWorkspaceContentType } from "@/lib/cms/governance";
 import { CmsError } from "@/lib/cms/types";
 
 // localized text fields we attempt to translate, in display order
@@ -22,14 +21,24 @@ export async function POST(req: NextRequest) {
   if (typeof uid !== "string" || !/^api::[a-z0-9-]+\.[a-z0-9-]+$/.test(uid) || typeof docId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(docId)) {
     return NextResponse.json({ error: "uid or docId is not valid" }, { status: 400 });
   }
+  if (locale != null && typeof locale !== "string") return NextResponse.json({ error: "locale is not valid" }, { status: 400 });
+  // Only workspace content (governance.ts, isWorkspaceContentType). This route used to read any content type by the id it was sent, on
+  // the caller's own engine credential, and the engine keeps only workspace content to the caller's workspace: the registry, search
+  // embeddings, page templates, the agent's threads and custom roles of every other workspace came back whole, and went to the provider.
+  if (!isWorkspaceContentType(uid)) return NextResponse.json({ error: "This content type cannot be translated here" }, { status: 403 });
   if (!llmConfigured()) return NextResponse.json({ error: "AI not configured" }, { status: 503 });
-  const headers = engineAuthHeaders("strapi", auth);
 
-  // 1. load the source entry
-  const src = locale ? "?locale=" + encodeURIComponent(locale) : "";
-  const r = await fetch(STRAPI_URL + "/content-manager/collection-types/" + uid + "/" + docId + src, { headers, cache: "no-store" });
-  if (!r.ok) return NextResponse.json({ error: "Could not load source entry (HTTP " + r.status + ")" }, { status: 502 });
-  const j = await r.json(); const e = j.data ?? j;
+  // 1. load the source entry, through governance like every other read of an entry: the caller's own workspace and role (custom roles
+  // included), what a sign-in through webx-control may reach, and the plain-id checks the engine's address relies on. Before anything
+  // goes to the provider: a refused read has sent it nothing.
+  let e: any;
+  try {
+    e = await governed.get<any>(uid, docId, locale ? { locale } : undefined);
+  } catch (err: any) {
+    if (err instanceof CmsError && err.status && err.status < 500) return NextResponse.json({ error: err.message }, { status: err.status });
+    return NextResponse.json({ error: "Could not load source entry" + (err instanceof CmsError && err.status ? " (HTTP " + err.status + ")" : "") }, { status: 502 });
+  }
+  if (!e || typeof e !== "object") return NextResponse.json({ error: "Could not load source entry" }, { status: 404 });
 
   const source: Record<string, string> = {};
   for (const k of CAND) { const v = e[k]; if (typeof v === "string" && v.trim()) source[k] = v; }

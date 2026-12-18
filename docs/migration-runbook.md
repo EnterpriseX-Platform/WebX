@@ -117,6 +117,18 @@ For `field-policy`, then `menu-item`, then `tenant`:
    then on Strapi needs webx-control to answer.
 3. After `menu-item`: build the public sites with `WEBX_CONTROL_HOLDS=menu-item`; the build must be the same as before.
 4. Back: take the type out of `WEBX_CONTROL_HOLDS`. Changes made while it was held stay in webx-control only.
+5. `field-policy` only: a policy names the workspace it is for (15 Dec 2026), and the rows made before name none, so they are the platform's: they hold
+   every workspace and only an operator changes them, which is why nothing a workspace was held to stops applying when this ships. Studio writes the
+   key, so the Strapi image (which adds `tenantKey`) and webx-control go out before Studio: a Studio that is first makes no policy for a workspace (it
+   takes the row away again and says why) rather than make one the engine would keep without its workspace. A workspace's administrators write its own
+   rows and an operator any row; an Author writes none. Hand the platform's rows to the workspaces when the operator decides to, with
+   `node webx-control/tools/assign-field-policies.mjs --holder control` (shows what it would do; `--apply` does it): each workspace gets a copy, and the
+   platform's rows go once every workspace holds them. Nothing is loosened on the way, and a second run finds nothing to do. What is handed over is the
+   workspace's own from then on: any of its administrators (an Editor or above with no custom role, the one definition) can change or delete it, a lock the
+   operator set included, where the platform's row was an operator's alone; `--keep-platform` keeps the rows operator-only. The tenants are still Strapi's
+   at this point, so give `STRAPI_URL`, `STRAPI_ADMIN_EMAIL` and `STRAPI_ADMIN_PASSWORD` as well: the tool reads every workspace from that table, the
+   inactive ones too, and takes the platform's rows away only when it read as many as the table holds (without those settings it has only webx-control's
+   registry, writes nothing and says so; `--keep-platform` makes the copies and leaves the rows).
 
 ### Phase 4. Visitors' forms (C5): the settings and the dry runs
 

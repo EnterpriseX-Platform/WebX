@@ -135,6 +135,10 @@ export default function AgentWorkspace({ view = "chat", jobId, startJob }: { vie
   useEffect(() => { setTab(view); }, [view, jobId]);
   const policy = agent.policy;
   const showEmpty = policy && policy.level === "off";
+  // A button to the settings and a link to the plans are left out for anyone who is not one of the workspace's administrators: nobody
+  // else may change what they open (the server decides again at every action; an answer that is not known draws them, as before)
+  const admin = policy?.admin !== false;
+  const openSettings = admin ? () => setTab("settings") : undefined;
 
   // Chat, Jobs and Schedules are routes (a job's page has its own URL); Settings is a tab on any of them.
   function openTab(next: Tab) {
@@ -171,15 +175,15 @@ export default function AgentWorkspace({ view = "chat", jobId, startJob }: { vie
         <div className="panel" style={{ textAlign: "center", padding: 40 }} data-testid="agent-workspace-empty">
           <Icon name="spark" />
           <p>{t(REASON_KEY[policy.reason || ""] || "ag.emptyGeneric")}</p>
-          {policy.reason === "plan" && <a className="btn btn--g btn-sm" href="/billing">{t("ag.upgrade")}</a>}
-          {policy.reason === "not_granted" && <button className="btn btn--g btn-sm" onClick={() => setTab("settings")}>{t("aw.tabSettings")}</button>}
+          {policy.reason === "plan" && admin && <a className="btn btn--g btn-sm" href="/billing">{t("ag.upgrade")}</a>}
+          {policy.reason === "not_granted" && openSettings && <button className="btn btn--g btn-sm" onClick={openSettings}>{t("aw.tabSettings")}</button>}
         </div>
       ) : tab === "jobs" ? (
         jobId ? <JobDetail id={jobId} /> : startJob
-          ? <StartJob key={startJob.template ?? ""} template={startJob.template} onOpenSettings={() => setTab("settings")} />
-          : <JobsView onOpenSettings={() => setTab("settings")} />
+          ? <StartJob key={startJob.template ?? ""} template={startJob.template} onOpenSettings={openSettings} />
+          : <JobsView onOpenSettings={openSettings} />
       ) : tab === "schedules" ? (
-        <SchedulesView onOpenSettings={() => setTab("settings")} />
+        <SchedulesView onOpenSettings={openSettings} />
       ) : (
         <div className="agw-body">
           <ThreadList t={t} lang={lang} />

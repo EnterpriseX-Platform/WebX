@@ -4,7 +4,8 @@
 // tenant who clicked Cancel by mistake has no way back short of contacting
 // support, for no real benefit.
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser, resolveEffectiveTenant } from "@/lib/cms/governance";
+import { assertBillingAdministrator, requireUser, resolveEffectiveTenant } from "@/lib/cms/governance";
+import { refusalOf } from "@/lib/cms/route-helpers";
 import { stripe, billingConfigured } from "@/lib/stripe";
 
 export async function POST(req: NextRequest) {
@@ -15,6 +16,9 @@ export async function POST(req: NextRequest) {
   const { resume } = await req.json().catch(() => ({} as any));
 
   const eff = await resolveEffectiveTenant(user.email);
+  // what a workspace pays for is its administrators' to change, in every workspace: not any member's
+  const refused = await refusalOf(() => assertBillingAdministrator(user, eff, "cancel or resume the subscription"));
+  if (refused) return refused;
   if (!eff?.stripeSubscriptionId) return NextResponse.json({ error: "No active subscription to cancel." }, { status: 400 });
 
   try {

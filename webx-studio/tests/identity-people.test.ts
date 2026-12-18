@@ -33,6 +33,10 @@ const tenants: any[] = [
   { id: 3, documentId: "t-globex", key: "globex", name: "GLOBEX", engine: "strapi", plan: "pro", adminEmails: ["nan@globex.local"] },
 ];
 const customRoles = [{ id: 7, documentId: "cr-reviewer", tenantKey: "acme", roleKey: "reviewer", name: "Reviewer", permissions: {} }];
+/** background jobs, for the test of whose they are (administrators only, 15 Dec 2026); a list of them is filtered by what the query names */
+const agentJobs: any[] = [];
+/** what Studio asked of Stripe's client, which has no network here: its calls are replaced by ones that write themselves down */
+const stripeCalls: { fn: string; args: any[] }[] = [];
 const accounts: Account[] = [
   { id: 1, email: "root@webx.local", isActive: true, roles: [ROLES[0]] },
   { id: 41, email: "lea@acme.local", isActive: true, roles: [ROLES[1]] },
@@ -91,7 +95,18 @@ async function peopleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
     }
     return json({ results: tenants, pagination: { total: tenants.length, pageCount: 1 } });
   }
-  if (u.pathname.includes("api::custom-role.custom-role")) return json({ results: customRoles, pagination: { total: customRoles.length, pageCount: 1 } });
+  if (u.pathname.includes("api::agent-job.agent-job")) {
+    const rows = agentJobs.filter((j) => [...u.searchParams.entries()].every(([k, v]) => { const f = /^filters\[(\w+)\]\[\$eq\]$/.exec(k); return !f || String(j[f[1]]) === v; }));
+    return json({ results: rows, pagination: { page: 1, pageSize: 100, pageCount: 1, total: rows.length } });
+  }
+  if (u.pathname.includes("api::custom-role.custom-role")) {
+    const id = decodeURIComponent(u.pathname.split("/").pop() || "");
+    const at = () => customRoles.findIndex((r) => r.documentId === id || String(r.id) === id);
+    if (method === "POST") { const row = { id: 200 + customRoles.length, documentId: "cr-" + body.roleKey, ...body }; customRoles.push(row); return json({ data: row }); }
+    if (method === "PUT") { const i = at(); if (i < 0) return json({ error: "not found" }, 404); Object.assign(customRoles[i], body); return json({ data: customRoles[i] }); }
+    if (method === "DELETE") { const i = at(); if (i >= 0) customRoles.splice(i, 1); return json({ data: {} }); }
+    return json({ results: customRoles, pagination: { total: customRoles.length, pageCount: 1 } });
+  }
   return json({ results: [], data: {} });
 }
 
@@ -118,7 +133,7 @@ class Jar {
 
 let lib: any;
 let control: ChildProcess | null = null;
-let idp: { issuer: string; clientId: string; clientSecret: string; setNext(e: string): void; stop(): Promise<void> };
+let idp: { issuer: string; clientId: string; clientSecret: string; setNext(e: string): void; addUser(u: { email: string }): unknown; stop(): Promise<void> };
 
 /** Calls a route handler as Next would for a browser with this jar. */
 async function call(jar: Jar, method: string, path: string, handler: (req: any) => Promise<Response>, body?: unknown) {
@@ -188,6 +203,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     Object.assign(process.env, {
       STRAPI_URL: STRAPI, STRAPI_SCHEDULER_EMAIL: "scheduler@webx.local", STRAPI_SCHEDULER_PASSWORD: "scheduler-password", STRAPI_INTERNAL_SECRET: "internal",
       WEBX_CONTROL_IDENTITY: "both", WEBX_CONTROL_URL: CONTROL, WEBX_CONTROL_AUTH_TOKEN: BROKER, WEBX_TRUSTED_PROXIES: "1",
+      STRIPE_SECRET_KEY: "sk_test_people", STRIPE_PRICE_ID_PRO: "price_people",
     });
     delete process.env.WEBX_CONTROL_SERVICE_TOKEN;
     globalThis.fetch = peopleFetch as typeof fetch;
@@ -201,9 +217,16 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
       login2: await import("../app/api/auth/login/route"),
       callbackFor: await import("../app/api/auth/sso/callback/[tenant]/route"),
       users: await import("../app/api/cms/auth/users/route"),
+      access: await import("../app/api/cms/auth/access/route"),
       user: await import("../app/api/cms/auth/users/[id]/route"),
       roles: await import("../app/api/cms/auth/roles/route"),
       sso: await import("../app/api/cms/sso/route"),
+      agentPolicy: await import("../app/api/agent/policy/route"),
+      agentStatus: await import("../app/api/agent/status/route"),
+      agentJobs: await import("../app/api/agent/jobs/route"),
+      billingCancel: await import("../app/api/billing/cancel/route"),
+      billingInvoices: await import("../app/api/billing/invoices/route"),
+      billingSubscription: await import("../app/api/billing/subscription/route"),
       security: await import("../app/api/cms/security/route"),
       securityStatus: await import("../app/api/cms/security/status/route"),
       mfaStatus: await import("../app/api/cms/mfa/status/route"),
@@ -216,6 +239,11 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
       work: work.workAsyncStorage as any,
       unit: unit.workUnitAsyncStorage as any,
     };
+    const stripeClient = (await import("../lib/stripe")).stripe() as any;
+    const noted = (fn: string, answer: unknown) => async (...args: any[]) => { stripeCalls.push({ fn, args }); return answer; };
+    stripeClient.subscriptions.update = noted("subscriptions.update", { cancel_at_period_end: true });
+    stripeClient.subscriptions.retrieve = noted("subscriptions.retrieve", { cancel_at_period_end: false, current_period_end: 1893456000 });
+    stripeClient.invoices.list = noted("invoices.list", { data: [] });
   });
 
   after(async () => {
@@ -276,6 +304,49 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     assert.match(refused.json.error, /organisation's account/);
     assert.equal(await member("x@acme.local"), null, "nobody was added");
     assert.ok(!accounts.some((a) => a.email === "x@acme.local"));
+  });
+
+  it("the Users and provider screens are offered Add, Remove and a role's change only to who webx-control lets, and the provider to nobody", async () => {
+    for (const [jar, who] of [[lea, "lea"], [ann, "ann"], [cat, "cat"]] as const) if (!jar.get("webx_cs")) await signIn(jar, "acme", `${who}@acme.local`);
+    const access = (jar: Jar) => call(jar, "GET", "/api/cms/auth/access?tenant=acme", lib.access.GET);
+    assert.deepEqual((await access(lea)).json, { people: true, roles: true }, "an administrator");
+    assert.deepEqual((await access(ann)).json, { people: false, roles: false }, "an editor");
+    assert.deepEqual((await access(cat)).json, { people: false, roles: false }, "an admin with a custom role");
+    const legacy = new Jar();
+    legacy.kept.set("webx_session", { value: "legacy-ann", path: "/" });
+    // ann is an Editor in the engine too, an administrator by its own sign-in's rule: refused here for how she signed in, which the answer says
+    assert.deepEqual((await access(legacy)).json, { people: false, roles: false, why: "sign-in" }, "a password session from the engines' own sign-in");
+    // and what the Roles screen is told is what making a role does: webx-control's manager only
+    const makeRole = (jar: Jar) => call(jar, "POST", "/x", () => lib.helpers.handle(() => lib.gov.saveCustomRole("acme", { name: "Writers", permissions: {} })));
+    assert.equal((await makeRole(ann)).status, 403, "an editor");
+    assert.equal((await makeRole(cat)).status, 403, "an admin with a custom role");
+    assert.equal((await makeRole(legacy)).status, 403, "a password session from the engines' own sign-in");
+    // it says what the actions then do: the three the screen would have drawn a button for
+    assert.equal((await addUser(ann, { firstname: "X", lastname: "", email: "x@acme.local", roleId: "author" })).status, 403);
+    assert.equal((await setRole(ann, "kim@acme.local", { role: "admin" })).status, 403);
+    assert.equal((await removeUser(ann, "kim@acme.local")).status, 403);
+    // the provider is an operator's, in webx-control: no Save for anybody here
+    for (const jar of [lea, ann]) assert.equal((await call(jar, "GET", "/api/cms/sso?tenant=acme", lib.sso.GET)).json.mayChange, false);
+    assert.equal((await access(new Jar())).status, 401);
+  });
+
+  it("where webx-control keeps the people, its manager changes roles whatever the engine says of them: the engine's roles are not asked", async () => {
+    // zoe is an administrator in webx-control and has no engine account, so the engine's roles say nothing of her (a guard on them would refuse her)
+    idp.addUser({ email: "zoe@acme.local" });
+    assert.ok([200, 201].includes((await admin("PUT", "/admin/users/zoe@acme.local", { memberships: [{ tenantKey: "acme", role: "admin", customRole: null }] })).status));
+    try {
+      const zoe = new Jar();
+      await signIn(zoe, "acme", "zoe@acme.local");
+      const save = (input: object) => call(zoe, "POST", "/x", () => lib.helpers.handle(() => lib.gov.saveCustomRole("acme", input as any)));
+      const made = await save({ name: "Writers", permissions: {} });
+      assert.equal(made.status, 200, JSON.stringify(made.json));
+      const changed = await save({ roleKey: "writers", name: "Writers two", permissions: {} });
+      assert.equal(changed.status, 200, JSON.stringify(changed.json));
+      const gone = await call(zoe, "DELETE", "/x", () => lib.helpers.handle(() => lib.gov.deleteCustomRole("acme", "writers")));
+      assert.equal(gone.status, 200, JSON.stringify(gone.json));
+    } finally {
+      await admin("PUT", "/admin/users/zoe@acme.local", { memberships: [] });
+    }
   });
 
   it("the seat limit counts webx-control's members", async () => {
@@ -413,6 +484,76 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     const policy = await call(legacy, "PUT", "/x", () => lib.helpers.handle(() => lib.gov.saveAgentPolicy("acme", { level: "draft_submit" })));
     assert.equal(policy.status, 403, JSON.stringify(policy.json));
     assert.equal(acme().features.agent.level, "read");
+  });
+
+  it("what the workspace pays for, how its agent is set and whose jobs a person sees are an administrator's by webx-control's word, as adding people is (15 Dec 2026): an editor and an admin with a custom role have their own jobs and change nothing", async () => {
+    for (const [jar, who] of [[lea, "lea"], [ann, "ann"], [cat, "cat"]] as const) if (!jar.get("webx_cs")) await signIn(jar, "acme", `${who}@acme.local`);
+    const legacy = new Jar();
+    legacy.kept.set("webx_session", { value: "legacy-ann", path: "/" });
+    acme().stripeCustomerId = "cus_acme";
+    acme().stripeSubscriptionId = "sub_acme";
+    lib.gov.invalidateTenantCache();
+    stripeCalls.length = 0;
+    const job = (documentId: string, ownerEmail: string, tenantKey = "acme") => ({ documentId, tenantKey, ownerEmail, runState: "running", title: documentId, createdAt: "2026-12-15T10:00:00.000Z", events: [] });
+    agentJobs.push(job("job-lea", "lea@acme.local"), job("job-ann", "ann@acme.local"), job("job-cat", "cat@acme.local"), job("job-bob", "bob@initech.local", "initech"));
+    try {
+      const people = async (jar: Jar) => (await call(jar, "GET", "/api/cms/auth/access?tenant=acme", lib.access.GET)).json.people;
+      const policy = (jar: Jar) => call(jar, "GET", "/api/agent/policy?tenant=acme", lib.agentPolicy.GET);
+      const save = (jar: Jar, level: string) => call(jar, "PUT", "/api/agent/policy?tenant=acme", lib.agentPolicy.PUT, { level });
+      const plan = (jar: Jar) => call(jar, "GET", "/api/billing/subscription", lib.billingSubscription.GET);
+      const cancel = (jar: Jar) => call(jar, "POST", "/api/billing/cancel", lib.billingCancel.POST, {});
+      const invoices = (jar: Jar) => call(jar, "GET", "/api/billing/invoices", lib.billingInvoices.GET);
+      const listed = async (jar: Jar) => (await call(jar, "GET", "/api/agent/jobs", () => lib.agentJobs.GET())).json.map((j: any) => j.documentId).sort();
+
+      // who may is webx-control's word, and one word for each: adding people, the plan, the agent's settings and everyone's jobs agree
+      for (const [jar, who, may] of [[lea, "lea", true], [ann, "ann", false], [cat, "cat", false], [legacy, "a password session", false]] as const) {
+        assert.equal(await people(jar), may, `${who}: adding people`);
+        const settings = await policy(jar);
+        assert.equal(settings.status, 200, `${who}: every member reads the settings`);
+        assert.equal(settings.json.mayChange, may, `${who}: the agent's settings`);
+        assert.equal((await plan(jar)).json.mayChange, may, `${who}: the plan`);
+        assert.equal((await call(jar, "GET", "/api/agent/status", () => lib.agentStatus.GET())).json.admin, may, `${who}: the panel`);
+      }
+      assert.equal((await plan(legacy)).json.why, "sign-in", "a password session is told it is the way they signed in");
+      assert.equal((await policy(legacy)).json.why, "sign-in");
+      assert.equal((await plan(ann)).json.why, undefined, "and an editor that it is the role");
+
+      // the agent's settings
+      for (const [jar, who] of [[ann, "an editor"], [cat, "an admin with a custom role"], [legacy, "a password session"]] as const) {
+        const refused = await save(jar, "draft_submit");
+        assert.equal(refused.status, 403, who);
+        assert.match(refused.json.error, /change the agent's settings/, who);
+      }
+      assert.equal(acme().features.agent.level, "read", "nothing was written");
+      assert.equal((await save(lea, "draft_submit")).status, 200);
+      assert.equal(acme().features.agent.level, "draft_submit");
+      assert.equal((await save(lea, "read")).status, 200);
+      lib.gov.invalidateTenantCache();
+
+      // the plan: the renewal date is every member's, the changes and the invoices are not
+      assert.equal((await plan(ann)).json.subscription.currentPeriodEnd, "2030-01-01T00:00:00.000Z");
+      stripeCalls.length = 0;
+      for (const [jar, who] of [[ann, "an editor"], [cat, "an admin with a custom role"], [legacy, "a password session"]] as const) {
+        assert.equal((await cancel(jar)).status, 403, who);
+        assert.equal((await invoices(jar)).status, 403, who);
+      }
+      assert.deepEqual(stripeCalls.filter((c) => c.fn !== "subscriptions.retrieve"), [], "nothing reached Stripe");
+      assert.deepEqual((await cancel(lea)).json, { ok: true, cancelAtPeriodEnd: true });
+      assert.equal(stripeCalls.find((c) => c.fn === "subscriptions.update")?.args[0], "sub_acme");
+      assert.equal((await invoices(lea)).status, 200);
+
+      // whose jobs: webx-control's administrator sees the workspace's, every other session its own, a password session too (it is nobody's administrator)
+      assert.deepEqual(await listed(lea), ["job-ann", "job-cat", "job-lea"]);
+      assert.deepEqual(await listed(ann), ["job-ann"]);
+      assert.deepEqual(await listed(cat), ["job-cat"]);
+      assert.deepEqual(await listed(legacy), ["job-ann"], "a password session of ann's is hers: it sees her jobs and nobody's");
+    } finally {
+      agentJobs.length = 0;
+      delete acme().stripeCustomerId;
+      delete acme().stripeSubscriptionId;
+      acme().features = { agent: { level: "read" } };
+      lib.gov.invalidateTenantCache();
+    }
   });
 
   it("the password way in stays closed to whoever's second factor webx-control keeps, or who is past the deadline without one (found in the step 7 review)", async () => {

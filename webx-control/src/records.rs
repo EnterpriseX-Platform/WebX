@@ -254,6 +254,50 @@ pub struct Filter {
     pub op: String,
     pub value: String,
 }
+
+/// Every row of a collection that matches (`filters()` is asked for the filters of each page), by id, read a page of 500 at a time to
+/// the end. For the collections that are read whole by what applies them (field policies), where the first page was all that was read
+/// and a row past the 500th held nobody. 20,000 rows is the most it reads.
+pub fn list_all(conn: &Connection, collection: &str, filters: impl Fn() -> Vec<Filter>) -> Result<Vec<Value>, String> {
+    const PAGE: usize = 500;
+    const MOST: usize = 40;
+    let mut out: Vec<Value> = Vec::new();
+    for page in 1..=MOST {
+        let q = Query { filters: filters(), sort: Some(("id".into(), false)), page, page_size: PAGE };
+        let (rows, total) = list(conn, collection, &q)?;
+        let got = rows.len();
+        out.extend(rows);
+        if got < PAGE || out.len() >= total {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// The longest key asked about (what Strapi's `uid` type allows).
+const MOST_KEY_CHARS: usize = 256;
+
+/// Whether a text can stand for a workspace's key in a question about its rows: not empty, not longer than a `uid` and with no
+/// control character in it. The key is only ever a value the rows are looked up by (a bound parameter, never part of the query), so
+/// that is all it needs: a workspace the public sign-up made has up to 40 characters and may carry Thai letters, and an operator
+/// types any key. The narrow rule (identity::valid_tenant, 2 to 32 characters of a-z, 0-9 and `-`) is for what is signed with a key.
+pub fn plausible_workspace_key(key: &str) -> bool {
+    !key.is_empty() && key.chars().count() <= MOST_KEY_CHARS && !key.chars().any(char::is_control)
+}
+
+/// A workspace's rows of a collection and the shared ones, those that name no workspace (no key, or an empty one), by id: what holds
+/// a workspace's people when the rows of other workspaces do not (field policies, 15 Dec 2026).
+pub fn list_for_workspace_and_shared(conn: &Connection, collection: &str, tenant_key: &str) -> Result<Vec<Value>, String> {
+    let on = |op: &str, value: &str| {
+        let (op, value) = (op.to_string(), value.to_string());
+        move || vec![Filter { field: "tenantKey".into(), op: op.clone(), value: value.clone() }]
+    };
+    let mut rows = list_all(conn, collection, on("eq", tenant_key))?;
+    rows.extend(list_all(conn, collection, on("null", ""))?);
+    rows.extend(list_all(conn, collection, on("eq", ""))?);
+    rows.sort_by_key(|r| r["id"].as_i64().unwrap_or(0));
+    Ok(rows)
+}
 pub struct Query {
     pub filters: Vec<Filter>,
     pub sort: Option<(String, bool)>,
@@ -365,6 +409,46 @@ mod tests {
     }
     fn q(filters: &[(&str, &str, &str)]) -> Query {
         Query { filters: filters.iter().map(|(f, o, v)| Filter { field: f.to_string(), op: o.to_string(), value: v.to_string() }).collect(), sort: None, page: 1, page_size: 25 }
+    }
+
+    #[test]
+    fn a_workspace_reads_its_rows_and_the_shared_ones_and_a_table_is_read_to_its_end() {
+        let c = db();
+        let mk = |key: Option<&str>, role: &str| {
+            let mut v = json!({"role": role, "contentType": "api::article.article", "hidden": ["seo"]});
+            if let Some(k) = key {
+                v["tenantKey"] = json!(k);
+            }
+            create(&c, "field-policy", &v, NOW).unwrap();
+        };
+        mk(Some("acme"), "Editor");
+        mk(Some("globex"), "Editor");
+        mk(None, "Author");
+        mk(Some(""), "Viewer");
+        mk(Some("acme"), "Author");
+        // another collection's rows with the same keys are not field policies
+        create(&c, "menu-item", &json!({"tenantKey": "acme", "label": "x"}), NOW).unwrap();
+        let roles = |rows: Vec<Value>| rows.iter().map(|r| r["role"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        // by id: the workspace's own, the one that names no key, the one whose key is empty
+        assert_eq!(roles(list_for_workspace_and_shared(&c, "field-policy", "acme").unwrap()), ["Editor", "Author", "Viewer", "Author"]);
+        assert_eq!(roles(list_for_workspace_and_shared(&c, "field-policy", "globex").unwrap()), ["Editor", "Author", "Viewer"]);
+        assert_eq!(roles(list_for_workspace_and_shared(&c, "field-policy", "initech").unwrap()), ["Author", "Viewer"], "a workspace with none of its own is held to the platform's");
+        assert_eq!(list_all(&c, "field-policy", Vec::new).unwrap().len(), 5, "no workspace named: every row");
+
+        // more rows than a page: all of them, in order, once each
+        let c = db();
+        for i in 0..1600 {
+            let key = if i % 3 == 0 { json!("acme") } else if i % 3 == 1 { json!(null) } else { json!("globex") };
+            create(&c, "field-policy", &json!({"role": "Editor", "contentType": format!("api::t{i}.t{i}"), "tenantKey": key}), NOW).unwrap();
+        }
+        let ids = |rows: &[Value]| rows.iter().map(|r| r["id"].as_i64().unwrap()).collect::<Vec<_>>();
+        let all = list_all(&c, "field-policy", Vec::new).unwrap();
+        assert_eq!(all.len(), 1600);
+        assert!(ids(&all).windows(2).all(|w| w[0] < w[1]), "by id, none twice");
+        let acme = list_for_workspace_and_shared(&c, "field-policy", "acme").unwrap();
+        assert_eq!(acme.len(), 534 + 533, "acme's 534 and the 533 that name no workspace, each more than a page");
+        assert!(ids(&acme).windows(2).all(|w| w[0] < w[1]));
+        assert!(acme.iter().all(|r| r.get("tenantKey").map_or(true, |k| k == "acme")), "none of globex's");
     }
 
     #[test]

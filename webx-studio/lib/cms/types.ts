@@ -77,8 +77,9 @@ export type CurrentUser = {
   /** C4 step 7, for a workspace whose people webx-control keeps: the person's custom role there as webx-control says (null: none).
    * Left out, it comes from the engine's tenant row (customRoleAssignments), as before. */
   customRole?: string | null;
-  /** C4 step 7, the same: whether they may manage the workspace (D22: an admin without a custom role, or a super admin). Left out,
-   * the old rule applies (everyone without a custom role). */
+  /** C4 step 7, the same: whether they may manage the workspace (D22: an admin without a custom role, or a super admin). It is the
+   * word of webx-control for a session it made, and false for the engine's own sign-in where it keeps the workspace's people, even an
+   * operator's. Left out, the engine's account decides (signOnRules.mayChangeSignOnRules: no custom role, and an Editor at least). */
   manages?: boolean;
 };
 

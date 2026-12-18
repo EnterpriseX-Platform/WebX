@@ -16,6 +16,7 @@
 import type { CmsAdapter, EntryList, EntryQuery } from "./types";
 import { CmsError } from "./types";
 import { auditQueryString, controlAuditConfig, type ControlAuditConfig } from "./audit-store";
+import { pathSegment } from "./engineRef";
 
 export const QUEUE_COLLECTIONS: Record<string, string> = {
   "api::agent-job.agent-job": "jobs",
@@ -58,7 +59,7 @@ export function createControlQueueAdapter(cfg: ControlAuditConfig): CmsAdapter {
       },
       async get<T = any>(uid: string, id: string): Promise<T | null> {
         try {
-          return (await call("GET", `${collectionOf(uid)}/${encodeURIComponent(id)}`)).data as T;
+          return (await call("GET", `${collectionOf(uid)}/${pathSegment(id)}`)).data as T;
         } catch (e) {
           if (e instanceof CmsError && e.status === 404) return null;
           throw e;
@@ -69,11 +70,11 @@ export function createControlQueueAdapter(cfg: ControlAuditConfig): CmsAdapter {
       },
       async update<T = any>(uid: string, id: string, data: Record<string, any>): Promise<T> {
         if (collectionOf(uid) === "jobs") throw new CmsError("A job changes only through its lease and the control actions", 405);
-        return (await call("PUT", `schedules/${encodeURIComponent(id)}`, { data })).data as T;
+        return (await call("PUT", `schedules/${pathSegment(id)}`, { data })).data as T;
       },
       async remove(uid: string, id: string): Promise<void> {
         if (collectionOf(uid) === "jobs") throw new CmsError("A job is not deleted", 405);
-        await call("DELETE", `schedules/${encodeURIComponent(id)}`);
+        await call("DELETE", `schedules/${pathSegment(id)}`);
       },
     },
     publish: { publish: unsupported("publishing"), unpublish: unsupported("publishing") },

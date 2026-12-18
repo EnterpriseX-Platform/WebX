@@ -25,6 +25,20 @@ export async function handle(fn: () => Promise<any>): Promise<NextResponse> {
   }
 }
 
+/** For a route that is not wrapped in handle() (the billing routes answer in their own words): the response for the refusal a check
+ * throws (a CmsError, with its own status), or null when the check lets the caller through. A failure that is not a refusal is
+ * answered as handle() answers it. */
+export async function refusalOf(check: () => void | Promise<void>): Promise<NextResponse | null> {
+  try {
+    await check();
+    return null;
+  } catch (e: any) {
+    if (e instanceof CmsError) return NextResponse.json({ error: e.message }, { status: e.status || 500 });
+    console.error("[cms] unhandled error:", e);
+    return NextResponse.json({ error: "Unexpected error" }, { status: 500 });
+  }
+}
+
 export function parseQuery(search: URLSearchParams) {
   const page = search.get("page");
   const pageSize = search.get("pageSize");

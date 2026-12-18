@@ -26,6 +26,10 @@ export type AgentPolicy = {
   background?: boolean;
   /** Schedules are on too, and the plan includes them. */
   schedules?: boolean;
+  /** This person is one of the workspace's administrators: the only ones who may change the agent's settings or the plan, so a link to
+   * either is left out for everyone else (the server decides again at every action). Absent when the answer is not known: the link is
+   * drawn as before. */
+  admin?: boolean;
 };
 
 /** What an open editor exposes to the panel — a write handler per proposal
@@ -148,10 +152,11 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
     if (!currentKey) { setPolicy(null); return; }
     // /api/agent/status resolves the CURRENT USER's own runtime policy
     // (governance.ts's resolveAgentPolicy — level/tools/contentTypes/model
-    // + `reason`) — distinct from GET /api/agent/policy?tenant=, which is
-    // the admin SETTINGS screen's own endpoint (getAgentPolicy, admin-only,
-    // no `reason` field) and isn't what a non-admin editor's panel should
-    // be calling at all.
+    // + `reason`, and `admin`: whether to draw a link to what only an
+    // administrator may change) — distinct from GET /api/agent/policy?tenant=,
+    // the SETTINGS screen's own endpoint (getAgentPolicy: the workspace's
+    // settings, no `reason` field) and isn't what the panel should be
+    // calling.
     fetch("/api/agent/status")
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (!cancelled) setPolicy(j || null); })

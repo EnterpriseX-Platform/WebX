@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { passwordSignInRequiresSso, verifyLoginMfaCode } from "@/lib/cms/governance";
 import { MESSAGES as SIGN_ON_MESSAGES } from "@/lib/cms/signOnRules";
 import { CmsError } from "@/lib/cms/types";
+import { openMfaPending, spendMfaPending } from "@/lib/mfaPending";
 import {
   SESSION_COOKIE, SESSION_TTL, REFRESH_COOKIE, REFRESH_TTL, ENGINE_COOKIE,
   MFA_PENDING_COOKIE,
@@ -11,10 +12,11 @@ import {
 import { clearLegacyCookies, endCurrentControlSession, identity, isBrokerError, pendingCookie, setSessionCookies, clearControlCookies } from "@/lib/identity";
 
 // Step 2 of an MFA-enrolled login — /api/auth/login already verified the
-// password and stashed the real token in MFA_PENDING_COOKIE rather than the
-// real session cookie. This checks the code and, only if it's right,
-// promotes that stashed token into the actual session — same cookie-setting
-// as a normal login, just gated on one more step.
+// password and sealed the real token in MFA_PENDING_COOKIE rather than the
+// real session cookie (lib/mfaPending.ts: the browser holds it but can't
+// read, use or change it). This checks the code and, only if it's right,
+// promotes that token into the actual session — same cookie-setting as a
+// normal login, just gated on one more step.
 //
 // C4 step 6: a sign-in through webx-control that waits for the person's code keeps only an opaque id here (webx-control's
 // auth_pending row holds the rest); the code goes to webx-control, which decides the sign-in again and makes the session.
@@ -45,15 +47,15 @@ export async function POST(req: Request) {
 
   // C4 step 11: the engines' own sign-in, and its second step, retired
   if (legacySignInOff()) return legacyGone();
-  const pending = jar.get(MFA_PENDING_COOKIE)?.value;
-  if (!pending) return NextResponse.json({ error: "Session expired — please sign in again" }, { status: 401 });
-
-  let staged: { token: string; refresh: string | null; email: string };
-  try {
-    staged = JSON.parse(pending);
-  } catch {
+  // The same words, and the cookie taken away, for a value that is not there, is not one the password step sealed (the old JSON form, a
+  // made-up or a changed one), waited too long or was used already: nobody has to learn which. None of them is counted against anyone's
+  // wrong codes, so a value made up for an e-mail locks nobody out.
+  const expired = () => {
+    jar.delete(MFA_PENDING_COOKIE);
     return NextResponse.json({ error: "Session expired — please sign in again" }, { status: 401 });
-  }
+  };
+  const staged = openMfaPending(jar.get(MFA_PENDING_COOKIE)?.value);
+  if (!staged) return expired();
 
   // E2: a workspace that began to require single sign-on between the password and this code takes no password session either
   try {
@@ -72,6 +74,10 @@ export async function POST(req: Request) {
     if (e instanceof CmsError) return NextResponse.json({ error: e.message }, { status: e.status || 401 });
     return NextResponse.json({ error: "Cannot reach the backend." }, { status: 502 });
   }
+
+  // The code was right. The value is used up here, and only here (a wrong code leaves it for the next try), with nothing awaited since the
+  // check: of two requests that come with one value at once, one signs in and the other is told it expired.
+  if (!spendMfaPending(staged)) return expired();
 
   const base = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/" };
   await endCurrentControlSession();

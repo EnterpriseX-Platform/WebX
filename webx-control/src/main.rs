@@ -1086,13 +1086,30 @@ fn identities_response(conn: &crate::db::Connection, user_id: i64) -> Response {
     }
 }
 
+/// GET /engine/field-policies[?tenant=<key>]: what the engines apply to a write, as {data: [rows]}. With a workspace named, its own
+/// rows and the platform's (those that name none); with none, every row. The key is only a value to look rows up by, so any key
+/// there is can be asked about (a workspace the public sign-up made has up to 40 characters, Thai letters included, and an operator can type
+/// any): 2 to 32 characters of a-z, 0-9 and `-` is the rule for what is signed with a key, not for asking about its rows.
+fn field_policies(conn: &db::Connection, raw: Option<&str>) -> Response {
+    let rows = match query_param_exact(raw, "tenant").filter(|t| !t.is_empty()) {
+        Some(key) if records::plausible_workspace_key(&key) => records::list_for_workspace_and_shared(conn, "field-policy", &key),
+        Some(_) => return bad("tenant is not a workspace key".into()),
+        None => records::list_all(conn, "field-policy", Vec::new),
+    };
+    match rows {
+        Ok(rows) => Json(json!({"data": rows})).into_response(),
+        Err(m) => fail(m),
+    }
+}
+
 /// /engine/*, what an engine reads from the control plane with its own credential (WEBX_CONTROL_ENGINE_TOKEN). That credential only
 /// reads: anything but GET and HEAD is refused whatever it carries, so an engine that leaks it leaks no way to write.
 ///   GET /engine/users/<email>                 {data: {email, name, disabled, superAdmin, memberships: [{tenantKey, role, customRole}]}}
 ///   GET /engine/roles                         {data: {roles: {admin: [action...], ...}, actions, management}}: the base roles (roles.rs)
+///   GET /engine/field-policies[?tenant=<key>] {data: [{role, contentType, hidden, readonly, tenantKey}]}: with a workspace its rows and the platform's (those naming none), without one every row
 ///   GET /engine/tenants/<key>/custom-roles    {data: [{roleKey, name, permissions, ...}]}: the workspace's custom roles
 ///   GET /engine/tenants/<key>/sign-in         {data: {tenantKey, mode}}: legacy, both or control (legacy with no settings), C4 step 8
-async fn engine(State(app): State<Shared>, method: Method, headers: HeaderMap, Path(rest): Path<String>) -> Response {
+async fn engine(State(app): State<Shared>, method: Method, headers: HeaderMap, Path(rest): Path<String>, RawQuery(raw): RawQuery) -> Response {
     if let Err(r) = check_token(app.engine, &headers, "the engine API is off: start with WEBX_CONTROL_ENGINE_TOKEN set") {
         return r;
     }
@@ -1109,14 +1126,10 @@ async fn engine(State(app): State<Shared>, method: Method, headers: HeaderMap, P
         },
         ["roles"] => Json(json!({"data": roles::catalogue()})).into_response(),
         // C3: the field policies (role x content type: hidden and read-only fields), which Strapi applies to every write once
-        // Studio keeps them here (WEBX_CONTROL_HOLDS=field-policy on both)
-        ["field-policies"] => {
-            let q = records::Query { filters: vec![], sort: Some(("id".into(), false)), page: 1, page_size: 500 };
-            match records::list(&conn, "field-policy", &q) {
-                Ok((rows, _)) => Json(json!({"data": rows})).into_response(),
-                Err(m) => fail(m),
-            }
-        }
+        // Studio keeps them here (WEBX_CONTROL_HOLDS=field-policy on both). A policy names the workspace it is for (15 Dec 2026):
+        // `?tenant=<key>` answers that workspace's rows and the platform's (those that name none), which is what holds its people;
+        // with no workspace named every row is answered, as before. Either way all the rows, not the first 500.
+        ["field-policies"] => field_policies(&conn, raw.as_deref()),
         // how a workspace signs in, without anything else of its settings (C4 step 8): an engine believes who is acting in a
         // workspace that signs in through control only from control's signed token, and the old unsigned headers elsewhere
         ["tenants", key, "sign-in"] if identity::valid_tenant(key) => match sessions::policy(&conn, key) {
@@ -2016,4 +2029,86 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind((host, port)).await.unwrap_or_else(|e| panic!("bind {host}:{port}: {e}"));
     eprintln!("[webx-control] http://{host}:{port} ({n} tenant(s) in {db_shown}; admin API {}, internal API {}, forms {}, mail {}, assistant {}; {})", if admin_hash.is_some() { "on" } else { "off" }, if service_hash.is_some() { "on" } else { "off" }, if pii_on { "on" } else { "off: set WEBX_PII_KEY" }, if mail_on { "on" } else { "queued only: set WEBX_SMTP_URL" }, if state_for_log.assist.ask.is_some() { "answers by LLM" } else { "quotes only: set LITELLM_URL" }, if state_for_log.proxies == 0 { "X-Forwarded-For ignored: callers are counted at the connecting address".to_string() } else { format!("{} proxy hop(s) trusted for X-Forwarded-For: set WEBX_TRUSTED_PROXIES=0 if none is in front", state_for_log.proxies) });
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await.unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const NOW: &str = "2026-12-15T10:00:00.000Z";
+    /// 39 characters: what the public sign-up makes of a long organisation name (it keeps 40)
+    const LONG: &str = "acme-digital-services-department-office";
+    /// a workspace a Thai organisation name made (the sign-up keeps Thai letters)
+    const THAI: &str = "สำนักงานดิจิทัล";
+
+    /// the field policies of a made-up install: a row each for acme, the long key, the Thai key and globex, one that names no
+    /// workspace and one whose key is empty
+    fn policies() -> db::Connection {
+        let c = db::test_db();
+        records::init(&c).unwrap();
+        for (key, role) in [(Some("acme"), "Editor"), (Some(LONG), "Author"), (Some(THAI), "Viewer"), (Some("globex"), "Editor"), (None, "Reviewer"), (Some(""), "Guest")] {
+            let mut v = json!({"role": role, "contentType": "api::article.article", "hidden": ["seo"], "readonly": []});
+            if let Some(k) = key {
+                v["tenantKey"] = json!(k);
+            }
+            records::create(&c, "field-policy", &v, NOW).unwrap();
+        }
+        // another collection's rows with the same key are no field policies
+        records::create(&c, "menu-item", &json!({"tenantKey": LONG, "label": "x"}), NOW).unwrap();
+        c
+    }
+    /// what GET /engine/field-policies answers to a query string: the status and the roles of the rows, in order
+    async fn ask(c: &db::Connection, raw: Option<&str>) -> (StatusCode, Vec<String>, Value) {
+        let r = field_policies(c, raw);
+        let status = r.status();
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap()).unwrap();
+        let roles = body["data"].as_array().map(|a| a.iter().map(|r| r["role"].as_str().unwrap().to_string()).collect()).unwrap_or_default();
+        (status, roles, body)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_workspace_is_answered_its_rows_and_the_platforms_and_no_workspace_every_row() {
+        let c = policies();
+        let (status, roles, _) = ask(&c, Some("tenant=acme")).await;
+        assert_eq!((status, roles), (StatusCode::OK, vec!["Editor".into(), "Reviewer".into(), "Guest".into()]), "its own, the one that names none, the one whose key is empty");
+        assert_eq!(ask(&c, Some("tenant=globex")).await.1, ["Editor", "Reviewer", "Guest"]);
+        assert_eq!(ask(&c, Some("tenant=initech")).await.1, ["Reviewer", "Guest"], "a workspace with none of its own is held to the platform's");
+        assert_eq!(ask(&c, None).await.1, ["Editor", "Author", "Viewer", "Editor", "Reviewer", "Guest"], "no workspace: every row, by id");
+        assert_eq!(ask(&c, Some("tenant=")).await.1.len(), 6, "an empty key names none");
+        assert_eq!(ask(&c, Some("other=1&tenant=acme&x=2")).await.1.len(), 3, "among other parameters");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_key_longer_than_32_characters_or_with_other_letters_is_answered_like_any_other() {
+        let c = policies();
+        // what the engine's hook asks: the key as encodeURIComponent writes it
+        let (status, roles, _) = ask(&c, Some(&format!("tenant={LONG}"))).await;
+        assert_eq!((status, roles), (StatusCode::OK, vec!["Author".into(), "Reviewer".into(), "Guest".into()]));
+        let thai: String = THAI.bytes().map(|b| format!("%{b:02X}")).collect();
+        assert_eq!(ask(&c, Some(&format!("tenant={thai}"))).await.1, ["Viewer", "Reviewer", "Guest"], "percent-encoded UTF-8 is read back as the key");
+        // the key is a value to look up, not a name that has to be valid: capitals, an underscore and a dot are kept as they are
+        records::create(&c, "field-policy", &json!({"role": "Mixed", "contentType": "api::article.article", "tenantKey": "Acme_Org.1"}), NOW).unwrap();
+        assert_eq!(ask(&c, Some("tenant=Acme_Org.1")).await.1, ["Reviewer", "Guest", "Mixed"]);
+        assert_eq!(ask(&c, Some("tenant=acme_org.1")).await.1, ["Reviewer", "Guest"], "and not matched by another spelling");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_value_that_cannot_be_a_key_is_refused_with_a_400_and_nothing_is_read() {
+        let c = policies();
+        for raw in ["tenant=a%00b", "tenant=a%0Ab", "tenant=%7F", "tenant=a%09b", &format!("tenant={}", "x".repeat(257))] {
+            let (status, roles, body) = ask(&c, Some(raw)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{raw}");
+            assert!(roles.is_empty(), "{raw}");
+            assert_eq!(body["error"]["message"], "tenant is not a workspace key", "{raw}");
+        }
+        assert_eq!(ask(&c, Some(&format!("tenant={}", "x".repeat(256)))).await.0, StatusCode::OK, "256 is the longest");
+        // a key is a value to look rows up by: it cannot reach the query
+        let (status, roles, _) = ask(&c, Some("tenant=acme'%20OR%20'1'='1")).await;
+        assert_eq!((status, roles), (StatusCode::OK, vec!["Reviewer".into(), "Guest".into()]), "only the platform's rows, as for a workspace with none");
+    }
+
+    #[test]
+    fn what_is_signed_with_a_key_keeps_its_narrow_rule() {
+        assert!(identity::valid_tenant("acme") && identity::valid_tenant("a1"));
+        assert!(!identity::valid_tenant("a") && !identity::valid_tenant(LONG) && !identity::valid_tenant(THAI) && !identity::valid_tenant("Acme"));
+    }
 }

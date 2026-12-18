@@ -107,6 +107,9 @@ function control(call: Call): Response {
 function rust(call: Call): Response {
   const p = new URL(call.url).pathname;
   if (p === "/write/_types") return jsonRes({ data: [{ uid: "api::faq.faq", pluralName: "faqs", singularName: "faq", name: "FAQ", kind: "collectionType" }] });
+  // an entry can be read by the person who names it in a release (a release names only entries its writer can read)
+  const one = /^\/write\/faqs\/([^/]+)$/.exec(p);
+  if (one && call.method === "GET") return jsonRes({ data: { documentId: decodeURIComponent(one[1]), title: "FAQ" } });
   const r = /^\/write\/faqs\/([^/]+)\/publish$/.exec(p);
   if (r && call.method === "POST") {
     const id = decodeURIComponent(r[1]);
@@ -350,6 +353,32 @@ describe("a release that falls due on a Rust workspace", () => {
     );
     // and nothing went to the scheduler's Strapi in its place
     assert.equal(calls.filter((c) => c.url.startsWith(STRAPI) && /publish/.test(c.url)).length, 0);
+  });
+
+  it("asks webx-control for the releases that are due, the oldest first, and no others", async () => {
+    due();
+    const from = Date.now();
+    assert.deepEqual(await run(), { processed: 1, failed: 0 });
+    const reads = sent("/internal/records/release", "GET").filter((c) => new URL(c.url).pathname === "/internal/records/release");
+    assert.ok(reads.length >= 1, "the release records were not read");
+    const q = new URL(reads[0].url).searchParams;
+    const filters = q.getAll("filter");
+    assert.ok(filters.includes("state:eq:scheduled"), filters.join(" | "));
+    const bound = filters.find((x) => x.startsWith("scheduledAt:lte:"));
+    assert.ok(bound, "a time to be due by: " + filters.join(" | "));
+    const at = Date.parse(bound.slice("scheduledAt:lte:".length));
+    assert.ok(at >= from && at <= Date.now(), "from now: " + bound);
+    assert.equal(q.get("sort"), "scheduledAt:asc");
+  });
+
+  it("looks for a review that holds an item back among its own workspace's reviews only", async () => {
+    due();
+    assert.deepEqual(await run(), { processed: 1, failed: 0 });
+    const reads = sent("/internal/records/review", "GET").filter((c) => new URL(c.url).pathname === "/internal/records/review");
+    assert.ok(reads.length >= 1, "the reviews were not looked up");
+    const filters = new URL(reads[0].url).searchParams.getAll("filter");
+    assert.ok(filters.includes("documentRef:eq:faq1") && filters.includes("contentType:eq:api::faq.faq"), filters.join(" | "));
+    assert.ok(filters.includes("tenantKey:eq:globex"), "the workspace's own: " + filters.join(" | "));
   });
 
   it("publishes every item it holds, each on the same two tokens", async () => {

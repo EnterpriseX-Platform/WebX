@@ -6,6 +6,7 @@ import Icon from "./Icon";
 import { useLang } from "./LangProvider";
 import { useTenant } from "./TenantProvider";
 import { cms, CmsError } from "@/lib/cms";
+import { offerOf } from "@/lib/cms/signOnRules";
 
 // Direct process.env read (not lib/config.ts, which is server-only and full
 // of real secrets) — same pattern RealPreview.tsx/BlockTypeEditor.tsx
@@ -17,6 +18,9 @@ const stripePromise = STRIPE_PK ? loadStripe(STRIPE_PK) : null;
 
 type Invoice = { id: string; amount: number; currency: string; status: string; date: string | null; pdfUrl: string | null };
 type SubInfo = { cancelAtPeriodEnd: boolean; currentPeriodEnd: string | null } | null;
+/** What /api/billing/subscription says: the renewal date, which any member may read, and with it whether this person may change what the
+ * workspace pays for (the checks the actions make themselves; absent when they could not be made) */
+type SubAnswer = { subscription: SubInfo; mayChange?: boolean; why?: "sign-in" };
 
 type Plan = { id: string; name: string; price: string; items: number; seats: number; features: string[] };
 const PLANS: Plan[] = [
@@ -95,10 +99,16 @@ export default function Billing() {
   const [cancelBusy, setCancelBusy] = useState(false);
   const [pmClientSecret, setPmClientSecret] = useState<string | null>(null);
   const [pmBusy, setPmBusy] = useState(false);
+  // whether this person may change the plan, cancel or resume it, change the payment method and see the invoices (null: not known yet).
+  // Those are the workspace's administrators': for everyone else the buttons and the two panels are left out, and a line says why.
+  // The server decides again at every click.
+  const [mayChange, setMayChange] = useState<boolean | null>(null);
+  const [why, setWhy] = useState<"sign-in" | undefined>(undefined);
+  const offer = offerOf(mayChange);
   const key = currentKey && currentKey !== "workspace" ? currentKey : "";
 
   const load = useCallback(async () => {
-    setErr(""); setMsg(null);
+    setErr(""); setMsg(null); setMayChange(null);
     try {
       // /api/agent/usage resolves the caller's own tenant SERVER-SIDE
       // (governance.ts's resolveEffectiveTenant on the session, the same
@@ -116,8 +126,15 @@ export default function Billing() {
       // and both routes already return an empty/null shape gracefully when
       // there's no stripeCustomerId/stripeSubscriptionId yet (Free, or Pro
       // with no successful checkout — shouldn't happen, but not fatal).
-      const invoicesPromise: Promise<Invoice[]> = fetch("/api/billing/invoices").then((x) => (x.ok ? x.json() : { invoices: [] })).then((j) => j.invoices || []).catch(() => []);
-      const subPromise: Promise<SubInfo> = fetch("/api/billing/subscription").then((x) => (x.ok ? x.json() : { subscription: null })).then((j) => j.subscription || null).catch(() => null);
+      // The subscription comes first: the renewal date is every member's to read, and with it comes whether this person may change what the
+      // workspace pays for. The invoices (their amounts, links to them) are for those who may, so they are not asked for anyone else.
+      const subPromise: Promise<SubAnswer> = fetch("/api/billing/subscription").then((x) => (x.ok ? x.json() : { subscription: null }))
+        .then((j) => ({ subscription: j.subscription || null, mayChange: typeof j.mayChange === "boolean" ? j.mayChange : undefined, why: j.why === "sign-in" ? ("sign-in" as const) : undefined }))
+        .catch(() => ({ subscription: null }));
+      const invoicesPromise: Promise<Invoice[]> = subPromise
+        .then((s) => (s.mayChange === false ? [] : fetch("/api/billing/invoices").then((x) => (x.ok ? x.json() : { invoices: [] })).then((j) => j.invoices || [])))
+        .catch(() => []);
+      const accessOf = (sub: SubAnswer) => { setSubInfo(sub.subscription); setWhy(sub.why); setMayChange(sub.mayChange ?? true); }; // not known: offered, the server decides at the click
       // no fixed-workspace fallback — that silently showed a DIFFERENT real
       // tenant's billing/plan info for any session whose own tenant hasn't
       // resolved yet (found live: a session with no roster match saw
@@ -125,7 +142,7 @@ export default function Billing() {
       // which the existing tn=null / usage=0 fallback below already handles.
       if (!key) {
         const [ai, inv, sub] = await Promise.all([usagePromise, invoicesPromise, subPromise]);
-        setTenant(null); setUsage({ content: 0, seats: 0, ai }); setInvoices(inv); setSubInfo(sub);
+        setTenant(null); setUsage({ content: 0, seats: 0, ai }); setInvoices(inv); accessOf(sub);
         return;
       }
       const { data } = await cms.entries.list<any>(TEN, { pageSize: 1, filter: [{ field: "key", op: "eq", value: key }] });
@@ -138,7 +155,7 @@ export default function Billing() {
         fetch("/api/cms/content-usage" + (key ? "?tenant=" + encodeURIComponent(key) : "")).then((x) => (x.ok ? x.json() : null)).catch(() => null),
         usagePromise, invoicesPromise, subPromise,
       ]);
-      setUsage({ content: a?.contentTotal ?? 0, seats, ai }); setInvoices(inv); setSubInfo(sub);
+      setUsage({ content: a?.contentTotal ?? 0, seats, ai }); setInvoices(inv); accessOf(sub);
     } catch (e) {
       if (e instanceof CmsError && e.status === 403) setErr(t("c.noPerm"));
       else if (e instanceof CmsError) setErr("Could not load billing info (HTTP " + e.status + ").");
@@ -237,6 +254,7 @@ export default function Billing() {
 
       {!err && (
         <>
+          {!offer.shown && <div className="notice" data-testid="billing-admin-only" style={{ marginBottom: 16 }}><Icon name="shield" /> {t(why === "sign-in" ? "b.signInControl" : "b.adminOnly")}</div>}
           <div className="panel" style={{ marginBottom: 16 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <h3 style={{ margin: 0 }}>{t("b.current")}: <span style={{ color: "var(--acc, #EE5020)" }}>{plan.name}</span></h3>
@@ -258,11 +276,11 @@ export default function Billing() {
                     {(subInfo.cancelAtPeriodEnd ? t("b.cancelsOn") : t("b.renewsOn")) + " " + new Date(subInfo.currentPeriodEnd).toLocaleDateString()}
                   </span>
                 )}
-                {subInfo.cancelAtPeriodEnd ? (
-                  <button className="btn btn--g" disabled={cancelBusy} onClick={() => toggleCancel(true)}>{cancelBusy ? "…" : t("b.resumeSub")}</button>
+                {offer.shown && (subInfo.cancelAtPeriodEnd ? (
+                  <button className="btn btn--g" disabled={cancelBusy || !offer.usable} onClick={() => toggleCancel(true)}>{cancelBusy ? "…" : t("b.resumeSub")}</button>
                 ) : (
-                  <button className="btn btn--g" disabled={cancelBusy} onClick={() => toggleCancel(false)}>{cancelBusy ? "…" : t("b.cancelSub")}</button>
-                )}
+                  <button className="btn btn--g" disabled={cancelBusy || !offer.usable} onClick={() => toggleCancel(false)}>{cancelBusy ? "…" : t("b.cancelSub")}</button>
+                ))}
               </div>
             )}
           </div>
@@ -286,7 +304,7 @@ export default function Billing() {
                   {isCurrent ? (
                     <button className="btn btn--g" disabled style={{ width: "100%" }}>{t("b.currentBtn")}</button>
                   ) : isUpgrade ? (
-                    <button className="btn btn--p" style={{ width: "100%" }} disabled={busy === p.id} onClick={() => upgrade(p.id)}>{busy === p.id ? "…" : (p.id === "enterprise" ? t("b.contactBtn") : t("b.upgrade"))}</button>
+                    offer.shown && <button className="btn btn--p" style={{ width: "100%" }} disabled={busy === p.id || !offer.usable} onClick={() => upgrade(p.id)}>{busy === p.id ? "…" : (p.id === "enterprise" ? t("b.contactBtn") : t("b.upgrade"))}</button>
                   ) : (
                     <button className="btn btn--g" disabled style={{ width: "100%" }}>{t("b.included")}</button>
                   )}
@@ -295,12 +313,12 @@ export default function Billing() {
             })}
           </div>
 
-          {planId === "pro" && (
+          {planId === "pro" && offer.shown && (
             <div className="panel" style={{ marginTop: 16 }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <h3 style={{ margin: 0 }}>{t("b.paymentMethod")}</h3>
                 {!pmClientSecret && (
-                  <button className="btn btn--g" onClick={openPaymentMethodForm} disabled={pmBusy}>{pmBusy ? "…" : t("b.updatePaymentMethod")}</button>
+                  <button className="btn btn--g" onClick={openPaymentMethodForm} disabled={pmBusy || !offer.usable}>{pmBusy ? "…" : t("b.updatePaymentMethod")}</button>
                 )}
               </div>
               {pmClientSecret && stripePromise ? (
@@ -313,7 +331,7 @@ export default function Billing() {
             </div>
           )}
 
-          {planId === "pro" && (
+          {planId === "pro" && offer.shown && (
             <div className="panel" style={{ marginTop: 16 }}>
               <h3 style={{ margin: 0 }}>{t("b.invoices")}</h3>
               {invoices.length === 0 ? (

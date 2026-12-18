@@ -10,6 +10,7 @@
 import type { CmsAdapter, EntryList, EntryQuery } from "./types";
 import { CmsError } from "./types";
 import { auditQueryString, type ControlAuditConfig } from "./audit-store";
+import { pathSegment } from "./engineRef";
 
 /** The content types served by the control plane, by uid -> its collection name there.
  * Custom roles are NOT here yet although webx-control can store them: Strapi's own
@@ -72,7 +73,7 @@ export const CONTROL_READ_COLLECTIONS: Record<string, string> = {
 /** A file the control plane keeps for a form (a complaint's attachment, an application's résumé), as the response it gives: the
  * bytes, with the workspace and form in `x-file-tenant` and `x-file-collection`. */
 export async function fetchControlFile(cfg: ControlAuditConfig, id: string): Promise<Response> {
-  return fetch(`${cfg.baseUrl}/internal/files/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${cfg.token}` }, cache: "no-store" });
+  return fetch(`${cfg.baseUrl}/internal/files/${pathSegment(id)}`, { headers: { Authorization: `Bearer ${cfg.token}` }, cache: "no-store" });
 }
 
 export function createControlRecordsAdapter(cfg: ControlAuditConfig, collections: Record<string, string> = CONTROL_RECORD_COLLECTIONS): CmsAdapter {
@@ -104,27 +105,27 @@ export function createControlRecordsAdapter(cfg: ControlAuditConfig, collections
         return { data: rows, total: j.meta?.pagination?.total ?? rows.length, pageCount: j.meta?.pagination?.pageCount ?? 1 };
       },
       async get<T = any>(uid: string, id: string): Promise<T | null> {
-        return (await call("GET", `${collectionOf(uid)}/${encodeURIComponent(id)}`)).data as T;
+        return (await call("GET", `${collectionOf(uid)}/${pathSegment(id)}`)).data as T;
       },
       async create<T = any>(uid: string, data: Record<string, any>): Promise<T> {
         return (await call("POST", collectionOf(uid), { data })).data as T;
       },
       async update<T = any>(uid: string, id: string, data: Record<string, any>): Promise<T> {
-        return (await call("PUT", `${collectionOf(uid)}/${encodeURIComponent(id)}`, { data })).data as T;
+        return (await call("PUT", `${collectionOf(uid)}/${pathSegment(id)}`, { data })).data as T;
       },
       async remove(uid: string, id: string): Promise<void> {
-        await call("DELETE", `${collectionOf(uid)}/${encodeURIComponent(id)}`);
+        await call("DELETE", `${collectionOf(uid)}/${pathSegment(id)}`);
       },
     },
     // a record has no draft of its own; a menu item (C3) is published by having a publishedAt, which the public sites' route reads
     publish: {
       async publish(uid: string, id: string): Promise<void> {
         if (collectionOf(uid) !== "menu-item") unsupported("publishing")();
-        await call("PUT", `menu-item/${encodeURIComponent(id)}`, { data: { publishedAt: new Date().toISOString() } });
+        await call("PUT", `menu-item/${pathSegment(id)}`, { data: { publishedAt: new Date().toISOString() } });
       },
       async unpublish(uid: string, id: string): Promise<void> {
         if (collectionOf(uid) !== "menu-item") unsupported("publishing")();
-        await call("PUT", `menu-item/${encodeURIComponent(id)}`, { data: { publishedAt: null } });
+        await call("PUT", `menu-item/${pathSegment(id)}`, { data: { publishedAt: null } });
       },
     },
     media: { upload: unsupported("media"), list: unsupported("media"), update: unsupported("media"), remove: unsupported("media") },

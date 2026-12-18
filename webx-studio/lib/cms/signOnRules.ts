@@ -46,11 +46,6 @@ export function proofHolds(stored: unknown, workspaceKey: string, fingerprint: s
   return Number.isFinite(at) && at <= now + 60_000 && now - at <= maxAgeMs;
 }
 
-/** Whether either switch was ever chosen: what the workspace's administrators have set, and not what it does when nobody has. */
-export function signOnRulesChosen(s: SsoSettings | null | undefined): boolean {
-  return s?.requireSso !== undefined || s?.autoCreate !== undefined;
-}
-
 /** Single sign-on is on and complete: a person can really sign in with it (a provider, a client and its secret on file). */
 export function ssoIsUsable(s: SsoSettings | null | undefined): boolean {
   return Boolean(s?.enabled && s.issuerUrl && s.clientId && s.clientSecretEnc);
@@ -121,15 +116,25 @@ export type SignOnRulesView = {
 
 export type RulesCaller = { email?: string; roles: string[]; isSuperAdmin: boolean; manages?: boolean };
 
-/** Who may change the rules. The engine's own super admin (an operator, on no workspace) may. Within a workspace: its administrator,
- * which today is a member with no custom role, and with Strapi's Editor role at least: a person made on the spot with the lowest
- * role (an Author) never changes how the workspace signs in. A session that webx-control says does not manage the workspace
- * (`manages` false) never does. */
+/** Who is one of a workspace's administrators: who may change the sign-on rules, add people, remove people, change the provider and change
+ * a custom role, who may change what the workspace pays for and how its agent is set, and who sees every job and schedule in it
+ * (governance.ts asks this for each of those, in every workspace: there is no second definition). The engine's own super admin (an
+ * operator, on no workspace) is one. Within a workspace: where webx-control keeps the people, its own word for the session (`manages`,
+ * D22: an administrator with no custom role, or a super admin; false for a session the engine's own sign-in made there); everywhere else
+ * its administrator, which today is a member with no custom role, and with Strapi's Editor role at least: a person made on the spot
+ * with the lowest role (an Author) never changes how the workspace signs in, who is in it, what it pays or how its agent is set. */
 export function mayChangeSignOnRules(caller: RulesCaller, workspace: { customRoleAssignments?: Record<string, string> } | null): boolean {
   if (!workspace) return caller.isSuperAdmin;
-  if (caller.manages === false) return false;
+  if (caller.manages !== undefined) return caller.manages === true;
   if ((workspace.customRoleAssignments || {})[(caller.email || "").toLowerCase()]) return false;
   return caller.isSuperAdmin || caller.roles.some((r) => r.trim().toLowerCase() === "editor");
+}
+
+/** What a screen does with an action that only some people may take, given what the server said about this person: `may` is true (offer
+ * it), false (leave it out: it could only answer 403), or null while that is not known yet (shown, and not usable until it is: the
+ * server decides again at every click). */
+export function offerOf(may: boolean | null): { shown: boolean; usable: boolean } {
+  return { shown: may !== false, usable: may === true };
 }
 
 export type RequireVerdict =

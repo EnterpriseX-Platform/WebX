@@ -1648,6 +1648,7 @@ export interface ApiFieldPolicyFieldPolicy extends Struct.CollectionTypeSchema {
     publishedAt: Schema.Attribute.DateTime;
     readonly: Schema.Attribute.JSON;
     role: Schema.Attribute.String & Schema.Attribute.Required;
+    tenantKey: Schema.Attribute.String;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;

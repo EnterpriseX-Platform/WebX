@@ -404,6 +404,20 @@ publish or discard those first. It reads through Strapi's content-manager, which
 Strapi has `WEBX_CONTROL_OWNS=1` (`strapi-cms/src/middlewares/control-owns.ts`): copy before that. `node tools/migrate-records-test.mjs`
 runs it against the real binary and a fake Strapi.
 
+A field policy names the workspace it is for (`tenantKey`, 15 Dec 2026): a workspace's rows hold its people and only its administrators change them. The rows
+made before name none; they are the platform's, hold every workspace, and only an operator changes them. `node tools/assign-field-policies.mjs` hands them
+to the workspaces when the operator decides to (it shows what it would do and writes nothing without `--apply`; `--holder control` when this service keeps
+the policies, which `WEBX_CONTROL_HOLDS` says). Each workspace gets a copy; a workspace's own row for the same role and content type keeps what it has and
+gets the platform's fields added; the platform's rows go once every workspace holds them, never before, and a failed write leaves them where they are.
+Which workspaces there are is read from the tenants table itself, every row of it (an inactive workspace's people are held by its policies all the same, and the
+public list leaves it out and stops at 200): Strapi's, or this service's when `WEBX_CONTROL_HOLDS` names `tenant`; with `--holder control` and the tenants still in
+Strapi, give `STRAPI_URL`, `STRAPI_ADMIN_EMAIL` and `STRAPI_ADMIN_PASSWORD` too. The platform's rows go only when the number of workspaces read is the number the
+table says it holds; otherwise (or when only this service's registry could be read, which gives no count) nothing is written and it says why. Each row it
+makes is read back: one the engine kept without its workspace (an engine from before policies named one) would hold every workspace, so the run stops there,
+takes that row away again and takes no platform row away.
+`--to a,b` hands over to some workspaces only (the rows stay), `--keep-platform` keeps them. `node --test tools/field-policy-assign.test.mjs` runs it
+against a stand-in Strapi and a stand-in of this service.
+
 ## Identity (C4, steps 1 to 4, and what Studio calls from steps 6 and 7)
 
 Decisions D10, D11, D20 and D22; the plan is `../docs/c4-identity-plan.md`. webx-control holds **users** and their **memberships**
@@ -547,6 +561,7 @@ Engines read the table and a workspace's custom roles with their own credential:
 
 | Call (engine credential) | Meaning |
 |---|---|
+| `GET /engine/field-policies` | the field policies (role, content type, hidden and read-only fields, `tenantKey`); with `?tenant=<key>` that workspace's rows and the platform's (those naming none), which is what holds its people. Any key is asked about (public sign-up makes keys of up to 40 characters, Thai letters among them): only an empty one, one longer than 256 characters or one with a control character is a 400. All the rows, a page of 500 at a time, not the first page |
 | `GET /engine/roles` | `{roles: {admin: [action, ...], ...}, actions, management}` |
 | `GET /engine/tenants/<key>/custom-roles` | the workspace's custom roles, by `roleKey` |
 | `GET /engine/users/<email>` | who is on a roster: `{email, name, disabled, superAdmin, memberships: [{tenantKey, role, customRole}]}` |

@@ -11,6 +11,93 @@ function realmOf(n: number): User[] {
   return Array.from({ length: n }, (_, i) => ({ id: `id-${i}`, username: `user${i}`, email: `User${i}@Example.org`, enabled: true }));
 }
 
+// A realm that is not one plain segment is never looked up. The realm is read out of a workspace's own issuer address, which its
+// administrator writes, and goes into the admin API's address as one segment, on the master realm's admin token. "." and ".." come
+// through encodeURIComponent as they are and fetch folds them into the path around them, so the request went to somewhere else on
+// Keycloak than the realm's user list.
+describe("a realm that is not one plain segment", () => {
+  let list: (token: string, realm: string) => Promise<Set<string>>;
+  let realmFrom: (issuerUrl: string | undefined) => string | null;
+  const realFetch = globalThis.fetch;
+  let asked: string[];
+
+  before(async () => {
+    process.env.KEYCLOAK_URL = "http://keycloak.test";
+    process.env.KEYCLOAK_ADMIN = "admin";
+    process.env.KEYCLOAK_ADMIN_PASSWORD = "not-used-here";
+    ({ listEnabledKeycloakEmails: list, realmFromIssuerUrl: realmFrom } = await import("../lib/keycloakAdmin"));
+  });
+  beforeEach(() => {
+    asked = [];
+    // One enabled user on the first page, nothing after it: whatever address is asked gets a good answer, so only the
+    // refusal can keep a bad realm from showing as a success.
+    globalThis.fetch = (async (input: any) => {
+      asked.push(String(input));
+      const first = new URL(String(input)).searchParams.get("first");
+      return Response.json(first === "0" ? [{ id: "u1", username: "ada", email: "Ada@Acme.test", enabled: true }] : []);
+    }) as typeof fetch;
+  });
+  afterEach(() => { globalThis.fetch = realFetch; });
+
+  // Controls are written by escape, so this file stays plain text.
+  const NOT_A_REALM = [".", "..", "a/b", "../master", "%2e%2e", "%2E%2E", "a%2Fb", "", "a\\b", "a?b", "a#b", "a%b", "a\u0000b", "a\nb", "a\tb", "a\u007fb", "a\u0085b"];
+
+  for (const realm of NOT_A_REALM) {
+    it(`listEnabledKeycloakEmails refuses ${JSON.stringify(realm)} and asks Keycloak nothing`, async () => {
+      await assert.rejects(list("tok", realm), /not a realm name that can go into an address/);
+      assert.deepEqual(asked, []);
+    });
+  }
+
+  it("refuses what is not text at all, asking nothing", async () => {
+    await assert.rejects(list("tok", undefined as any), /not a realm name/);
+    await assert.rejects(list("tok", null as any), /not a realm name/);
+    await assert.rejects(list("tok", { toString: () => "acme" } as any), /not a realm name/);
+    assert.deepEqual(asked, []);
+  });
+
+  it("names the refused realm in the error escaped and cut short, so a log line stays one line", async () => {
+    await assert.rejects(list("tok", "a\nb" + "x".repeat(500)), (e: Error) => {
+      assert.ok(e.message.includes('"a\\nb'), e.message);
+      assert.ok(!/[\u0000-\u001f]/.test(e.message), "no raw control character in the message");
+      assert.ok(e.message.length < 200, `${e.message.length} characters`);
+      return true;
+    });
+  });
+
+  it("still asks about an ordinary realm, at the same address as before", async () => {
+    for (const [realm, segment] of [["acme", "acme"], ["acme.v2", "acme.v2"], ["tenant realm", "tenant%20realm"], ["Acme_Corp-1", "Acme_Corp-1"], ["a'b", "a'b"]]) {
+      asked = [];
+      assert.deepEqual([...(await list("tok", realm))], ["ada@acme.test"]);
+      assert.ok(asked[0].startsWith(`http://keycloak.test/admin/realms/${segment}/users?enabled=true&first=0&max=500`), asked[0]);
+    }
+  });
+
+  it("realmFromIssuerUrl reads an ordinary realm out of an issuer address, as before", () => {
+    assert.equal(realmFrom("https://sso.acme.test/realms/acme"), "acme");
+    assert.equal(realmFrom("https://sso.acme.test/realms/acme/"), "acme");
+    assert.equal(realmFrom("https://sso.acme.test/auth/realms/acme/protocol/openid-connect"), "acme");
+    assert.equal(realmFrom("https://sso.acme.test/realms/acme.v2"), "acme.v2");
+    assert.equal(realmFrom("https://sso.acme.test/realms/Acme_Corp-1"), "Acme_Corp-1");
+    assert.equal(realmFrom(undefined), null);
+    assert.equal(realmFrom(""), null);
+    assert.equal(realmFrom("https://sso.acme.test/"), null);
+    assert.equal(realmFrom("https://sso.acme.test/realms/"), null);
+    assert.equal(realmFrom("https://sso.acme.test/realms//acme"), null);
+  });
+
+  it("realmFromIssuerUrl gives no realm for one that is not one plain segment, so nothing asks Keycloak, not even for its admin token", () => {
+    for (const bad of [".", "..", "%2e%2e", "%2E%2E", "..%2Fmaster", "a%2Fb", "a%20b", "a?b", "a#b", "a\\b", "a\u0000b", "a\tb", "a\u007fb", "a\u0085b"]) {
+      assert.equal(realmFrom("https://sso.acme.test/realms/" + bad), null, JSON.stringify(bad));
+      assert.equal(realmFrom("https://sso.acme.test/realms/" + bad + "/"), null, JSON.stringify(bad + "/"));
+      assert.equal(realmFrom("https://sso.acme.test/auth/realms/" + bad + "/protocol/openid-connect"), null, JSON.stringify(bad + " deeper"));
+    }
+    // The first "/realms/" is the one read: a second one further along does not rescue a first that is not a realm.
+    assert.equal(realmFrom("https://sso.acme.test/realms/../realms/acme"), null);
+    assert.deepEqual(asked, []);
+  });
+});
+
 describe("listEnabledKeycloakEmails", () => {
   let list: (token: string, realm: string) => Promise<Set<string>>;
   const realFetch = globalThis.fetch;

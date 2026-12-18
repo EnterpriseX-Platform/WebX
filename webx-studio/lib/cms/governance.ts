@@ -35,7 +35,8 @@ import { engineAuth, releaseToken } from "../engineAuth";
 import { CmsError } from "./types";
 import { controlAuditConfig, createControlAuditAdapter } from "./audit-store";
 import { CONTROL_READ_COLLECTIONS, createControlRecordsAdapter, fetchControlFile, heldCollections } from "./records-store";
-import { controlConsentQuery, mergedList } from "./consent-merge";
+import { compare, controlConsentQuery, DEEPEST, firstRows, mergedList } from "./consent-merge";
+import { queryRows } from "./rows-query";
 import { controlStatQuery, mergedStats, tenantKeyOf } from "./stat-merge";
 import { decorateFormRow, editableFormFields, FORM_UIDS, formInbox, formUidOf } from "./form-merge";
 import { controlQueueConfig, createControlQueueAdapter, QUEUE_COLLECTIONS } from "./queue-store";
@@ -71,7 +72,7 @@ import { generateSecret, otpauthUri, verifyTOTP, generateRecoveryCodes, hashReco
 import { beginMfaEnrollment } from "./mfaEnrollment";
 import {
   autoCreateOf, autoCreateShown, canRequireSso, lowestRole, MESSAGES as RULE_MESSAGES, mayChangeSignOnRules, planSsoSignIn, proofHolds, proofsOf,
-  PROOF_REFRESH_MS, providerChangeBlocked, RULE_ACTIONS, requireSsoInForce, signOnRulesChosen, someoneCanStillSignIn, ssoIsUsable, type SignOnRulesView,
+  PROOF_REFRESH_MS, providerChangeBlocked, RULE_ACTIONS, requireSsoInForce, someoneCanStillSignIn, ssoIsUsable, type SignOnRulesView,
 } from "./signOnRules";
 import { keycloakAdminToken, listEnabledKeycloakEmails, realmFromIssuerUrl } from "../keycloakAdmin";
 import { dialectOf } from "../blockDialect";
@@ -198,6 +199,12 @@ const SCOPED = new Set([
 const WP_SCOPED = new Set([
   "wp:post", "wp:service", "wp:publication", "wp:faq", "wp:resource", "wp:page",
   "wp:timeline", "wp:mission", "wp:org-unit", "wp:document",
+  // The event calendar and the member directory carry the wtenant term as much as the types above (custom-post-types.php attaches the
+  // taxonomy to both, and the WordPress backstop governs them), and were left out of this set until 15 Dec 2026: no list sent the
+  // workspace, no read or write looked at the row's, and a create stamped none, so any member of any workspace on the install listed,
+  // read, changed and deleted every workspace's events and members through the generic routes. tests/wordpress-scope.test.ts asks, for
+  // every type of the adapter (POST_TYPES, wordpress.ts), that it is in this set or named there as global on purpose.
+  "wp:event", "wp:member",
   // Phase 7 — native WordPress polls/complaints/applications/breaking-news,
   // replacing the Strapi-backed shared-service layer for WordPress workspaces
   // (wordpress/mu-plugins/public-forms-*.php). wp:breaking-news specifically
@@ -381,6 +388,16 @@ const CONSENT_LOG_UID = "api::consent-log.consent-log";
 const SEARCH_STAT_UID = "api::search-stat.search-stat";
 // The tables behind chart blocks and the open-data downloads, scoped by Strapi's own tenant hook too.
 const DATASET_UID = "api::dataset.dataset";
+// The search index: lib/vectorstore.ts keeps one row for each entry it indexed, with the entry's text and its workspace's key, in the
+// engine, and reads and writes it with its own calls. Not content: see SYSTEM_RECORD_UIDS.
+const DOC_EMBEDDING_UID = "api::doc-embedding.doc-embedding";
+// The ledger of the payment provider's events already handled (claimStripeEvent below): one row for each, with no workspace in it.
+const STRIPE_EVENT_UID = "api::stripe-webhook-event.stripe-webhook-event";
+// The A/B test's counters: one row for each view or conversion of a landing page's variant, written by the public site (the engine's
+// public create, POST /api/ab-events) and read by the Visual Builder's A/B panel for the page it has open. A row names the page and
+// no workspace: see assertCanReadLanding.
+const AB_EVENT_UID = "api::ab-event.ab-event";
+const LANDING_UID = "api::landing.landing";
 // Every uid the Users/Field Access/Audit Log/Releases pages read or write —
 // always Strapi-hosted regardless of which engine THIS session authenticated
 // against (Phase 5's module header). Without this, a WordPress-session admin
@@ -417,7 +434,7 @@ const BOOKKEEPING_UIDS = new Set([TENANT_UID, FIELD_POLICY_UID, AUDIT_UID, RELEA
  * can't express, or (audit-log) must never be client-writable at all.
  * field-policy is deliberately NOT in this set — see its own branch in
  * assertBookkeepingWriteAllowed, which guards it a different way (an
- * admin-only check, not an outright block) since FieldAccess.tsx's save()
+ * admin-only check on whose row it is, not an outright block) since FieldAccess.tsx's save()
  * genuinely is its real write path, unlike the three here. NOT reused for
  * reads: unlike agent-thread (whose own listAgentThreads/getAgentThread
  * genuinely never call governed.list/get — see that section), audit-log's
@@ -497,6 +514,23 @@ const GENERIC_ROUTE_READ_BLOCKED_UIDS = new Set([AGENT_THREAD_UID, AGENT_JOB_UID
  * one (so that whoever turns the requirement on can still sign in): a row anyone with an Editor's rights could write would be no proof.
  * Blocked for reads (above) and writes (assertBookkeepingWriteAllowed). */
 const SIGN_IN_RECORD_UIDS = new Set([SSO_CREDENTIAL_UID, MFA_ENROLLMENT_UID]);
+/** Rows that Studio's own code, or the public site, makes in the engine for itself, with calls of its own, and that no screen writes
+ * through the generic entries routes: the search index (lib/vectorstore.ts, called by app/api/ai/index and app/api/ai/search), the ledger
+ * of the payment provider's events (claimStripeEvent), and the A/B counters (the public site writes them). The engine's tenant hook does
+ * not look at them (the first carries a `tenantKey` of its own, the others no workspace at all), so an Editor's engine role reached every
+ * row of each, in every workspace, through those routes: the indexed text of another workspace's entries, and the right to write rows
+ * into its index, change a handled event or falsify another workspace's counts. Found in the AI translate check of 15 Dec 2026
+ * (tests/system-record-scope.test.ts, tests/ab-event-scope.test.ts). Written through the routes by an operator only
+ * (assertNotSystemRecord), and read there by an operator only (the first two: OPERATOR_ONLY_UIDS) or, by anyone in a workspace, through the
+ * page they count (the counters: assertCanReadAbCounts, which the Visual Builder's A/B panel asks); the code that owns them does not go
+ * through the generic routes, so nothing it does is changed. */
+const SYSTEM_RECORD_UIDS = new Set([DOC_EMBEDDING_UID, STRIPE_EVENT_UID, AB_EVENT_UID]);
+/** Of SYSTEM_RECORD_UIDS, the two that no screen of a workspace uses through the generic routes: the search index and the ledger of the
+ * payment provider's events. They are the platform's rows and not a workspace's, so an operator, and no one else, reads and writes them
+ * there (to look into the index, or to repair a ledger row). An operator is the engine's own Super Admin, who is on no workspace's roster
+ * (`eff` is null); anyone who is in a workspace is not one, however they signed in, a super admin of webx-control included (a session of
+ * webx-control, and a background job, cannot reach these types at all: assertControlReachable, assertActingUid). */
+const OPERATOR_ONLY_UIDS = new Set([DOC_EMBEDDING_UID, STRIPE_EVENT_UID]);
 
 // `requireSso` and `autoCreate` are the sign-on rules (lib/cms/signOnRules.ts), kept with the provider settings on purpose: one place for
 // how a workspace signs in, and `sso` is already one of the fields the generic content routes cannot change (TENANT_GOVERNED_FIELDS).
@@ -659,7 +693,6 @@ export async function applyStripeWebhookUpdate(by: { tenantKey?: string; stripeC
   await writeAudit("billing_webhook", TENANT_UID, target.documentId ?? target.id, actor, target.key);
   return target;
 }
-const STRIPE_EVENT_UID = "api::stripe-webhook-event.stripe-webhook-event";
 /** True the first time this exact Stripe event.id is seen; false once it's
  * been claimed before. Stripe redelivers events (including out of order) —
  * this is the idempotency gate app/api/webhooks/stripe/route.ts checks
@@ -941,6 +974,8 @@ export type SsoConfigView = {
   /** C4 step 7: "control" when webx-control keeps the workspace's sign-in; then also its mode, the address to register at the
    * provider, and what an administrator may set there */
   managedBy?: "control"; mode?: "both" | "control"; callbackPath?: string; allowJit?: boolean; jitRole?: string | null; acceptIdpMfa?: boolean;
+  /** Whether this person may save the provider here: the screen offers its Save button only to them (nobody where webx-control keeps it) */
+  mayChange: boolean;
 };
 export async function getTenantSsoConfig(tenantKey: string): Promise<SsoConfigView> {
   const caller = await requireUser();
@@ -953,11 +988,16 @@ export async function getTenantSsoConfig(tenantKey: string): Promise<SsoConfigVi
     return {
       enabled: true, issuerUrl: cs.issuer ?? undefined, clientId: cs.clientId ?? undefined, hasSecret: cs.hasClientSecret, managedBy: "control",
       mode: cs.mode === "control" ? "control" : "both", callbackPath: `/api/auth/sso/callback/${tenantKey}`, allowJit: cs.allowJit, jitRole: cs.jitRole,
-      acceptIdpMfa: cs.acceptIdpMfa,
+      acceptIdpMfa: cs.acceptIdpMfa, mayChange: false,
     };
   }
   const sso = target.sso || ({} as TenantSso);
-  return { enabled: Boolean(sso.enabled), issuerUrl: sso.issuerUrl, clientId: sso.clientId, realm: sso.realm, hasSecret: Boolean(sso.clientSecretEnc) };
+  // asked of the checks a save makes itself, so the Save button is offered to those a save lets through and to nobody else
+  const mayChange = await lets(async () => {
+    await assertControlManager("change the workspace's single sign-on");
+    assertAdministrator(caller, eff, "change the provider");
+  });
+  return { enabled: Boolean(sso.enabled), issuerUrl: sso.issuerUrl, clientId: sso.clientId, realm: sso.realm, hasSecret: Boolean(sso.clientSecretEnc), mayChange };
 }
 
 /** Settings-page write. A blank clientSecret means "keep the existing
@@ -981,9 +1021,8 @@ export async function saveTenantSsoConfig(tenantKey: string, input: {
   if (await switchedMode(tenantKey)) {
     throw new CmsError("This workspace signs in through webx-control: its provider is set by an operator there.", 409);
   }
-  // E2: once a workspace has chosen how people sign in, its provider is its administrators' to change: a provider of someone's own
-  // would let them sign in as anyone the workspace lists (see assertAdminWhereSignOnChosen)
-  assertAdminWhereSignOnChosen(caller, eff, target, "change the provider");
+  // E2: in every workspace its provider is its administrators' to change, not any member's (see assertAdministrator)
+  assertAdministrator(caller, eff, "change the provider");
   // E2: while single sign-on is required, the provider is not changed or switched off from this screen (a typo there would lock
   // everyone out, and whoever made it would find out only when their own session ended): the requirement is turned off first
   if (providerChangeBlocked(target.sso, input, requireInForce(target.sso))) throw new CmsError(RULE_MESSAGES.providerLocked, 409);
@@ -1006,8 +1045,7 @@ export async function saveTenantSsoConfig(tenantKey: string, input: {
   invalidateTenantCache();
   const now = await resolveTenantByKey(tenantKey);
   if (!now) throw new CmsError("Unknown workspace", 404);
-  // decided again on the record as it is now: a switch chosen, or the requirement turned on, while the lookups above ran counts
-  assertAdminWhereSignOnChosen(caller, eff, now, "change the provider");
+  // decided again on the record as it is now: the requirement turned on while the lookups above ran counts
   if (providerChangeBlocked(now.sso, input, requireInForce(now.sso))) throw new CmsError(RULE_MESSAGES.providerLocked, 409);
   const existing = now.sso || ({} as TenantSso);
   // E2: the sign-on rules are not this screen's, and stay as they were. One exception: a requirement saved while the provider was
@@ -1092,14 +1130,70 @@ async function isSsoAdministrator(email: string, workspace: Tenant): Promise<boo
   return mayChangeSignOnRules({ email, roles: account.roles, isSuperAdmin: account.roles.includes("Super Admin") }, workspace);
 }
 
-/** E2: once a workspace has chosen how people sign in (either switch), adding and removing people and changing the provider are for its
- * administrators, those who may change the rules (signOnRules.mayChangeSignOnRules). Studio has never limited those three to
- * administrators, which would leave "the lowest role" for a person made on the spot (Author) a name: they could add an Editor, or
- * point the workspace at a provider of their own and sign in as anyone it lists. A workspace that chose neither is left as it always
- * was, so nothing changes for one that never touches the switches. */
-function assertAdminWhereSignOnChosen(caller: CurrentUser, eff: Tenant | null, target: Tenant, what: string): void {
-  if (!signOnRulesChosen(target.sso)) return;
-  if (!mayChangeSignOnRules(caller, eff)) throw new CmsError(`Only a workspace administrator can ${what} once the workspace has chosen how people sign in.`, 403);
+/** E2: adding people, removing people, changing the provider and changing a custom role are for a workspace's administrators in every
+ * workspace: those who may change the sign-on rules (signOnRules.mayChangeSignOnRules). Studio used to leave them to any member of a
+ * workspace that had chosen neither switch, which left "the lowest role" for a person made on the spot (an Author) a name: they could
+ * add an Editor or set a provider of their own. A custom role is what says who counts as an administrator (a member who holds one is
+ * not), so changing one is an administrator's too. Where webx-control keeps a workspace's people, `managerOf` asks the same of the
+ * session, and its provider is an operator's. */
+function assertAdministrator(caller: CurrentUser, eff: Tenant | null, what: string): void {
+  if (!mayChangeSignOnRules(caller, eff)) throw new CmsError(`Only a workspace administrator can ${what}.`, 403);
+}
+
+/** Whether a check lets this caller through: a refusal (403) is the answer no, and any other failure is not an answer, so it is
+ * thrown on. What the screens ask before they offer a button, with the very checks the button's action makes. (Exported for the
+ * tests, which ask it what it answers to each.) */
+export async function lets(check: () => void | Promise<void>): Promise<boolean> {
+  try { await check(); return true; }
+  catch (e) { if (e instanceof CmsError && e.status === 403) return false; throw e; }
+}
+
+/** What the administrators' other actions ask (what a workspace pays for, how its agent is set): the very answer adding a person gives
+ * (assertAdministrator, which is signOnRules.mayChangeSignOnRules), so a workspace has one definition of its administrators. Where
+ * webx-control keeps the workspace's people, its own check of a session it made decides (managerOf, D22), and whoever got in with the
+ * engine's own sign-in is told to sign in with their organisation's account (`onOwnSignIn` hears that this, and not their role, is
+ * what stands in the way); elsewhere the session must also pass assertControlManager, as the people actions do. A background job is
+ * never an administrator. */
+async function assertWorkspaceAdministrator(
+  caller: CurrentUser, eff: Tenant | null, tenantKey: string | null, what: string, onOwnSignIn?: () => void,
+): Promise<void> {
+  assertNotActing(what);
+  if (tenantKey && (await switchedMode(tenantKey))) {
+    if (!(await controlSessionOrRefuse())) onOwnSignIn?.();
+    await managerOf(tenantKey, what);
+    return;
+  }
+  await assertControlManager(what);
+  assertAdministrator(caller, eff, what);
+}
+
+/** What a screen is told before it offers one of those actions: whether this person may take it (the checks it makes itself, not a copy
+ * of them), and when they may not, whether it is the way they signed in that stands in the way (`why: "sign-in"`). */
+export type AdministratorAccess = { mayChange: boolean; why?: "sign-in" };
+async function administratorAccess(caller: CurrentUser, eff: Tenant | null, tenantKey: string | null, what: string): Promise<AdministratorAccess> {
+  let ownSignIn = false;
+  const mayChange = await lets(() => assertWorkspaceAdministrator(caller, eff, tenantKey, what, () => { ownSignIn = true; }));
+  return !mayChange && ownSignIn ? { mayChange, why: "sign-in" } : { mayChange };
+}
+/** The same, for a read that must still be answered when the check itself cannot be made (webx-control cannot be asked, say): the answer
+ * is then left out, the screen offers the action as it did before, and the server decides at the click. */
+async function administratorAccessIfKnown(caller: CurrentUser, eff: Tenant | null, tenantKey: string | null, what: string): Promise<Partial<AdministratorAccess>> {
+  try { return await administratorAccess(caller, eff, tenantKey, what); } catch { return {}; }
+}
+
+// ---------- Billing: the administrators' ----------
+// Changing the plan, cancelling or resuming the subscription, changing the payment method and reading the invoices (their amounts and
+// links) are a workspace's administrators' in every workspace; until now any member of it could. The routes (app/api/billing) ask
+// these after they have found the caller's workspace. The subscription's renewal date stays readable by every member (the plan card
+// shows it to all), and carries this answer, which is what the Billing screen goes by to leave the buttons out.
+
+/** The billing routes' check (403 with the sentence "Only a workspace administrator can <what>."). */
+export async function assertBillingAdministrator(caller: CurrentUser, eff: Tenant | null, what: string): Promise<void> {
+  await assertWorkspaceAdministrator(caller, eff, eff?.key ?? null, what);
+}
+/** What the Billing screen is told, with the subscription's answer. */
+export async function billingAccess(caller: CurrentUser, eff: Tenant | null): Promise<Partial<AdministratorAccess>> {
+  return administratorAccessIfKnown(caller, eff, eff?.key ?? null, "change the plan");
 }
 
 // ---------- Sign-on rules (E2): "Require single sign-on" and "Create accounts at first sign-in" ----------
@@ -1297,8 +1391,12 @@ const MFA_GRACE_DAYS = 14;
 type SecurityFeatures = { mfaRequired?: boolean; mfaRequiredAt?: string };
 const securityOf = (t: Pick<Tenant, "features">): SecurityFeatures => (t.features || {}).security || {};
 
+/** What the requirement's read and write both say they are about, so the card is offered to exactly those a save lets through. */
+const MFA_REQUIREMENT_WHAT = "change whether the workspace requires a second factor";
+
 /** Settings-page read, for the caller's own workspace. `isAdmin` tells the UI
- * whether to offer the toggle at all — a non-admin can still see the status. */
+ * whether to offer the toggle at all: whether this person may change it, answered by the checks a save makes (the card is drawn for
+ * no one else). The state it shows is every member's to read. */
 export async function getSecuritySettings(): Promise<{ mfaRequired: boolean; mfaRequiredAt: string | null; graceDays: number; isAdmin: boolean; ssoEnabled: boolean; managedBy?: "control" }> {
   const caller = await requireUser();
   const eff = await resolveEffectiveTenant(caller.email);
@@ -1308,13 +1406,18 @@ export async function getSecuritySettings(): Promise<{ mfaRequired: boolean; mfa
   const cs = await controlSettings(eff.key);
   if (cs) return { mfaRequired: cs.mfaRequired, mfaRequiredAt: cs.mfaRequiredAt, graceDays: MFA_GRACE_DAYS, isAdmin: caller.manages === true, ssoEnabled: false, managedBy: "control" };
   const sec = securityOf(eff);
-  const isAdmin = !(eff.customRoleAssignments || {})[(caller.email || "").toLowerCase()];
+  // E2: the one definition of an administrator, the one adding a person asks (assertAdministrator). Until 15 Dec 2026 this was every
+  // member without a custom role, an Author (made on the spot with the lowest role) included
+  const isAdmin = await lets(async () => {
+    await assertControlManager(MFA_REQUIREMENT_WHAT);
+    assertAdministrator(caller, eff, MFA_REQUIREMENT_WHAT);
+  });
   return { mfaRequired: Boolean(sec.mfaRequired), mfaRequiredAt: sec.mfaRequiredAt || null, graceDays: MFA_GRACE_DAYS, isAdmin, ssoEnabled: Boolean(eff.sso?.enabled) };
 }
 
-/** Settings-page write — a genuine workspace administrator only, same rule
- * saveAgentPolicy/saveTenantSsoConfig use (not someone acting under a custom
- * role within this same workspace). Turning it on starts a fresh
+/** Settings-page write — a workspace administrator only, by the one definition adding a person, the provider, billing and the
+ * agent's settings ask too (assertAdministrator: no custom role, and the engine's Editor role at least, or an operator). Where
+ * webx-control keeps the workspace's people it is that session's own check (managerOf). Turning it on starts a fresh
  * MFA_GRACE_DAYS window; it isn't restarted by saving it again while already on. */
 export async function saveMfaRequirement(mfaRequired: boolean): Promise<void> {
   await assertControlManager("change whether the workspace requires a second factor");
@@ -1335,9 +1438,8 @@ export async function saveMfaRequirement(mfaRequired: boolean): Promise<void> {
     await writeAudit(mfaRequired ? "security_mfa_require_enable" : "security_mfa_require_disable", TENANT_UID, row.documentId ?? row.id, caller, eff.key);
     return;
   }
-  if ((eff.customRoleAssignments || {})[(caller.email || "").toLowerCase()]) {
-    throw new CmsError("Only a workspace administrator can change this.", 403);
-  }
+  // E2: this turned away only someone under a custom role, so an Author could switch the requirement off for everyone
+  assertAdministrator(caller, eff, MFA_REQUIREMENT_WHAT);
   const target = await resolveTenantByKey(eff.key);
   if (!target) throw new CmsError("Unknown workspace", 404);
   const existing = securityOf(target);
@@ -1554,7 +1656,7 @@ export async function reconcileSsoDeprovisioning(): Promise<{ tenantsChecked: nu
 // same shape as field-policy above (WebX-owned, dual-enforced — governed
 // here AND backstopped in strapi-cms/src/index.ts's own write hook), just
 // broadened from field-only to whole-action + field permissions, and
-// genuinely tenant-scoped (field-policy's role-name matching never was).
+// genuinely tenant-scoped (field-policy's rows were not until 15 Dec 2026: see "Field policies" below).
 
 export type CustomRolePermission = {
   view?: boolean; create?: boolean; update?: boolean; delete?: boolean; publish?: boolean;
@@ -1615,7 +1717,7 @@ async function getCustomRoles(): Promise<any[]> {
   }
   return customRoleCache.list;
 }
-function invalidateCustomRoleCache(): void { customRoleCache.at = 0; }
+export function invalidateCustomRoleCache(): void { customRoleCache.at = 0; }
 
 export async function listCustomRoles(tenantKey: string): Promise<any[]> {
   const caller = await requireUser();
@@ -1670,7 +1772,7 @@ export async function getContentTypeSchema(uid: string): Promise<ContentTypeSche
   const hidden: string[] = [];
   const readonly: string[] = [];
   if (!user.isSuperAdmin) {
-    for (const p of await getFieldPolicies()) {
+    for (const p of await getFieldPolicies(eff)) {
       if (p.contentType !== uid || !user.roles.includes(p.role)) continue;
       if (Array.isArray(p.hidden)) hidden.push(...p.hidden);
       if (Array.isArray(p.readonly)) readonly.push(...p.readonly);
@@ -1690,12 +1792,14 @@ export async function saveCustomRole(tenantKey: string, input: CustomRoleInput):
   const caller = await requireUser();
   const eff = await resolveEffectiveTenant(caller.email);
   assertCanActOnTenant(eff, tenantKey);
+  // where the engine keeps the people an administrator changes a role, before anything is looked at or checked (see assertAdministrator)
+  const switched = await switchedMode(tenantKey);
+  if (!switched) assertAdministrator(caller, eff, "change roles");
   const target = await resolveTenantByKey(tenantKey);
   if (!target) throw new CmsError("Unknown workspace", 404);
   if (!input.name?.trim()) throw new CmsError("A role name is required", 400);
 
   // C4 step 7: in a workspace whose people webx-control keeps, only its manager signed in there; webx-control keeps a copy
-  const switched = await switchedMode(tenantKey);
   if (switched) await managerOf(tenantKey, "change custom roles");
   const forTenant = (await getCustomRoles()).filter((r) => r.tenantKey === tenantKey);
 
@@ -1727,11 +1831,13 @@ export async function deleteCustomRole(tenantKey: string, roleKey: string): Prom
   const caller = await requireUser();
   const eff = await resolveEffectiveTenant(caller.email);
   assertCanActOnTenant(eff, tenantKey);
+  // an administrator's, as saving one is, and before any look at which roles there are: a member who is not learns nothing of them
+  const switched = await switchedMode(tenantKey);
+  if (!switched) assertAdministrator(caller, eff, "change roles");
   const existing = (await getCustomRoles()).find((r) => r.tenantKey === tenantKey && r.roleKey === roleKey);
   if (!existing) throw new CmsError("Unknown role", 404);
   // C4 step 7: in a workspace whose people webx-control keeps, the people who had the role lose it there first (each such change ends
   // their sessions in the workspace, as the token names the custom role), then webx-control's copy of the role goes
-  const switched = await switchedMode(tenantKey);
   if (switched) {
     const cs = await managerOf(tenantKey, "delete custom roles");
     for (const m of (await viaBroker((b) => b.members(tenantKey))).filter((m) => m.customRole === roleKey && m.role)) {
@@ -1784,6 +1890,7 @@ export async function assignCustomRole(tenantKey: string, email: string, roleKey
     await writeAudit(roleKey ? "custom_role_assign" : "custom_role_unassign", TENANT_UID, target.documentId ?? target.id, caller, tenantKey);
     return;
   }
+  assertAdministrator(caller, eff, "change roles"); // Add has asked already: this is for whoever calls it next
   const map = { ...(target.customRoleAssignments || {}) };
   const key = email.toLowerCase();
   if (roleKey) map[key] = roleKey; else delete map[key];
@@ -1958,11 +2065,14 @@ function assertMfaRateLimitOk(email: string): void {
     throw new CmsError("Too many attempts — try again later", 429);
   }
 }
-function recordMfaFailure(email: string): void {
+/** Counts one attempt for `email` and returns the count it went into, so that an attempt that was never put to the test can be given back. */
+function recordMfaAttempt(email: string): { count: number; windowStart: number } {
   const now = Date.now();
   const rec = mfaAttempts.get(email);
-  if (!rec || now - rec.windowStart > MFA_WINDOW_MS) mfaAttempts.set(email, { count: 1, windowStart: now });
-  else rec.count++;
+  if (rec && now - rec.windowStart <= MFA_WINDOW_MS) { rec.count++; return rec; }
+  const fresh = { count: 1, windowStart: now };
+  mfaAttempts.set(email, fresh);
+  return fresh;
 }
 
 /** Verifies a login-time MFA code (TOTP or a recovery code) for `email` —
@@ -1972,25 +2082,34 @@ function recordMfaFailure(email: string): void {
 export async function verifyLoginMfaCode(email: string, code: string): Promise<boolean> {
   const key = email.toLowerCase();
   assertMfaRateLimitOk(key);
-  const row = await findMfaRow(email);
-  if (!row?.enabled || !row.secret) { recordMfaFailure(key); return false; }
-  if (verifyTOTP(row.secret, code)) { mfaAttempts.delete(key); return true; }
+  // The attempt is counted here, before the engine is asked, and not once it has answered: counted afterwards, every request that
+  // comes while the first ones are still being answered passes the check above, so codes sent all at the same moment are all tried,
+  // whatever the cap. A right code clears the count (below); an attempt that never reached a code, because the engine could not be
+  // asked, is given back.
+  const counted = recordMfaAttempt(key);
+  try {
+    const row = await findMfaRow(email);
+    if (!row?.enabled || !row.secret) return false;
+    if (verifyTOTP(row.secret, code)) { mfaAttempts.delete(key); return true; }
 
-  const hash = hashRecoveryCode(code);
-  const hashes: string[] = row.recoveryCodesHash || [];
-  const used: string[] = row.recoveryCodesUsed || [];
-  if (hashes.includes(hash) && !used.includes(hash)) {
-    const token = await schedulerStrapiToken();
-    if (token) {
-      await withServiceToken(token, () =>
-        strapiAdapter.entries.update(MFA_ENROLLMENT_UID, row.documentId ?? row.id, { recoveryCodesUsed: [...used, hash] })
-      );
+    const hash = hashRecoveryCode(code);
+    const hashes: string[] = row.recoveryCodesHash || [];
+    const used: string[] = row.recoveryCodesUsed || [];
+    if (hashes.includes(hash) && !used.includes(hash)) {
+      const token = await schedulerStrapiToken();
+      if (token) {
+        await withServiceToken(token, () =>
+          strapiAdapter.entries.update(MFA_ENROLLMENT_UID, row.documentId ?? row.id, { recoveryCodesUsed: [...used, hash] })
+        );
+      }
+      mfaAttempts.delete(key);
+      return true;
     }
-    mfaAttempts.delete(key);
-    return true;
+    return false;
+  } catch (e) {
+    if (mfaAttempts.get(key) === counted && counted.count > 0) counted.count--;
+    throw e;
   }
-  recordMfaFailure(key);
-  return false;
 }
 
 // ---------- API tokens (external integrators) ----------
@@ -2095,14 +2214,61 @@ export async function deleteApiToken(id: number): Promise<void> {
   await writeAudit("delete_api_token", "admin::api-token", id, user, null);
 }
 
+// ---------- Field policies ----------
+// A policy row says which fields of one content type are hidden or locked for one role: { role, contentType, hidden, readonly }.
+// It also names the WORKSPACE it is for (`tenantKey`), which it did not until 15 Dec 2026. The whole set was one list: any member of
+// any workspace could write it through the generic routes, and every workspace's people were held to every row, so one workspace
+// could set what applied to another (found in the AI translate check). Now a workspace's rows are its own: its people read them, its
+// administrators change them (assertBookkeepingWriteAllowed), they apply to its people only, and no one else reads or changes them.
+// A row that names no workspace is the PLATFORM'S: it applies to every workspace, every member reads it (so that the editor shows
+// what is locked, and the Field access screen what the workspace cannot lift), and only an operator changes it. Every row made
+// before the key is of that kind, so nothing a workspace was held to stops applying when this ships; the operator's tool
+// (webx-control/tools/assign-field-policies.mjs) hands those rows to the workspaces when they choose to. The engines read the same
+// rule (strapi-cms/src/utils/field-policy.ts), and the rows are one table whichever of Strapi or webx-control keeps it.
+const POLICY_TTL = 15_000;
+/** Strapi's content-manager gives no more than this many rows to a page, whatever page size is asked for (lib/cms/consent-merge.ts). */
+const POLICY_CHUNK = 100;
+/** A table this long (20,000 rows) is not read to its end: far past anything a deployment holds, and a read that never stops is worse. */
+const POLICY_PAGES = 200;
+
+/** Whether a policy row applies to a workspace: it is the workspace's own, or it names none (the platform's). */
+function fieldPolicyIsFor(row: { tenantKey?: unknown } | null | undefined, workspaceKey: string): boolean {
+  const key = String(row?.tenantKey ?? "");
+  return key === "" || key === workspaceKey;
+}
+
+/** Every policy row of every workspace, read to the end. This used to ask for the first 500 in one call, which Strapi answered with its
+ * first 100: with more rows than that, the newest were never applied (and policies per workspace make more rows). Paged by id so that
+ * no row is read twice or missed between two pages. */
+async function readAllFieldPolicies(): Promise<any[]> {
+  const rows: any[] = [];
+  for (let page = 1; page <= POLICY_PAGES; page++) {
+    const r = await strapiBookkeeping(() => bookkeepingAdapter(FIELD_POLICY_UID).entries.list<any>(FIELD_POLICY_UID, { page, pageSize: POLICY_CHUNK, sort: "id:asc" }));
+    rows.push(...r.data);
+    if (r.data.length < POLICY_CHUNK || (r.total > 0 && rows.length >= r.total)) break;
+  }
+  return rows;
+}
+
 let policyCache: { at: number; list: any[] } = { at: 0, list: [] };
-async function getFieldPolicies(): Promise<any[]> {
+/** How many changes to the policy rows this process has made (invalidateFieldPolicyCache). A read that was under way when one was made may
+ * have read the rows as they were before it, and is not kept: it would stand in for the new rows for the whole TTL (found in the read of
+ * 36420b8, F5). */
+let policyEpoch = 0;
+/** The policy rows that hold a workspace's people (its own and the platform's), or every row for no workspace: an operator is exempt
+ * from policy, so that case only ever reads. `strict`: a table that cannot be read is an error, not the rows last read (a screen that
+ * listed none would let its administrator make every one again); applying the policy to a write stays lenient, as it was. */
+async function getFieldPolicies(eff: Tenant | null, strict = false): Promise<any[]> {
   const now = Date.now();
-  if (now - policyCache.at > 15_000) {
+  if (now - policyCache.at > POLICY_TTL) {
+    const epoch = policyEpoch;
     try {
-      const { data } = await strapiBookkeeping(() => bookkeepingAdapter(FIELD_POLICY_UID).entries.list<any>(FIELD_POLICY_UID, { pageSize: 500 }));
-      policyCache = { at: now, list: data };
-    } catch {
+      const list = await readAllFieldPolicies();
+      // a change was made while the rows were being read: this caller has them as it read them, and none is kept, so the next one reads again
+      if (epoch !== policyEpoch) return eff ? list.filter((p) => fieldPolicyIsFor(p, eff.key)) : list;
+      policyCache = { at: now, list };
+    } catch (e) {
+      if (strict) throw e;
       // See getCustomRoles()'s own comment just above — same fix, same
       // reasoning: an empty policy list reads as "nothing hidden/readonly"
       // (stripPolicyFields' own fail-open), so a transient error used to
@@ -2110,13 +2276,44 @@ async function getFieldPolicies(): Promise<any[]> {
       // of just retrying on the next call.
     }
   }
-  return policyCache.list;
+  return eff ? policyCache.list.filter((p) => fieldPolicyIsFor(p, eff.key)) : policyCache.list;
+}
+/** A change to the policy rows is applied at once in this process: they are read again after it, and a read that was under way when it was
+ * made is not kept (policyEpoch). Another instance reads them again within POLICY_TTL. */
+export function invalidateFieldPolicyCache(): void {
+  policyEpoch++;
+  policyCache.at = 0;
 }
 
-async function stripPolicyFields(user: CurrentUser, uid: string, data: Record<string, any>): Promise<Record<string, any>> {
+/** A policy made for a workspace must come back naming it. Studio goes out after the engine and webx-control, but an order that was
+ * not kept is a mistake someone makes: an engine that does not have `tenantKey` yet answers a create that sends it by keeping the row
+ * WITHOUT it (Strapi's content-manager drops a key its type does not have), and a row with no workspace is the platform's, which holds
+ * every workspace's people and which a workspace's administrators cannot change. So the row is taken away again and the caller is
+ * told, and nothing is made, rather than a policy that was meant for one workspace silently holding all of them. An engine that
+ * refuses the key refuses the write as it is, with its own answer. */
+async function assertPolicyKeyKept(result: any, sent: Record<string, any>): Promise<void> {
+  const want = String(sent?.tenantKey ?? "");
+  if (!want || String(result?.tenantKey ?? "") === want) return;
+  const id = result?.documentId ?? result?.id;
+  let gone = false;
+  try {
+    if (id != null) {
+      await withContentAdapter(FIELD_POLICY_UID, (cms) => cms.entries.remove(FIELD_POLICY_UID, String(id)));
+      gone = true;
+    }
+  } catch { /* said below */ }
+  invalidateFieldPolicyCache();
+  throw new CmsError(
+    "The engine does not keep a workspace on a field policy yet: update it (the Strapi image, and webx-control where it keeps the policies) before Studio. "
+      + (gone ? "Nothing was saved." : `The row it made could not be taken away again${id != null ? ` (${id})` : ""}: an operator removes it.`),
+    502,
+  );
+}
+
+async function stripPolicyFields(user: CurrentUser, uid: string, data: Record<string, any>, eff: Tenant | null): Promise<Record<string, any>> {
   if (!data || typeof data !== "object") return data;
   if (user.isSuperAdmin) return data;
-  const policies = await getFieldPolicies();
+  const policies = await getFieldPolicies(eff);
   if (!policies.length) return data;
   const forbidden = new Set<string>();
   for (const p of policies) {
@@ -2146,6 +2343,25 @@ async function trueOwnerOf(uid: string, id: string): Promise<string | null> {
     const j = await r.json();
     return j?.tenant?.key ?? null;
   } catch { return null; }
+}
+
+/** Whose a row of a workspace-scoped type is, asked of the engine as trueOwnerOf asks, for a caller that has no hook of the engine's
+ * behind it and so must not guess: the release scheduler, which publishes on a credential the engine does not narrow. `null` is the
+ * engine's own answer that the row has no workspace. An engine that cannot be asked, or does not take the shared secret, throws, where
+ * trueOwnerOf answers null to all of those (an interactive caller can take that for "nobody's", the engine's hook still holds them). */
+async function ownerOfRow(uid: string, id: string): Promise<string | null> {
+  if (!STRAPI_INTERNAL_SECRET) throw new CmsError("the engine cannot be asked whose it is: STRAPI_INTERNAL_SECRET is not set", 503);
+  let r: Response;
+  try {
+    r = await fetch(
+      STRAPI_URL + "/api/internal/tenant-of?uid=" + encodeURIComponent(uid) + "&id=" + encodeURIComponent(id),
+      { headers: { "X-Internal-Secret": STRAPI_INTERNAL_SECRET }, cache: "no-store" }
+    );
+  } catch { throw new CmsError("the engine could not be asked whose it is", 503); }
+  if (!r.ok) throw new CmsError(`the engine could not say whose it is (HTTP ${r.status})`, 503);
+  const j: any = await r.json().catch(() => undefined);
+  if (!j || typeof j !== "object" || !("tenant" in j)) throw new CmsError("the engine's answer to whose it is was not understood", 503);
+  return typeof j.tenant?.key === "string" && j.tenant.key ? j.tenant.key : null;
 }
 
 /** A Rust workspace's own content: the engine holds every call to the workspace of its write token (rust-engine/src/write.rs),
@@ -2286,12 +2502,168 @@ async function assertOwnsControlRow(uid: string, id: string, eff: Tenant): Promi
   });
   if (String(row?.tenantKey || "") !== eff.key) throw new CmsError("Cross-tenant operation not permitted", 403);
 }
-/** E2: the records of how people sign in are no content (see SIGN_IN_RECORD_UIDS): no write reaches them, whichever generic route it comes by. */
-function assertNotSignInRecord(uid: string): void {
-  if (SIGN_IN_RECORD_UIDS.has(uid)) throw new CmsError("This content type must be managed through its own screen, not written directly.", 403);
+/** E2: the records of how people sign in (SIGN_IN_RECORD_UIDS), and the rows Studio keeps for itself (SYSTEM_RECORD_UIDS), are no
+ * content: no write reaches them, whichever generic route it comes by. The rows Studio keeps for itself may be written by an operator
+ * (`operator`: the caller is on no workspace's roster); a sign-in record, never, and a publish or an unpublish of either never (none of
+ * the types has a draft), which is why those calls pass no `operator`. */
+function assertNotSystemRecord(uid: string, operator = false): void {
+  if (SIGN_IN_RECORD_UIDS.has(uid) || (SYSTEM_RECORD_UIDS.has(uid) && !operator)) throw new CmsError("This content type must be managed through its own screen, not written directly.", 403);
+}
+/** The search index and the payment ledger (OPERATOR_ONLY_UIDS) are read through the generic routes by an operator, who is on no
+ * workspace's roster (`eff` is null), and by no one who is in a workspace. */
+function assertOperatorForSystemRecord(uid: string, eff: Tenant | null): void {
+  if (OPERATOR_ONLY_UIDS.has(uid) && eff) throw new CmsError("This content type must be managed through its own screen, not read directly.", 403);
+}
+/** The one page a request pins the A/B counters to: a single `documentRef eq <id>` among its filters, or null. */
+function pinnedDocumentRef(filter: EntryQuery["filter"] | undefined): string | null {
+  const named = (filter || []).filter((f) => f.field === "documentRef");
+  if (named.length !== 1 || named[0].op !== "eq") return null;
+  const v = named[0].value;
+  return typeof v === "string" && v ? v : null;
+}
+/** The A/B counters name the landing page they count and no workspace, and the engine's tenant hook does not look at them, so a scoped
+ * caller reads them through the page: only if they can read the landing page itself, which the engine's hook, the workspace check and
+ * the custom roles all answer for (governed.get). A refusal of it, or a page that is not there, is one answer, so ids cannot be probed. */
+async function assertCanReadLanding(ref: unknown): Promise<void> {
+  if (!(await canReadPage(LANDING_UID, ref))) throw new CmsError("Cross-tenant operation not permitted", 403);
+}
+/** Whether `ref` names a page of `contentType` that the caller can read: asked of governed.get itself, so that the engine's own hook, the
+ * workspace checks and the custom roles all answer it. A refusal and a page that is not there are one answer, so ids cannot be probed. */
+async function canReadPage(contentType: unknown, ref: unknown): Promise<boolean> {
+  if (typeof contentType !== "string" || typeof ref !== "string" || !ref || !isWorkspaceContentType(contentType)) return false;
+  try {
+    await governed.get(contentType, ref);
+    return true;
+  } catch (e) {
+    if (e instanceof CmsError && (e.status ?? 500) < 500) return false;
+    throw e;
+  }
+}
+/** A release's time is kept as the one text that orders as the time does: ISO 8601 in UTC with milliseconds, which is what the Releases
+ * screen writes. The control plane compares and sorts a time as text, and the scheduler's tick asks for the releases that are due by
+ * that comparison, so a time written another way (a zone's offset, a date alone, a year that sorts before the digits) would stand at the
+ * wrong place in the line, and enough of them could keep other workspaces' releases from being reached. A time that is none is refused;
+ * null (or nothing) clears it. */
+const RELEASE_TIME_FROM = Date.UTC(1970, 0, 1);
+const RELEASE_TIME_BEFORE = Date.UTC(10000, 0, 1);
+function canonicalReleaseTime(data: Record<string, any>): Record<string, any> {
+  const v = data.scheduledAt;
+  if (v === undefined || v === null || v === "") return data;
+  const t = typeof v === "string" ? Date.parse(v) : NaN;
+  if (!Number.isFinite(t) || t < RELEASE_TIME_FROM || t >= RELEASE_TIME_BEFORE) {
+    throw new CmsError("A release's time is a date and a time, in ISO 8601, from 1970 to the year 9999.", 400);
+  }
+  return { ...data, scheduledAt: new Date(t).toISOString() };
+}
+/** What a release may name: an entry its writer can read. `items` is a plain JSON field, and until 15 Dec 2026 anyone who writes releases
+ * could fill it with the id of any entry of any workspace (the tick publishes them as the release's workspace, which refuses an item
+ * that is another's, but a release that said so only when it fell due was said too late). Asked of governed.get, the one answer to
+ * "can this person read that entry": the engine's own hook, the workspace checks and the custom roles all give it. Only the items a
+ * change ADDS are asked about (the release's stored ones are not): a release that names an entry since deleted can still be scheduled,
+ * or have another item taken out. A refusal and an entry that is not there are one answer, so ids cannot be probed. Items the tick
+ * would skip (no content type or no entry named) are no one's to check. */
+async function assertReleaseItemsReadable(id: string | null, data: Record<string, any>): Promise<void> {
+  if (!Array.isArray(data.items)) return;
+  const named = (it: any): it is { contentType: string; documentRef: string } =>
+    Boolean(it) && typeof it === "object" && typeof it.contentType === "string" && Boolean(it.contentType) && typeof it.documentRef === "string" && Boolean(it.documentRef);
+  const keyOf = (it: { contentType: string; documentRef: string }) => it.contentType + "\n" + it.documentRef;
+  const kept = new Set<string>();
+  if (id) {
+    const stored: any = await strapiBookkeeping(() => bookkeepingAdapter(RELEASE_UID).entries.get(RELEASE_UID, id)).catch(() => null);
+    for (const it of Array.isArray(stored?.items) ? stored.items : []) if (named(it)) kept.add(keyOf(it));
+  }
+  const added: { contentType: string; documentRef: string }[] = [];
+  for (const it of data.items) {
+    if (!named(it) || kept.has(keyOf(it))) continue;
+    kept.add(keyOf(it)); // asked once, however often it is named
+    added.push(it);
+  }
+  // Ten at a time: the bar on the content list adds a page of entries in one write, and each is a read of the engine. The first that is
+  // refused, in the order they were named, is the one that is said.
+  for (let at = 0; at < added.length; at += 10) {
+    const answers = await Promise.all(added.slice(at, at + 10).map((it) => governed.get(it.contentType, it.documentRef).then((row) => (row ? null : new CmsError("Not Found", 404)), (e: unknown) => e)));
+    for (let i = 0; i < answers.length; i++) {
+      const e = answers[i];
+      if (!e) continue;
+      if (e instanceof CmsError && (e.status ?? 500) < 500) {
+        throw new CmsError(`A release names only entries you can read: ${added[at + i].contentType}/${added[at + i].documentRef} is not one.`, 403);
+      }
+      throw e;
+    }
+  }
+}
+/** What a review may name: an entry its writer can read, the question a release's items are asked, for the same reason. `documentRef` is
+ * a plain string that anyone who writes reviews can fill with the id of any entry of any workspace, and a review in progress holds that
+ * entry back from publishing: filed on another workspace's entry it stopped that workspace publishing it, and its editors could neither
+ * see the review nor clear it (F4 of the independent read of 2dbbf79..9426cf7). Only a change of target is asked about: the Reviews board
+ * changes a review's stage, assignee and notes, and the target of a review that is already stored is not asked about again. A refusal and
+ * an entry that is not there are one answer, so ids cannot be probed. A review that names no content type or no entry holds nothing back
+ * (what holds an entry back is a review of that content type and entry), so there is nothing to ask. */
+async function assertReviewTargetReadable(id: string | null, data: Record<string, any>): Promise<void> {
+  if (!("documentRef" in data) && !("contentType" in data)) return;
+  let contentType = data.contentType, ref = data.documentRef;
+  if (id) {
+    const stored: any = await strapiBookkeeping(() => bookkeepingAdapter(REVIEW_UID).entries.get(REVIEW_UID, id)).catch(() => null);
+    if (!("contentType" in data)) contentType = stored?.contentType;
+    if (!("documentRef" in data)) ref = stored?.documentRef;
+    if (contentType === stored?.contentType && ref === stored?.documentRef) return; // the target is not changed
+  }
+  if (typeof contentType !== "string" || !contentType || typeof ref !== "string" || !ref) return;
+  const refusal = await governed.get(contentType, ref).then((row) => (row ? null : new CmsError("Not Found", 404)), (e: unknown) => e);
+  if (!refusal) return;
+  if (refusal instanceof CmsError && (refusal.status ?? 500) < 500) {
+    throw new CmsError(`A review names only an entry you can read: ${contentType}/${ref} is not one.`, 403);
+  }
+  throw refusal;
+}
+/** A saved page version names the page it is a snapshot of (`contentType` and `documentRef`) and, since Studio began to stamp them, the
+ * workspace (`tenantKey`). The engine's tenant hook does not look at the key, and Studio reads and writes the rows on the scheduler's
+ * credential, which sees every workspace's, so the rules here are all that scope them (tests/page-version-scope.test.ts). A row's
+ * workspace is the one its key names. A row with no key is one from before Studio stamped it (the Builder has sent the key since this
+ * repository began, 2026-09-06, and the engine deletes a version after 90 days: strapi-cms cleanupOldRecords), and its workspace is the
+ * page's. One made since without a key was not made by Studio but through the generic route, which let a caller leave the key out until
+ * 15 Dec 2026, so it is nobody's: an operator reads it, no workspace does. */
+const VERSIONS_KEYED_FROM = Date.parse("2026-09-06T00:00:00.000Z");
+async function versionIsMine(row: Record<string, any> | null | undefined, eff: Tenant): Promise<boolean> {
+  if (!row) return false;
+  const key = String(row.tenantKey || "");
+  if (key) return key === eff.key;
+  const madeAt = Date.parse(String(row.createdAt || ""));
+  if (!Number.isFinite(madeAt) || madeAt >= VERSIONS_KEYED_FROM) return false;
+  return canReadPage(row.contentType, row.documentRef);
+}
+/** The one page a request pins a list of versions to: a single `documentRef eq` and a single `contentType eq` among its filters. */
+function pinnedPage(filter: EntryQuery["filter"] | undefined): { contentType: string; documentRef: string } | null {
+  const one = (field: string) => {
+    const named = (filter || []).filter((f) => f.field === field);
+    return named.length === 1 && named[0].op === "eq" && typeof named[0].value === "string" && named[0].value ? (named[0].value as string) : null;
+  };
+  const contentType = one("contentType"), documentRef = one("documentRef");
+  return contentType && documentRef ? { contentType, documentRef } : null;
+}
+/** A write to a saved version: the version must be the caller's workspace's (see versionIsMine; one that is not there answers like a
+ * foreign one), and it stays a snapshot of the page it was made of. */
+async function assertOwnsVersion(id: string, eff: Tenant, data?: Record<string, any>): Promise<void> {
+  const row: any = await strapiBookkeeping(() => bookkeepingAdapter(PAGE_VERSION_UID).entries.get(PAGE_VERSION_UID, id)).catch((e) => {
+    if (e instanceof CmsError && (e.status === 404 || e.status === 400)) return null;
+    throw e;
+  });
+  if (!(await versionIsMine(row, eff))) throw new CmsError("Cross-tenant operation not permitted", 403);
+  for (const field of ["documentRef", "contentType"]) {
+    if (data && Object.prototype.hasOwnProperty.call(data, field) && String(data[field] ?? "") !== String(row[field] ?? "")) {
+      throw new CmsError("A saved version stays a snapshot of the page it was made of.", 403);
+    }
+  }
+}
+/** A scoped caller lists the A/B counters for one page, named by a `documentRef` filter, which they can read (the panel in the Visual
+ * Builder asks exactly that); a list that names none, or says anything but "is", is not available to them. */
+async function assertCanReadAbCounts(filter: EntryQuery["filter"] | undefined): Promise<void> {
+  const ref = pinnedDocumentRef(filter);
+  if (!ref) throw new CmsError("A/B counts are read for one page at a time: name it with a documentRef filter.", 403);
+  await assertCanReadLanding(ref);
 }
 async function assertBookkeepingWriteAllowed(uid: string, id: string | null, eff: Tenant | null, user: CurrentUser, data?: Record<string, any>): Promise<void> {
-  assertNotSignInRecord(uid);
+  assertNotSystemRecord(uid, eff === null);
   if (!BOOKKEEPING_UIDS.has(uid)) return;
   if (GENERIC_ROUTE_WRITE_BLOCKED_UIDS.has(uid)) {
     throw new CmsError("This content type must be managed through its own screen, not written directly.", 403);
@@ -2303,20 +2675,23 @@ async function assertBookkeepingWriteAllowed(uid: string, id: string | null, eff
     throw new CmsError("Cannot set serviceAgreement directly — the service agreement is changed from its own card, by an operator, and nowhere else.", 403);
   }
   if (uid === FIELD_POLICY_UID) {
-    // No tenant dimension on this type (its schema has no tenant field at
-    // all — every workspace intentionally sees the same global role-based
-    // policy set), so the risk here isn't cross-tenant leakage, it's
-    // privilege escalation: field-policy governs what OTHER roles can see
-    // and edit, globally, so only a genuine workspace admin (or an unscoped
-    // super admin) may write it — never someone acting under a custom role
-    // themselves, who could otherwise unhide their own role's restricted
-    // fields. Same convention saveAgentPolicy already established for the
-    // agent's own autonomy level.
-    if (eff && (eff.customRoleAssignments || {})[(user.email || "").toLowerCase()]) {
-      throw new CmsError("Only a workspace administrator can change field access policy.", 403);
+    // Two questions. WHO may write policy: it governs what OTHER roles can see and edit, so only a workspace's administrator (or an
+    // unscoped super admin) may, by the one answer adding a person gives (assertWorkspaceAdministrator: from a workspace whose people
+    // webx-control keeps, its administrator signed in through it, D22; from any other, the one definition, no custom role and Strapi's
+    // Editor role at least). Until 15 Dec 2026 this asked only for "no custom role", which made every member on a roster an
+    // administrator here: an Author lifted the lock on their own role's fields, and someone acting under a custom role could unhide
+    // their own role's restricted fields. An operator (no workspace) is not asked.
+    if (eff) await assertWorkspaceAdministrator(user, eff, eff.key, "change field access policy");
+    // And WHOSE policy: a row is one workspace's (its `tenantKey`), which stamps what a workspace makes (tenantStamp) and is all a
+    // workspace's administrator may change or delete. Until 15 Dec 2026 the type had no workspace, so any administrator of any
+    // workspace changed the policy every other workspace's people were held to (found in the AI translate check). A row of no
+    // workspace is the platform's (see "Field policies" above): the operator's to change. One that is not there answers like
+    // another workspace's, so ids cannot be probed.
+    if (eff && id) {
+      const row: any = await strapiBookkeeping(() => bookkeepingAdapter(FIELD_POLICY_UID).entries.get(FIELD_POLICY_UID, id)).catch(() => null);
+      if (row && !row.tenantKey) throw new CmsError("This policy applies to every workspace: only an operator changes it.", 403);
+      if (String(row?.tenantKey || "") !== eff.key) throw new CmsError("Cross-tenant operation not permitted", 403);
     }
-    // C4 step 7 review: from a workspace whose people webx-control keeps, only its administrator signed in through it (D22)
-    if (eff && (await switchedMode(eff.key))) await managerOf(eff.key, "change field access policy");
     return;
   }
   if (!eff) return; // unscoped super admin — allowed, same exemption as everywhere else in this file
@@ -2356,6 +2731,13 @@ async function assertBookkeepingWriteAllowed(uid: string, id: string | null, eff
     const owner = await trueOwnerOf(uid, id);
     if (owner && owner !== eff.key) throw new CmsError("Cross-tenant operation not permitted", 403);
   }
+  if (uid === PAGE_VERSION_UID && id) {
+    // Read where the row is held (Strapi, or the control plane once it has page versions), as for the control plane's other rows: a
+    // scoped caller changes or deletes a version only if it is their workspace's (its key, or for one from before the key the page's),
+    // and one that is not there answers like a foreign one, so ids cannot be probed. trueOwnerOf cannot answer for it (it reads a tenant
+    // relation, and this has none). An update cannot move it to another page either.
+    await assertOwnsVersion(id, eff, data);
+  }
   if (uid === PAGE_TEMPLATE_UID && id) {
     // trueOwnerOf can't answer for this uid — its internal endpoint reads a
     // tenant RELATION and page-template scopes by a plain tenantKey string,
@@ -2382,7 +2764,11 @@ function tenantStamp(uid: string, eff: Tenant | null): Record<string, any> {
   // workspace's key. An unscoped super admin (eff === null, returned above)
   // keeps whatever the client sent, which is what lets them save a
   // key-less template shared with every workspace.
-  if (uid === PAGE_TEMPLATE_UID) return { tenantKey: eff.key };
+  // A page's saved versions are stamped the same way, for the same reason: what the Builder and the agent send is not trusted, and a
+  // version made now without its workspace's key would be nobody's (versionIsMine).
+  // A field policy is the same: what a member sends is not trusted to say whose it is, or a workspace's administrator could write a row
+  // for another's people. The operator's (above) is kept as sent: a row with no key is the platform's, and one with a key is that workspace's.
+  if (uid === PAGE_TEMPLATE_UID || uid === PAGE_VERSION_UID || uid === FIELD_POLICY_UID) return { tenantKey: eff.key };
   if (uid.startsWith("wp:")) return WP_SCOPED.has(uid) ? { tenant: eff.key } : {};
   // review.review and release.release both carry a real `tenant` relation
   // (manyToOne -> api::tenant.tenant) in their own schema.json, same shape
@@ -2442,7 +2828,21 @@ async function currentUser(): Promise<CurrentUser | null> {
     return controlUser(cs);
   }
   const me = await (await activeAdapter()).auth.me();
-  if (!me || me.isSuperAdmin) return me;
+  if (!me) return me;
+  if (me.isSuperAdmin) {
+    // the engine's own super admin (the scheduler, an operator) acts with no workspace and is never turned away here. One who is also on
+    // the roster of a workspace whose people webx-control keeps is, signed in this way, no more its administrator than anyone else is
+    // (D22, as for adding people): the engine's role is not what makes one there, a session webx-control made is. So every question about
+    // administrators (billing, the agent's settings, who sees every job) answers them as it answers an engine Editor there, and yes
+    // through a session of webx-control's. A way of asking only: where it cannot be found out they stay as they were
+    if (identityWiring() && me.email) {
+      try {
+        const eff = (await refreshTenantCache()).byEmail.get(me.email.toLowerCase());
+        if (eff && (await mayBeSwitched(eff.key))) me.manages = false;
+      } catch { /* as they were */ }
+    }
+    return me;
+  }
   // C4 step 7 review: only the engine's own super admin (the scheduler, an operator) acts with no workspace. Anyone else on no roster
   // used to be taken for one: a member who deleted their workspace's row through the generic route, or someone taken off a roster
   // while their session lived, then acted on every workspace
@@ -2880,7 +3280,12 @@ export type AgentTenantSettings = {
   background?: boolean; schedules?: boolean;
 };
 
-export async function getAgentPolicy(tenantKey: string): Promise<AgentTenantSettings> {
+/** What the settings screen is given: the workspace's settings, as any member may read them (what the agent may do for them is theirs
+ * to know), and whether this person may change them, which is what the screen goes by to offer the form: the very checks a save
+ * makes, answered by assertWorkspaceAdministrator. Left out when they cannot be made (the screen offers, and the save decides). */
+export type AgentPolicyView = AgentTenantSettings & Partial<AdministratorAccess>;
+
+export async function getAgentPolicy(tenantKey: string): Promise<AgentPolicyView> {
   const caller = await requireUser();
   const eff = await resolveEffectiveTenant(caller.email);
   assertCanActOnTenant(eff, tenantKey);
@@ -2893,28 +3298,22 @@ export async function getAgentPolicy(tenantKey: string): Promise<AgentTenantSett
     contentTypes: Array.isArray(a.contentTypes) ? a.contentTypes : undefined,
     model: a.model || undefined, local: Boolean(a.local),
     background: Boolean(a.background), schedules: Boolean(a.schedules),
+    ...(await administratorAccessIfKnown(caller, eff, tenantKey, "change the agent's settings")),
   };
 }
 
 export async function saveAgentPolicy(tenantKey: string, input: AgentTenantSettings): Promise<void> {
-  await assertControlManager("change the assistant's policy");
   assertNotActing("change the agent's settings");
   const caller = await requireUser();
   const eff = await resolveEffectiveTenant(caller.email);
   assertCanActOnTenant(eff, tenantKey);
-  // Only a genuine workspace admin (not someone acting under a custom role
-  // within this same workspace) may change the agent's own autonomy — an
-  // editor shouldn't be able to grant themselves more reach than their role
-  // permits everywhere else in this file. Scoped-down sibling of
-  // requireUnscoped's "who may" reasoning for API tokens: workspace-local
-  // here rather than instance-wide, since this setting genuinely is.
-  if (eff && (eff.customRoleAssignments || {})[(caller.email || "").toLowerCase()]) {
-    throw new CmsError("Only a workspace administrator can change the agent's autonomy level.", 403);
-  }
+  // The agent's autonomy is a workspace administrator's to set, in every workspace (assertWorkspaceAdministrator: one definition of
+  // an administrator, the one adding a person asks): an editor under a custom role, or the lowest role (an Author), must not be able
+  // to give the agent more reach than their own role has everywhere else in this file. Where webx-control keeps the workspace's
+  // people, only its administrator signed in through it (C4 step 7 review, D22).
+  await assertWorkspaceAdministrator(caller, eff, tenantKey, "change the agent's settings");
   const target = await resolveTenantByKey(tenantKey);
   if (!target) throw new CmsError("Unknown workspace", 404);
-  // C4 step 7 review: where webx-control keeps the workspace's people, only its administrator signed in through it (D22)
-  if (await switchedMode(tenantKey)) await managerOf(tenantKey, "change the assistant's policy");
   if (!isAgentLevel(input.level)) throw new CmsError("Invalid autonomy level", 400);
   const features = {
     ...(target.features || {}),
@@ -3165,9 +3564,10 @@ export async function recordAgentRunUsage(user: CurrentUser, runId: string, toke
 // route like agent threads). Workers change them only through strapi-cms's
 // lease endpoints (lib/agent/jobs/store.server.ts). People create and read
 // them here, and cancel/pause/resume/answer through the same compare-and-set
-// endpoint. A job's owner and the workspace's administrators (members without
-// a custom role, the same rule saveAgentPolicy uses) can see and control it,
-// so an admin can stop a departed colleague's job; anyone else gets a 404.
+// endpoint. A job's owner and the workspace's administrators (isWorkspaceAdmin:
+// the one rule adding a person, billing and the agent's settings ask too) can
+// see and control it, so an admin can stop a departed colleague's job; anyone
+// else, an Author included, keeps their own and gets a 404 for the rest.
 
 function jobPolicyOf(p: AgentPolicy): JobPolicy {
   return { level: p.level, tools: p.tools, contentTypes: p.contentTypes, model: p.model, dialect: p.dialect, engine: p.engine, tenantKey: p.tenantKey };
@@ -3180,9 +3580,11 @@ function agentJobView(row: any): any {
   return rest;
 }
 
-/** Who sees every job and schedule of the workspace: webx-control's word for a person whose workspace it keeps (D22), else everyone
- * without a custom role, as before. */
-const isWorkspaceAdmin = (eff: Tenant, user: CurrentUser) => user.manages ?? !(eff.customRoleAssignments || {})[(user.email || "").toLowerCase()];
+/** Who sees and controls every job and schedule of the workspace: its administrators, by the one rule (signOnRules.mayChangeSignOnRules:
+ * webx-control's word for a person whose workspace it keeps (D22), else a member with no custom role who is at least an Editor, or an
+ * operator). Everyone else has their own and no one else's. A background job's own session is never one, whoever started it (as it is
+ * never one for the plan or the agent's settings). Until 2026-12-15 this was every member without a custom role. */
+const isWorkspaceAdmin = (eff: Tenant, user: CurrentUser) => !actingSession() && mayChangeSignOnRules(user, eff);
 
 async function loadJobForCaller(id: string, user: CurrentUser): Promise<any> {
   const eff = await resolveEffectiveTenant(user.email);
@@ -3220,16 +3622,20 @@ async function jobPreconditions(user: CurrentUser): Promise<{ eff: Tenant; polic
   return { eff, policy, limits };
 }
 
-/** The panel's status check: the caller's agent policy, and whether this workspace runs background jobs. */
-export async function resolveAgentStatus(user: CurrentUser): Promise<AgentPolicy & { background: boolean; schedules: boolean }> {
+/** The panel's status check: the caller's agent policy, whether this workspace runs background jobs, and whether this person is one
+ * of its administrators (`admin`: what the screens go by to leave out a link to what only they may change, the agent's settings and
+ * the plan; the server decides again at every action). Any member may ask it. */
+export async function resolveAgentStatus(user: CurrentUser): Promise<AgentPolicy & { background: boolean; schedules: boolean; admin: boolean }> {
   const policy = await resolveAgentPolicy(user);
-  const eff = policy.level === "off" ? null : await resolveEffectiveTenant(user.email);
+  const workspace = await resolveEffectiveTenant(user.email);
+  const eff = policy.level === "off" ? null : workspace;
   const limits = eff ? planLimit(eff.plan) : null;
   const agent = eff?.features?.agent;
   return {
     ...policy,
     background: Boolean(agent?.background && limits?.agentConcurrentJobs),
     schedules: Boolean(agent?.background && agent?.schedules && limits?.agentSchedules),
+    admin: mayChangeSignOnRules(user, workspace),
   };
 }
 
@@ -3981,10 +4387,55 @@ function assertEntryRef(uid: unknown, id: unknown): void {
   engineId(id);
 }
 
+/** Whether a content type is workspace content: what an editor's entry screen works on, and the only kind of row the engine itself keeps
+ * to one workspace for an editor (the SCOPED sets above, and the site's datasets, which Strapi scopes as well). The workspace's own
+ * registry, the search embeddings, page templates, the agent's threads, custom roles and credentials are not: an Editor's engine role
+ * reaches them, whichever workspace they belong to, so a route that reads an entry by the id its caller sent must ask this before it
+ * reads (governed.get refuses some of them, such as another workspace's registry row, and leaves others to the engine, such as the
+ * search embeddings). The AI translate route read them across workspaces, and sent the text to the provider, until 15 Dec 2026
+ * (tests/ai-translate-scope.test.ts). */
+export function isWorkspaceContentType(uid: unknown): boolean {
+  return typeof uid === "string" && (SCOPED.has(uid) || WP_SCOPED.has(uid) || uid === DATASET_UID);
+}
+
+/** Whether a content type is one of Studio's own records and no content: the bookkeeping types that are not a workspace's content (the
+ * workspace registry, field policies, the audit trail, custom roles, releases, reviews, page versions and templates, the agent's own
+ * records), the records of how people sign in, and the rows Studio keeps for itself (the search index, the payment ledger, the A/B
+ * counters). The WebX Agent's tools take a content type from a model and refuse these (lib/agent/tools.ts, assertContentTypeAllowed):
+ * governed.* scopes or refuses each of them as well, but the agent has no use for them, and the calls of its own that write a version or
+ * a review do not take their type from a model's words. A menu item and a cookie choice are bookkeeping too and are a workspace's
+ * content, so they are not in this. */
+export function isStudioRecordType(uid: unknown): boolean {
+  return typeof uid === "string" && !isWorkspaceContentType(uid) && (BOOKKEEPING_UIDS.has(uid) || SYSTEM_RECORD_UIDS.has(uid) || SIGN_IN_RECORD_UIDS.has(uid));
+}
+
 export const governed = {
   schema: { listContentTypes: async () => (await activeAdapter()).schema.listContentTypes() },
   auth: {
     me: async () => currentUser(),
+    /** What the Users and Roles screens may offer this person in a workspace: whether they may add and remove people there (and, where
+     * webx-control keeps the people, change a person's role), and whether they may change a custom role, which is the same people's.
+     * Answered by the checks those actions make themselves, so no button is offered that would only answer 403. A workspace
+     * webx-control keeps is managed from a session webx-control made, whatever the person's role: when that is all that is missing,
+     * `why` says "sign-in", and the screen tells them to sign in that way rather than that their role is too low. */
+    async access(tenantKey: string): Promise<{ people: boolean; roles: boolean; why?: "sign-in" }> {
+      const caller = await requireUser();
+      const eff = await resolveEffectiveTenant(caller.email);
+      assertCanActOnTenant(eff, tenantKey);
+      if (!(await resolveTenantByKey(tenantKey))) throw new CmsError("Unknown workspace", 404);
+      let ownSignIn = false;
+      const people = await lets(async () => {
+        assertNotActing("manage users");
+        if (await switchedMode(tenantKey)) {
+          ownSignIn = !(await controlSessionOrRefuse());
+          await managerOf(tenantKey, "manage people");
+          return;
+        }
+        await assertControlManager("manage people");
+        assertAdministrator(caller, eff, "manage people");
+      });
+      return !people && ownSignIn ? { people, roles: people, why: "sign-in" } : { people, roles: people };
+    },
     // listRoles/listUsers/create all take the target WORKSPACE explicitly —
     // resolving engine from that tenant, not from this session's own login,
     // so switching the workspace selector to e.g. a WordPress tenant while
@@ -4037,8 +4488,8 @@ export const governed = {
       }
       const mode = await switchedMode(tenantKey);
       if (mode) return addControlMember(target, mode, input, caller);
-      // E2: once the workspace has chosen how people sign in, adding people is its administrators' (see assertAdminWhereSignOnChosen)
-      assertAdminWhereSignOnChosen(caller, eff, target, "add people");
+      // E2: in every workspace adding people is its administrators' (a workspace webx-control keeps asks the same in addControlMember)
+      assertAdministrator(caller, eff, "add people");
       // E2: while single sign-on is required an account made with a password is one nobody can use: the password is refused, and the
       // provider's sign-in cannot take over an account that exists (it would make a second one for the same address). So people join
       // by signing in with the provider, and are not added here
@@ -4140,8 +4591,8 @@ export const governed = {
         return { removed: true, accountDeleted };
       }
 
-      // E2: once the workspace has chosen how people sign in, removing people is its administrators' (see assertAdminWhereSignOnChosen)
-      assertAdminWhereSignOnChosen(caller, eff, target, "remove people");
+      // E2: in every workspace removing people is its administrators' (above, a workspace webx-control keeps asks the same of the session)
+      assertAdministrator(caller, eff, "remove people");
 
       // Revoking workspace membership is the primary, always-happens effect
       // — this is what actually controls whether they can reach this
@@ -4229,8 +4680,20 @@ export const governed = {
     // types meant every workspace's rows on the scheduler's credential)
     const user = await requireUser();
     const eff = await resolveEffectiveTenant(user.email);
+    assertOperatorForSystemRecord(uid, eff);
     const crp = await resolveCustomRolePermissions(user, eff, uid);
     if (crp && !crp.view) throw new CmsError("Your role does not permit viewing this content", 403);
+    // the A/B counters name a page and no workspace: read for one page the caller can read (see AB_EVENT_UID)
+    if (uid === AB_EVENT_UID && eff) await assertCanReadAbCounts(query?.filter);
+    // the page a list of versions is of, when the caller can read it: asked here, as the caller, and not inside withContentAdapter's
+    // callback below, where a bookkeeping type's calls run on the scheduler's credential, which reads every page of every workspace
+    const versionsPage = uid === PAGE_VERSION_UID && eff && !heldByControl(uid) ? pinnedPage(query?.filter) : null;
+    const readsVersionsPage = versionsPage ? await canReadPage(versionsPage.contentType, versionsPage.documentRef) : false;
+    // A workspace's people read the policies that hold them: its own rows and the platform's, whatever filter they send (a row of
+    // another workspace is not among the rows asked of). Answered from the one read of the table that applying them uses
+    // (getFieldPolicies), so what a screen shows as locked is what a write is held to; a change made here is seen at once.
+    // Unscoped (eff null: an operator) reads every row, as for the other bookkeeping types.
+    if (uid === FIELD_POLICY_UID && eff) return queryRows(await getFieldPolicies(eff, true), query) as EntryList<T>;
     return withContentAdapter(uid, async (cms) => {
       if (WP_SCOPED.has(uid)) {
         // No "eff -> pass through unfiltered" fallthrough — found live: a
@@ -4304,6 +4767,35 @@ export const governed = {
         const filter = withTenantFilter(query?.filter, "tenantKey", "eq", eff.key);
         return cms.entries.list<T>(uid, { ...query, filter });
       }
+      if (uid === PAGE_VERSION_UID && eff) {
+        // A page's saved versions (whole pages, as an editor saw them) carry their workspace's key as a plain string: the schema has no
+        // tenant relation, the engine's own hook does not look at it, and they are read on the scheduler's credential (BOOKKEEPING_UIDS),
+        // which sees every workspace's. Unfiltered, any member of any workspace, an Author included, listed all of them (found in the
+        // AI translate check, 15 Dec 2026). What is matched is the key, whole (see versionIsMine for a row from before there was one).
+        // Unscoped (eff null) sees everything, as for the other bookkeeping types.
+        const filter = withTenantFilter(query?.filter, "tenantKey", "eq", eff.key);
+        const own = await cms.entries.list<any>(uid, { ...query, filter });
+        // The History panel of a page asks for that page's versions, and a version from before the key is the page's workspace's: those
+        // are added for a page the caller can read (readsVersionsPage), and the engine is asked for none but the old ones (made before
+        // there were keys).
+        if (!readsVersionsPage) return own as EntryList<T>;
+        const old = await cms.entries.list<any>(uid, {
+          filter: [...(query?.filter || []).filter((f) => f.field !== "tenantKey" && f.field !== "createdAt"), { field: "createdAt", op: "lte", value: new Date(VERSIONS_KEYED_FROM).toISOString() }],
+          sort: "createdAt:DESC", pageSize: 100,
+        });
+        const before = old.data.filter((r: any) => !r.tenantKey && Date.parse(String(r.createdAt || "")) < VERSIONS_KEYED_FROM);
+        if (!before.length) return own as EntryList<T>;
+        // the caller's page of the two together, in the order they asked for
+        const page1 = Math.max(1, query?.page ?? 1), size = Math.max(1, query?.pageSize ?? 25), need = page1 * size;
+        if (need > DEEPEST) throw new CmsError(`This list can be paged only ${DEEPEST} rows deep: narrow it`, 400);
+        const sort = query?.sort || "createdAt:DESC";
+        const [field, dir = "asc"] = sort.split(":");
+        const sign = dir.toLowerCase() === "desc" ? -1 : 1;
+        const { rows } = await firstRows<any>((q) => cms.entries.list<any>(uid, q), { ...query, filter, sort }, need);
+        const all = [...rows, ...before].sort((a, b) => sign * compare(field, a, b));
+        const total = own.total + before.length;
+        return { data: all.slice((page1 - 1) * size, page1 * size), total, pageCount: Math.ceil(total / size) } as EntryList<T>;
+      }
       if (uid === PAGE_TEMPLATE_UID) {
         // Same "own or shared" semantics VisualBuilder.tsx's own client-side
         // .filter() already applies for display — ported server-side here so
@@ -4362,11 +4854,12 @@ export const governed = {
     // the withContentAdapter callback receives.
     const user = await requireUser(); // someone (C4 step 7 review, as in list)
     const eff = await resolveEffectiveTenant(user.email);
+    assertOperatorForSystemRecord(uid, eff);
     const crp = await resolveCustomRolePermissions(user, eff, uid);
     // Checked before the fetch below — a denied caller shouldn't pay for
     // (or receive the response of) a read they're not allowed to make.
     if (crp && !crp.view) throw new CmsError("Your role does not permit viewing this content", 403);
-    return withContentAdapter(uid, async (cms) => {
+    const found = await withContentAdapter(uid, async (cms) => {
       let result: any;
       try {
         result = await cms.entries.get<T>(uid, id, opts);
@@ -4415,14 +4908,25 @@ export const governed = {
       if (uid === AUDIT_UID && result && eff && result.tenantKey && result.tenantKey !== eff.key) {
         throw new CmsError("Cross-tenant operation not permitted", 403);
       }
+      if (uid === AB_EVENT_UID && result && eff) await assertCanReadLanding(result.documentRef); // through the page it counts, as in governed.list
       if (uid === PAGE_TEMPLATE_UID && result && eff && result.tenantKey && result.tenantKey !== eff.key) {
         throw new CmsError("Cross-tenant operation not permitted", 403); // blank tenantKey = shared, always readable
+      }
+      // a policy is read by the workspace it is for and by every workspace when it names none (the platform's), as in the list
+      if (uid === FIELD_POLICY_UID && result && eff && !fieldPolicyIsFor(result, eff.key)) {
+        throw new CmsError("Cross-tenant operation not permitted", 403);
       }
       if (uid === TENANT_UID && result && eff && result.key !== eff.key) {
         throw new CmsError("Cross-tenant operation not permitted", 403);
       }
       return result;
     });
+    // A page version is the caller's workspace's by its key, or for one from before the key by the page it names (versionIsMine): asked
+    // here, as the caller, and not above, where a bookkeeping type's calls run on the scheduler's credential, which reads every page.
+    if (uid === PAGE_VERSION_UID && found && eff && !(await versionIsMine(found as Record<string, any>, eff))) {
+      throw new CmsError("Cross-tenant operation not permitted", 403);
+    }
+    return found;
   },
   /** A file attached to a submission the control plane holds (a complaint's attachment, an application's résumé), for an editor who
    * may see that form in that workspace. Served as a download, never inline. */
@@ -4462,15 +4966,24 @@ export const governed = {
     if (crp && !crp.embedCode && PAGE_LIKE_UIDS.has(uid) && hasEmbedBlock(data)) {
       throw new CmsError("Your role does not permit adding custom code blocks", 403);
     }
-    let d = await stripPolicyFields(user, uid, data);
+    let d = await stripPolicyFields(user, uid, data, eff);
     d = stripCustomRoleFields(crp, d);
     d = { ...d, ...tenantStamp(uid, eff) };
+    if (uid === RELEASE_UID) {
+      d = canonicalReleaseTime(d);
+      await assertReleaseItemsReadable(null, d);
+    }
+    if (uid === REVIEW_UID) await assertReviewTargetReadable(null, d);
     // a release scheduled on a Rust workspace publishes as the person who scheduled it, which they vouch for with the release's own id
     // (vouchForRelease): so it is made first, and scheduled after
     if (uid === RELEASE_UID && eff?.engine === "rust" && d.state === "scheduled") {
       throw new CmsError("Save the release first, then schedule it: a scheduled release publishes as the person who scheduled it.", 400);
     }
     const result: any = await withContentAdapter(uid, (cms) => cms.entries.create<any>(uid, d));
+    if (uid === FIELD_POLICY_UID) {
+      invalidateFieldPolicyCache();
+      await assertPolicyKeyKept(result, d);
+    }
     await writeAudit("create", uid, result?.documentId ?? result?.id ?? null, user, eff?.key ?? null);
     if (uid === TENANT_UID && d.engine === "wordpress" && result?.key) {
       await ensureWordpressTenantTerm(result.key);
@@ -4489,7 +5002,7 @@ export const governed = {
       if (eff && held.tenantKey !== eff.key) throw new CmsError("Cross-tenant operation not permitted", 403);
       const perm = await resolveCustomRolePermissions(user, eff, uid);
       if (perm && !perm.update) throw new CmsError("Your role does not permit updating this content", 403);
-      let patch = await stripPolicyFields(user, uid, data);
+      let patch = await stripPolicyFields(user, uid, data, eff);
       patch = editableFormFields(stripCustomRoleFields(perm, patch));
       const changed: any = await controlReadAdapter()!.entries.update<any>(uid, id, patch);
       await writeAudit("update", uid, id, user, eff?.key ?? null);
@@ -4503,15 +5016,21 @@ export const governed = {
     if (crp && !crp.embedCode && PAGE_LIKE_UIDS.has(uid) && hasEmbedBlock(data)) {
       throw new CmsError("Your role does not permit adding custom code blocks", 403);
     }
-    let d = await stripPolicyFields(user, uid, data);
+    let d = await stripPolicyFields(user, uid, data, eff);
     d = stripCustomRoleFields(crp, d);
     d = { ...d, ...tenantStamp(uid, eff) };
+    if (uid === RELEASE_UID) {
+      d = canonicalReleaseTime(d);
+      await assertReleaseItemsReadable(id, d);
+    }
+    if (uid === REVIEW_UID) await assertReviewTargetReadable(id, d);
     const result = await withContentAdapter(uid, async (cms) => {
       await tenantGuard(uid, id, eff, cms);
       // before the release changes, so that a refusal leaves it as it was (see vouchForRelease)
       if (uid === RELEASE_UID && eff?.engine === "rust") await vouchForRelease(id, d, eff, cms);
       return cms.entries.update<T>(uid, id, d, opts);
     });
+    if (uid === FIELD_POLICY_UID) invalidateFieldPolicyCache();
     await writeAudit("update", uid, id, user, eff?.key ?? null);
     return result;
   },
@@ -4538,12 +5057,13 @@ export const governed = {
       await tenantGuard(uid, id, eff, cms);
       await cms.entries.remove(uid, id, opts);
     });
+    if (uid === FIELD_POLICY_UID) invalidateFieldPolicyCache();
     if (uid === RELEASE_UID && eff?.engine === "rust") await withdrawReleaseGrant(eff.key, id);
     await writeAudit("delete", uid, id, user, eff?.key ?? null);
   },
   async publish(uid: string, id: string, opts?: { locale?: string }): Promise<void> {
     assertEntryRef(uid, id);
-    assertNotSignInRecord(uid);
+    assertNotSystemRecord(uid);
     await assertControlReachable(uid);
     await assertControlContentWrite(uid, "publish");
     assertNotActing("publish content");
@@ -4552,7 +5072,7 @@ export const governed = {
   },
   async unpublish(uid: string, id: string, opts?: { locale?: string }): Promise<void> {
     assertEntryRef(uid, id);
-    assertNotSignInRecord(uid);
+    assertNotSystemRecord(uid);
     await assertControlReachable(uid);
     await assertControlContentWrite(uid, "unpublish");
     assertNotActing("unpublish content");
@@ -4593,12 +5113,16 @@ export const governed = {
 // the scheduler token being briefly unavailable) — blocking every publish
 // because a status check itself failed would be a far worse regression than
 // the bypass this closes.
-async function assertReviewApprovedIfEngaged(uid: string, id: string, tenantKey: string | null = null): Promise<void> {
+async function assertReviewApprovedIfEngaged(uid: string, id: string, eff: Tenant | null = null): Promise<void> {
   try {
     const filter: NonNullable<EntryQuery["filter"]> = [{ field: "documentRef", op: "eq", value: id }, { field: "contentType", op: "eq", value: uid }];
-    // A review the control plane holds names its workspace, and an entry id can repeat across workspaces (WordPress post ids),
-    // so the review that gates a publish is the publisher's own.
-    if (tenantKey && heldByControl(REVIEW_UID)) filter.push({ field: "tenantKey", op: "eq", value: tenantKey });
+    // The review that gates a publish is the publisher's own workspace's, whichever store holds it (the control plane's rows name their
+    // workspace by its key, Strapi's by a relation). An entry id can repeat across workspaces (WordPress post ids), and a review that
+    // another workspace filed on an entry that is not theirs (reviews could name any entry until 15 Dec 2026) gates nothing here: it
+    // used to stop this workspace publishing the entry, with a review its editors could neither see nor clear (F4 of the independent
+    // read of 2dbbf79..9426cf7). A review that belongs to no workspace gates none either. Someone on no workspace (an operator) is
+    // held back by any: they see every workspace's reviews and may clear them.
+    if (eff) filter.push(heldByControl(REVIEW_UID) ? { field: "tenantKey", op: "eq", value: eff.key } : { field: "tenant.id", op: "eq", value: eff.id ?? -1 });
     const { data } = await strapiBookkeeping(() =>
       bookkeepingAdapter(REVIEW_UID).entries.list<any>(REVIEW_UID, { pageSize: 1, sort: "updatedAt:DESC", filter })
     );
@@ -4620,16 +5144,17 @@ async function assertReviewApprovedIfEngaged(uid: string, id: string, tenantKey:
 // one release can mix engines regardless of which one this session (if any)
 // is authenticated against — see adapterFor above.
 async function doPublish(uid: string, id: string, actor: CurrentUser, opts?: { locale?: string }, adapter?: CmsAdapter, onBehalfOf?: Tenant | null, via?: { actor: string; targetRef: string }): Promise<void> {
-  // E2: the records of how people sign in are no content, whoever publishes (a scheduled release names its items as it likes)
-  assertNotSignInRecord(uid);
-  // A scheduled release publishes as the scheduler, who is in no workspace: the workspace that made the release stands in for it,
-  // so the same checks run as for that workspace's own editor (an item that is another workspace's is refused) and the audit
-  // row is the workspace's own. On a Rust workspace it publishes as the person who scheduled it instead (releasePublisher), and
-  // `via` says in the audit row that a release did it.
+  // E2: the records of how people sign in, and the rows Studio keeps for itself, are no content, whoever publishes (a scheduled release names its items as it likes)
+  assertNotSystemRecord(uid);
+  // A scheduled release publishes as the scheduler, who is in no workspace: the workspace that made the release stands in for it
+  // (processDueReleases finds it for a release the control plane holds and for one Strapi holds alike), so the same checks run as for
+  // that workspace's own editor (an item that is another workspace's is refused) and the audit row is the workspace's own. On a Rust
+  // workspace it publishes as the person who scheduled it instead (releasePublisher), and `via` says in the audit row that a release
+  // did it.
   const eff = onBehalfOf ?? await resolveEffectiveTenant(actor.email);
   const crp = await resolveCustomRolePermissions(actor, eff, uid);
   if (crp && !crp.publish) throw new CmsError("Your role does not permit publishing this content", 403);
-  await assertReviewApprovedIfEngaged(uid, id, eff?.key ?? null);
+  await assertReviewApprovedIfEngaged(uid, id, eff);
   await assertOwnsMenuItem(uid, id, eff);
   const run = async (ad: CmsAdapter) => { await tenantGuard(uid, id, eff, ad); await ad.publish.publish(uid, id, opts); };
   // Mirrors withContentAdapter's own routing (see that function's header
@@ -4788,6 +5313,9 @@ async function releasePublisher(owner: Tenant, rel: any): Promise<ReleasePublish
   return { person, adapter };
 }
 
+/** The most due releases one tick takes up, the oldest first: more than any workspace has fall due at once, so it is met only after a
+ * long stop, and the rest then follow at the next ticks, none left behind. */
+export const RELEASES_PER_TICK = 500;
 /** Publish every release whose scheduledAt has passed — engine-agnostic: each
  * item is published against whichever adapter its own contentType uid
  * belongs to (adapterFor), so a single release can mix Strapi and WordPress
@@ -4813,21 +5341,44 @@ export async function processDueReleases(): Promise<{ processed: number; failed:
     const now = Date.now();
     // wherever the releases are held: the control plane once it has them, Strapi until then
     const store = bookkeepingAdapter(RELEASE_UID);
-    const { data: due } = await store.entries.list<any>(RELEASE_UID, {
-      filter: [{ field: "state", op: "eq", value: "scheduled" }],
-      pageSize: 50,
-    });
+    // The releases that are due, the oldest first, page after page, up to what one tick takes (the rest follow at the next, oldest first
+    // again). It used to read the first 50 that were scheduled, due or not, in no order: 50 releases dated far ahead, which anyone who
+    // writes releases can file, filled that page, and no other workspace's due release was ever reached (F2 of the independent read of
+    // 2dbbf79..9426cf7). All of them are read before the first is published, since publishing moves a release out of what is asked for.
+    // Strapi compares a time as a time, the control plane as text, which is the time's order for the form every write is kept in
+    // (canonicalReleaseTime); the check on each row below stays exact.
+    const { rows: due } = await firstRows<any>((q) => store.entries.list<any>(RELEASE_UID, q), {
+      filter: [{ field: "state", op: "eq", value: "scheduled" }, { field: "scheduledAt", op: "lte", value: new Date(now).toISOString() }],
+      sort: "scheduledAt:asc",
+    }, RELEASES_PER_TICK);
     let processed = 0;
     let failed = 0;
-    for (const rel of due || []) {
+    const waiting: string[] = []; // due releases the engine could not be asked about: left as they are, for the next tick
+    for (const rel of due) {
       if (!rel.scheduledAt || new Date(rel.scheduledAt).getTime() > now) continue;
       const items = Array.isArray(rel.items) ? rel.items : [];
       const failedItems: string[] = [];
-      // A release the control plane holds names its workspace: its items publish as that workspace, which refuses an item that
-      // is another's (a release's items are only ever added by an editor, who could name any entry id). A workspace that is gone
-      // publishes nothing.
-      const owner = rel.tenantKey ? await resolveTenantByKey(String(rel.tenantKey)) : null;
       const releaseId = String(rel.documentId ?? rel.id);
+      // Whose a release is decides what its items publish as: the workspace that made it, which refuses an item that is another's
+      // (a release's items are only ever added by someone who writes releases, who could name any entry id) and whose own checks run
+      // as they would for its own editor. A release the control plane holds names its workspace (`tenantKey`); a workspace that is
+      // gone publishes nothing. One Strapi holds has a `tenant` relation that the engine gives back as a bare count, so the engine's
+      // own look-up says whose it is (ownerOfRow). Until 15 Dec 2026 only the first kind had an owner here: a release of Strapi's
+      // published its items as the scheduler, who is in no workspace and is checked by none, so a member of one workspace could
+      // publish another's draft by naming it (found by the independent read of 2dbbf79..9426cf7). One that belongs to no workspace
+      // (a row made before they were stamped, or by an operator, who is on no roster) has nothing to publish as, so it publishes
+      // nothing, and says so.
+      let owner: Tenant | null;
+      let ownerless = "";
+      if (rel.tenantKey) {
+        owner = await resolveTenantByKey(String(rel.tenantKey));
+      } else {
+        let key: string | null;
+        try { key = await ownerOfRow(RELEASE_UID, releaseId); }
+        catch (e: any) { waiting.push(`${releaseId}: ${e?.message || "not asked"}`); continue; } // an engine that does not answer is no reason to fail a release
+        owner = key ? await resolveTenantByKey(key) : null;
+        if (!owner) ownerless = key ? `This release's workspace (${key}) is not in the registry, so nothing in it is published.` : "This release belongs to no workspace, so nothing in it is published: make it again from the workspace it is for.";
+      }
       // A Rust workspace's engine takes a person's or a job's token only, never the scheduler's: its release publishes as the person who
       // scheduled it (releasePublisher). Why it cannot is said for each item, rather than published into Strapi, where a workspace that
       // was moved still has its old copy
@@ -4844,6 +5395,7 @@ export async function processDueReleases(): Promise<{ processed: number; failed:
           // after it, in every workspace, was held back for as long as it stayed scheduled (found in the review of the content route fix)
           const adapter = adapterFor(contentTypeUid(it.contentType));
           if (rel.tenantKey && !owner) throw new Error(`workspace ${rel.tenantKey} not found`);
+          if (ownerless) throw new Error(ownerless);
           if (owner?.engine === "rust") {
             if (!publisher) throw new Error(cannot);
             // the workspace's content goes to its engine as that person; its bookkeeping (menu items) is held where it always was
@@ -4874,6 +5426,11 @@ export async function processDueReleases(): Promise<{ processed: number; failed:
         // done or failed, it is not scheduled any more: what vouched for it goes (a failed one is scheduled again, and vouched for again)
         if (owner?.engine === "rust") await withdrawReleaseGrant(owner.key, releaseId);
       } catch { /* the release row itself failed to update — nothing more this loop can do about it */ }
+    }
+    // A tick that could not do all its work says so (the scheduler's own `curl -f` logs an answer like this), where it used to answer
+    // 200 whatever it left undone: the releases above are tried again at the next tick.
+    if (waiting.length) {
+      throw new CmsError(`${waiting.length} due release(s) could not be checked for whose they are, and stay scheduled for the next tick (${waiting.slice(0, 3).join("; ")}${waiting.length > 3 ? "; and more" : ""})`, 503);
     }
     return { processed, failed };
   });

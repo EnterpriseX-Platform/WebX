@@ -32,6 +32,31 @@ export function engineId(id: unknown): string {
   return String(id);
 }
 
+// The stores that are not Strapi's or WordPress's (the Rust engine's adapter, webx-control's records, audit and queue stores, the sign-in
+// broker, the Keycloak clean-up) are given more kinds of id than ENGINE_ID takes: a workspace's key, a person's e-mail address, the control
+// plane's own ids. They put each into an address with encodeURIComponent, which leaves a lone "." or ".." as it is, and fetch folds either
+// into the path around it ("records/review/.." is "records"). It writes a slash as %2F, which is not a separator to fetch but is one to
+// the Rust engine's and webx-control's routes: both take the rest of the path as one wildcard, decode it and split it on "/" themselves, so
+// "a/b" there is two segments. Only ids Studio made itself reached these stores when this was written, and governed.* refuses a dot
+// already, but a store does not rely on its callers: the independent review of the content route fix (15 Dec 2026) left this open.
+const NOT_ONE_SEGMENT = /[\\/?#%\u0000-\u001f\u007f-\u009f]/;
+
+/** True when `id` is one plain path segment of any shape an ordinary id has: a whole number, or text that is not empty, is not "." or
+ * "..", and holds no slash, backslash, question mark, hash, percent sign or control character (so no "%2e%2e" either). A space, an "@" or a
+ * "+" are fine: an e-mail address, a slug and a UUID all pass. */
+export function isPathSegment(id: unknown): boolean {
+  if (typeof id === "number") return Number.isSafeInteger(id) && id >= 0;
+  if (typeof id !== "string" || id === "" || id === "." || id === ".." || NOT_ONE_SEGMENT.test(id)) return false;
+  try { encodeURIComponent(id); return true; } catch { return false; } // half of a surrogate pair cannot be written as an escape
+}
+
+/** `id` as one percent-encoded path segment, ready to go between two slashes, else a 400. For a valid id it is what
+ * `encodeURIComponent(id)` always gave, so the address a good call goes to does not change. */
+export function pathSegment(id: unknown): string {
+  if (!isPathSegment(id)) throw new CmsError("That is not an id Studio can pass on.", 400);
+  return encodeURIComponent(String(id));
+}
+
 /** The engine's Editor role, found by its name, or null. Never the engine's first role instead: on Strapi that is the Super Admin, which
  * belongs to no workspace, so a public sign-up or a first single sign-on sign-in on an engine whose Editor role was renamed or deleted
  * made the person a Super Admin (found in the independent review of the content route fix, 15 Dec 2026). */

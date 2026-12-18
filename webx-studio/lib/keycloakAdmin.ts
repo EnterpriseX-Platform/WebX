@@ -5,6 +5,7 @@
 // SSO-provisioned account is still enabled in its tenant's realm.
 import "server-only";
 import { KEYCLOAK_URL, KEYCLOAK_ADMIN, KEYCLOAK_ADMIN_PASSWORD } from "./config";
+import { isPathSegment } from "./cms/engineRef";
 
 /** No caching — admin tokens are short-lived (~60s in Keycloak's own
  * defaults) and this only runs once per reconciliation tick (minutes
@@ -41,8 +42,14 @@ const REQUEST_TIMEOUT_MS = 15_000;
  *  - any failed request, any answer that is not a list, a page that adds no new user (the server ignoring `first`), a
  *    realm too large to read within the bound, or no enabled user with an e-mail at all, is an error, never a set.
  * A realm that really has no enabled users therefore leaves the workspace's SSO admins as they are, with an error on
- * the reconcile report for an operator, rather than switching them all off on one empty answer. */
+ * the reconcile report for an operator, rather than switching them all off on one empty answer.
+ *
+ * The realm comes from a workspace's own issuer address (realmFromIssuerUrl), which its administrator writes. It goes into the admin
+ * API's address as one segment: "." or ".." would be folded into the path around it by fetch (encodeURIComponent leaves both as they
+ * are), on the master realm's admin token. So a realm that is not one plain segment is an error before anything is sent, here as well as
+ * where it is read out of the address, because this function does not rely on what calls it. */
 export async function listEnabledKeycloakEmails(adminToken: string, realm: string): Promise<Set<string>> {
+  if (!isPathSegment(realm)) throw new Error(`Keycloak realm ${JSON.stringify(String(realm).slice(0, 64))}: not a realm name that can go into an address, so Keycloak was not asked`);
   const base = `${KEYCLOAK_URL}/admin/realms/${encodeURIComponent(realm)}/users`;
   const emails = new Set<string>();
   const seen = new Set<string>();
@@ -75,9 +82,12 @@ export async function listEnabledKeycloakEmails(adminToken: string, realm: strin
 /** Extracts the realm name from a tenant's own issuerUrl (Keycloak's own URL
  * convention: .../realms/<realm>) — sso.realm exists on the type but was
  * never actually populated by the settings UI (no realm input field), so
- * this is the only reliable source. */
+ * this is the only reliable source. Null too when what stands there is not one
+ * plain segment (".", "..", or with a "?", "#", "%" or "\" in it): the caller
+ * then reports "no realm resolvable" and Keycloak is not asked, not even for
+ * the admin token. */
 export function realmFromIssuerUrl(issuerUrl: string | undefined): string | null {
   if (!issuerUrl) return null;
   const m = issuerUrl.match(/\/realms\/([^/]+)/);
-  return m ? m[1] : null;
+  return m && isPathSegment(m[1]) ? m[1] : null;
 }

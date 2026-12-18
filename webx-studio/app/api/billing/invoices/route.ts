@@ -4,8 +4,12 @@
 // needs, and the tenant is resolved server-side from the caller's own
 // session — the client can never ask for another tenant's invoices by
 // passing a stripeCustomerId itself, because it's never given the chance to.
+// The invoices (what the workspace paid, and links to them) are its
+// administrators' to read, in every workspace: nothing a member's own screens
+// use, so no other member is given them.
 import { NextResponse } from "next/server";
-import { requireUser, resolveEffectiveTenant } from "@/lib/cms/governance";
+import { assertBillingAdministrator, requireUser, resolveEffectiveTenant } from "@/lib/cms/governance";
+import { refusalOf } from "@/lib/cms/route-helpers";
 import { stripe, billingConfigured } from "@/lib/stripe";
 
 export async function GET() {
@@ -14,6 +18,8 @@ export async function GET() {
   if (!billingConfigured()) return NextResponse.json({ invoices: [] });
 
   const eff = await resolveEffectiveTenant(user.email);
+  const refused = await refusalOf(() => assertBillingAdministrator(user, eff, "see the invoices"));
+  if (refused) return refused;
   if (!eff?.stripeCustomerId) return NextResponse.json({ invoices: [] });
 
   try {

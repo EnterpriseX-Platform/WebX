@@ -3,7 +3,8 @@
 // data, which this route attaches to the tenant's own Stripe customer and
 // sets as their default for future invoices.
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser, resolveEffectiveTenant } from "@/lib/cms/governance";
+import { assertBillingAdministrator, requireUser, resolveEffectiveTenant } from "@/lib/cms/governance";
+import { refusalOf } from "@/lib/cms/route-helpers";
 import { stripe, billingConfigured } from "@/lib/stripe";
 
 export async function POST(req: NextRequest) {
@@ -17,6 +18,9 @@ export async function POST(req: NextRequest) {
   }
 
   const eff = await resolveEffectiveTenant(user.email);
+  // what a workspace pays for is its administrators' to change, in every workspace: not any member's
+  const refused = await refusalOf(() => assertBillingAdministrator(user, eff, "change the payment method"));
+  if (refused) return refused;
   if (!eff?.stripeCustomerId) return NextResponse.json({ error: "No billing account yet — subscribe to Pro first." }, { status: 400 });
 
   try {

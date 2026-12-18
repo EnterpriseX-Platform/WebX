@@ -12,6 +12,10 @@
     "role": { "type": "string", "required": true },
     "contentType": { "type": "string", "required": true },
     "hidden": { "type": "json" },
-    "readonly": { "type": "json" }
+    "readonly": { "type": "json" },
+    "tenantKey": {
+      "type": "string",
+      "description": "workspace ที่เป็นเจ้าของ policy นี้ — policy ของ workspace ใช้กับคนใน workspace นั้นเท่านั้น และมีแต่คนใน workspace นั้นที่อ่านและแก้ได้. ว่าง = ของแพลตฟอร์ม ใช้กับทุก workspace (ทุกแถวที่ทำไว้ก่อนมีคีย์นี้เป็นแบบนี้) ทุกคนอ่านได้แต่มีแต่ผู้ดูแลแพลตฟอร์มที่แก้ได้. เป็น string ตรง ๆ ไม่ใช่ relation ด้วยเหตุผลเดียวกับ api::page-template.page-template: Studio อ่าน/เขียนผ่าน bookkeeping credential (governance.ts's BOOKKEEPING_UIDS) และ webx-control เก็บ policy ไว้ได้โดยใช้คีย์ของ workspace"
+    }
   }
 }
