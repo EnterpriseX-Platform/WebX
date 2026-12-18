@@ -52,13 +52,13 @@ import { advanceSchedule, controlJob, disableSchedule, dueSchedules, type JobCon
 import { authorizationUntil, runScheduleTick, type Prepared, type TickReport } from "@/lib/agent/jobs/schedules";
 import { nextOccurrence, parseRecurrence, RecurrenceError, type Recurrence } from "@/lib/agent/recurrence";
 import type { AgentJobRow, JobOwner, JobPolicy, OwnerRefusal } from "@/lib/agent/jobs/types";
-import { strapiLogin, strapiRefresh, withServiceToken, sessionEngine, actingSession, withActingSession, type ActingSession } from "../strapi";
+import { strapiLogin, strapiMe, strapiRefresh, withServiceToken, sessionEngine, sessionWorkspace, actingSession, withActingSession, type ActingSession } from "../strapi";
 import { wordpressLogin } from "../wordpress";
 import { schedulerStrapiToken, schedulerWpToken } from "../serviceCredentials";
 import { controlSessionOrRefuse, identity as identityWiring, replaceAccessToken, viaBroker, workspaceMode, type ControlSession } from "../identity";
 import type { Member, WorkspaceSettings } from "../identity-core";
 import { requestPublicSiteRebuild, forceRebuildNow, getPublicSiteBuildStatus } from "../publicSiteBuild";
-import { genTempPassword } from "./genPassword";
+import { genTempPassword, passwordProblem } from "./genPassword";
 import { contentTypeUid, editorRoleOf, engineId, isEngineId, resolveEngineRole } from "./engineRef";
 import { encrypt, decrypt } from "../crypto";
 import { assertIssuerHostIsPublic, issuerIsDiscoveryAddress } from "../oidc";
@@ -74,6 +74,7 @@ import {
   autoCreateOf, autoCreateShown, canRequireSso, lowestRole, MESSAGES as RULE_MESSAGES, mayChangeSignOnRules, planSsoSignIn, proofHolds, proofsOf,
   PROOF_REFRESH_MS, providerChangeBlocked, RULE_ACTIONS, requireSsoInForce, someoneCanStillSignIn, ssoIsUsable, type SignOnRulesView,
 } from "./signOnRules";
+import { reserveRefusal } from "../refusedSignIns";
 import { keycloakAdminToken, listEnabledKeycloakEmails, realmFromIssuerUrl } from "../keycloakAdmin";
 import { dialectOf } from "../blockDialect";
 import { engineActsForControl, engineChecksRole, rustUrl } from "../controlEngines";
@@ -566,26 +567,137 @@ async function strapiBookkeeping<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 // `read`: the list has been read at least once by this process (E2: an empty list that was read is an install with no workspace yet,
-// and one that was never read is not known to be anything)
-let tenantCache: { at: number; byEmail: Map<string, Tenant>; byKey: Map<string, Tenant>; read: boolean } =
-  { at: 0, byEmail: new Map(), byKey: new Map(), read: false };
+// and one that was never read is not known to be anything). `rank`: where each workspace stands in the list as it was read (the oldest
+// first, as the engine reads it), for engineConfirmsPlacement below
+let tenantCache: { at: number; byEmail: Map<string, Tenant>; byKey: Map<string, Tenant>; rank: Map<string, number>; read: boolean } =
+  { at: 0, byEmail: new Map(), byKey: new Map(), rank: new Map(), read: false };
+/** Every workspace record, a page at a time until the engine's own count is reached. A list that stops short would answer "nobody lists
+ * this address" for every roster past the end, so a page that fails, or pages that do not add up to the count, make the read a failed
+ * one (the caller keeps what it had, and the questions that decide an account's fate refuse, 503).
+ *
+ * Oldest first, by the engine's own number, which is how the engine reads the list itself (strapi-cms/src/utils/tenants.ts). An engine that
+ * is asked for no order answers in the order it keeps its rows in, and a database moves a row when it is written: a record written between
+ * two pages then makes one workspace be read twice and another not at all, the pages still adding up to the count; and the workspace that
+ * a person two rosters list lands in (the last of them, tenantCacheFrom) would be the one written last, not the newest. The field policies
+ * are read in the same way (readAllFieldPolicies).
+ *
+ * And put in that order here, whoever answered. Where webx-control keeps the workspaces' records (WEBX_CONTROL_HOLDS=tenant) the list comes
+ * in the order of the number webx-control gave each record, which is its own and not the engine's, whatever order is asked of it (the
+ * `id` of such a row is Strapi's: tenantStore). Taken as it came, a person two rosters list landed in the workspace webx-control made its
+ * record for last, and the engine, which places them in the newest by its own number, in another (independent read, 18 Dec 2026, N2). */
+async function readWorkspaces(): Promise<any[]> {
+  const PAGE_SIZE = 500, MAX_PAGES = 200;
+  const ORDER = "id:asc";
+  const rows: any[] = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const r = await strapiBookkeeping(() => tenantStore().entries.list<any>(TENANT_UID, page === 1 ? { pageSize: PAGE_SIZE, sort: ORDER } : { page, pageSize: PAGE_SIZE, sort: ORDER }));
+    rows.push(...r.data);
+    if (rows.length >= (Number.isFinite(r.total) ? r.total : rows.length)) return inEngineOrder(rows);
+    if (!r.data.length) break;
+  }
+  throw new CmsError("The workspace list was not read to its end.", 502);
+}
+/** The workspace records oldest first by the engine's own number (`id`). A record with no number is one the engine does not know: it goes
+ * first, where it can win nobody from a roster the engine reads. The sort is stable: records with one number stay as they came. */
+const inEngineOrder = (rows: any[]): any[] => [...rows].sort((a, b) => (Number(a?.id) || 0) - (Number(b?.id) || 0));
+/** The copy of the list that `data`, the workspace rows as they were read at `at`, makes. */
+function tenantCacheFrom(data: any[], at: number): typeof tenantCache {
+  const byEmail = new Map<string, Tenant>();
+  const byKey = new Map<string, Tenant>();
+  const rank = new Map<string, number>();
+  data.forEach((t: any, index: number) => {
+    const adminEmails: string[] = t.adminEmails || [];
+    rank.set(t.key, index);
+    const tenant: Tenant = { key: t.key, id: t.id, documentId: t.documentId, name: t.name, brand: t.brand, engine: t.engine || "strapi", adminEmails, plan: t.plan, subscriptionStatus: t.subscriptionStatus, stripeCustomerId: t.stripeCustomerId, stripeSubscriptionId: t.stripeSubscriptionId, stripePriceId: t.stripePriceId, sso: t.sso, customRoleAssignments: t.customRoleAssignments, features: t.features, publicTemplate: t.publicTemplate, serviceAgreement: t.serviceAgreement };
+    byKey.set(t.key, tenant);
+    adminEmails.forEach((e: string) => byEmail.set(String(e).toLowerCase(), tenant));
+  });
+  return { at, byEmail, byKey, rank, read: true };
+}
 async function refreshTenantCache(): Promise<typeof tenantCache> {
-  const now = Date.now();
-  if (now - tenantCache.at > 30_000 || tenantCache.byKey.size === 0) {
+  const began = Date.now();
+  if (began - tenantCache.at > 30_000 || tenantCache.byKey.size === 0) {
     let data: any[];
-    try { ({ data } = await strapiBookkeeping(() => tenantStore().entries.list<any>(TENANT_UID, { pageSize: 500 }))); }
+    try { data = await readWorkspaces(); }
     catch { return tenantCache; }
-    const byEmail = new Map<string, Tenant>();
-    const byKey = new Map<string, Tenant>();
-    data.forEach((t: any) => {
-      const adminEmails: string[] = t.adminEmails || [];
-      const tenant: Tenant = { key: t.key, id: t.id, documentId: t.documentId, name: t.name, brand: t.brand, engine: t.engine || "strapi", adminEmails, plan: t.plan, subscriptionStatus: t.subscriptionStatus, stripeCustomerId: t.stripeCustomerId, stripeSubscriptionId: t.stripeSubscriptionId, stripePriceId: t.stripePriceId, sso: t.sso, customRoleAssignments: t.customRoleAssignments, features: t.features, publicTemplate: t.publicTemplate, serviceAgreement: t.serviceAgreement };
-      byKey.set(t.key, tenant);
-      adminEmails.forEach((e: string) => byEmail.set(String(e).toLowerCase(), tenant));
-    });
-    tenantCache = { at: now, byEmail, byKey, read: true };
+    // what was read replaces the shared copy unless a read that began later has (readWorkspacesNow's rule): a read that is slow to land
+    // would otherwise put the roster as it was before a change back over the one a newer read has taken since
+    if (began >= tenantCache.at) tenantCache = tenantCacheFrom(data, began);
   }
   return tenantCache;
+}
+/** The workspace list as it is now, read for the question being asked and answered from that read alone. refreshTenantCache keeps what it
+ * had when a read fails, and what it had is whatever any request last read, which can have been read before the change this question is
+ * about (another request's read that was under way when this one began lands in the shared copy); a question that decides an account's
+ * fate does not take it. A read that fails is no answer (503, in the caller's words). What was read replaces the shared copy unless
+ * another read that began later has, so that the others see this read's roster too. */
+async function readWorkspacesNow(unavailable: string): Promise<typeof tenantCache> {
+  const began = Date.now();
+  let data: any[];
+  try { data = await readWorkspaces(); }
+  catch { throw new CmsError(unavailable, 503); }
+  const read = tenantCacheFrom(data, began);
+  if (began >= tenantCache.at) {
+    tenantCache = read;
+    engineSaid.clear();
+  }
+  return read;
+}
+
+// ---- the engine's own map of who belongs to whom --------------------------------------------------------------------------------------
+// An engine built before 18 Dec 2026 mapped a person to a workspace from the first 500 workspaces it held and no more, and for an account
+// it could not place it applied no workspace at all (strapi-cms/src/utils/tenants.ts says what it does now). Studio reads the whole list,
+// so a person on the roster of the 501st workspace, or any after it, was that workspace's here and nobody's there: whatever Studio sent
+// the engine on their own session, the engine did not narrow to a workspace. Until the engine is the one that reads to the end, Studio
+// does not take such a person for a workspace's on its own say: it asks the engine where it places them, and goes on only when the
+// engine says the workspace Studio found. An engine that cannot place them (the old one answers none) is as good as no roster: the
+// person is told they belong to no workspace, as they were while Studio read 500 too. Asked only for the workspaces past the first
+// 500, so with fewer than that nothing is asked, ever, where Strapi holds the workspaces' records. Where webx-control does
+// (WEBX_CONTROL_HOLDS=tenant) the rosters Studio reads are a copy of Strapi's, made after Strapi's change and not after one made in the
+// engine's own admin panel, and the engine places people by Strapi's own: so there it is asked about everyone, and a person it places
+// elsewhere, or nowhere, is refused until the copy catches up (independent read, 18 Dec 2026, N2).
+const ENGINE_FIRST_WORKSPACES = 500;
+const ENGINE_SAID_FOR_MS = 15_000;
+const engineSaid = new Map<string, { at: number; key: string | null }>();
+
+/** The workspace the engine places this address in, or null when it places it in none. Throws (503) when it cannot be asked or its
+ * answer is not understood: a person is not let through on a guess. */
+async function engineWorkspaceOf(email: string): Promise<string | null> {
+  const address = String(email).trim().toLowerCase();
+  const hit = engineSaid.get(address);
+  if (hit && Date.now() - hit.at < ENGINE_SAID_FOR_MS) return hit.key;
+  if (!STRAPI_INTERNAL_SECRET) throw new CmsError("The engine cannot be asked where this person belongs: STRAPI_INTERNAL_SECRET is not set.", 503);
+  let r: Response;
+  try {
+    // the question the engine's custom-role gate asks (strapi-cms/src/api/internal): its answer names the workspace its own map holds
+    r = await fetch(
+      STRAPI_URL + "/api/internal/custom-role-permissions?email=" + encodeURIComponent(address) + "&uid=" + encodeURIComponent("api::page.page"),
+      { headers: { "X-Internal-Secret": STRAPI_INTERNAL_SECRET }, cache: "no-store" },
+    );
+  } catch { throw new CmsError("The engine could not be asked where this person belongs.", 503); }
+  if (!r.ok) throw new CmsError(`The engine could not say where this person belongs (HTTP ${r.status}).`, 503);
+  const j: any = await r.json().catch(() => undefined);
+  if (!j || typeof j !== "object" || !("tenantKey" in j)) throw new CmsError("The engine's answer to where this person belongs was not understood.", 503);
+  const key = typeof j.tenantKey === "string" && j.tenantKey ? j.tenantKey : null;
+  if (engineSaid.size > 5000) engineSaid.clear();
+  engineSaid.set(address, { at: Date.now(), key });
+  return key;
+}
+
+/** The workspace a person's roster puts them in (the last roster that lists them), where the engine agrees: for someone whose workspace
+ * is past the first 500 it must say the same (engineWorkspaceOf), and so must it for everyone where webx-control holds the workspaces'
+ * records; anyone else is as the list says. 403 when it does not. */
+async function engineConfirmsPlacement(email: string, placed: Tenant | undefined, cache: typeof tenantCache): Promise<Tenant | null> {
+  if (!placed) return null;
+  if (!heldByControl(TENANT_UID) && (cache.rank.get(placed.key) ?? 0) < ENGINE_FIRST_WORKSPACES) return placed;
+  if ((await engineWorkspaceOf(email)) !== placed.key) {
+    // an answer that disagrees with this process's own is not kept (the one that agrees is, for a short while): the engine's map of who
+    // belongs to whom is kept for thirty seconds and catches up, and the next request asks again, instead of refusing the person for
+    // fifteen seconds more on what was said before it did (independent read of 18 Dec 2026, L1/E7)
+    engineSaid.delete(String(email).trim().toLowerCase());
+    throw new CmsError("This account belongs to no workspace.", 403);
+  }
+  return placed;
 }
 export async function resolveEffectiveTenant(email?: string): Promise<Tenant | null> {
   const acting = actingSession();
@@ -607,8 +719,51 @@ export async function resolveEffectiveTenant(email?: string): Promise<Tenant | n
     return tenant;
   }
   if (!email) return null;
-  const { byEmail } = await refreshTenantCache();
-  return byEmail.get(email.toLowerCase()) || null;
+  const cache = await refreshTenantCache();
+  const placed = await engineConfirmsPlacement(email, cache.byEmail.get(email.toLowerCase()), cache);
+  await assertSessionIsForPlacement(placed);
+  return placed;
+}
+
+// ---- the session a workspace's provider opened is that workspace's -----------------------------------------------------------------------
+// A provider vouches for an address on behalf of one workspace, and the engine account behind the address is the person's in every
+// workspace that lists them, while Studio places them in the last roster that does. So a session workspace A's provider opened, once the
+// person is placed in B (A's administrator removed them and B lists them; an operator listed them on a newer workspace), would go on
+// acting in B, and be renewed there, though B's provider never vouched for them (third independent read, 18 Dec 2026, finding 2). The
+// session carries the workspace (lib/providerSession.ts), and it is held to it here: refused where the person is placed elsewhere, and
+// not renewed (providerSessionEnded). A session no provider opened names no workspace and is held to nothing.
+const SESSION_OTHER_WORKSPACE = "This sign-in was made for another workspace: sign in again.";
+
+/** 401 when the session this request carries was opened by another workspace's provider than the one the person is placed in. Nothing to
+ * decide for a person placed in none (the callers refuse that), nor for a session no provider opened. */
+async function assertSessionIsForPlacement(placed: Tenant | null): Promise<void> {
+  if (!placed) return;
+  const opened = await sessionWorkspace();
+  if (opened && opened !== placed.key) throw new CmsError(SESSION_OTHER_WORKSPACE, 401);
+}
+
+/** For the renewal of a session a workspace's provider opened (app/api/auth/refresh): whether it ends, because the person it is for is not
+ * that workspace's now, by the roster the workspace list gives: listed by another workspace, or by none. The engine's own Super Admin (an
+ * operator) is on no roster and is never ended. Throws when it cannot be decided (the route renews as before: the next request is held to
+ * the same rule and is the one that refuses). */
+export async function providerSessionEnded(token: string, workspace: string): Promise<boolean> {
+  const me = await strapiMe(token);
+  if (!me?.email) return false;
+  if ((me.roles || []).some((r: any) => r?.code === "strapi-super-admin" || r?.name === "Super Admin")) return false;
+  const { byEmail, byKey } = await refreshTenantCache();
+  if (byKey.size === 0) throw new CmsError("The workspace list cannot be read.", 503);
+  return byEmail.get(String(me.email).toLowerCase())?.key !== workspace;
+}
+
+/** For the frame that draws a page: whether the session this request carries was opened by another workspace's provider than the person is
+ * placed in now, so that the frame sends them to sign in again instead of drawing a page whose every question would be refused. */
+export async function sessionIsForAnotherWorkspace(email: string): Promise<boolean> {
+  const opened = await sessionWorkspace();
+  if (!opened) return false;
+  const { byEmail, byKey } = await refreshTenantCache();
+  if (byKey.size === 0) return false;
+  const placed = byEmail.get(String(email).toLowerCase());
+  return Boolean(placed) && placed!.key !== opened;
 }
 
 /** The engine of a workspace in the registry, or null when there is no such workspace. */
@@ -662,6 +817,101 @@ async function resolveTenantByKey(key: string): Promise<Tenant | null> {
 }
 export function invalidateTenantCache(): void {
   tenantCache.at = 0;
+  engineSaid.clear();
+}
+
+/** Whether a workspace other than `key` (any workspace, for an empty `key`) lists this address on its roster. An address is one
+ * workspace's: Strapi gives it one account, and Studio one workspace (`resolveEffectiveTenant`, the last roster that lists it), so
+ * whoever makes an account for an address another workspace lists, or puts it on a second roster, takes it from the first. A member
+ * whose people webx-control keeps is on the roster Strapi holds whether or not they have an engine account (a viewer has none).
+ * Asked rarely (a first sign-in of someone new, a sign-up, an Add), so the list is read afresh each time: a roster that changed a few
+ * seconds ago counts. A list that cannot be read is no answer: this refuses then (503, in the caller's own words), so that no account is
+ * made on a guess. */
+async function listedByAnotherWorkspace(email: string, key: string, unavailable = "The workspace list cannot be read."): Promise<boolean> {
+  const { byKey } = await readWorkspacesNow(unavailable);
+  const address = String(email || "").trim().toLowerCase();
+  for (const t of byKey.values()) {
+    if (t.key !== key && (t.adminEmails || []).some((e) => String(e).trim().toLowerCase() === address)) return true;
+  }
+  return false;
+}
+
+/** Whether a roster lists an address the way Studio reads a roster everywhere (the sign-in's resolver included): the entry, in lower
+ * case, is the address, and spaces around an entry make it another address. That is how a person is told to be a member. Asking who
+ * ELSE lists an address (listedByAnotherWorkspace) reads past the spaces: a looser reading there can only refuse more, and the engine
+ * takes an address with a no-break space after it as another person's, so an entry made of one must not admit anybody. */
+function rosterHas(roster: string[] | undefined, address: string): boolean {
+  return (roster || []).some((e) => String(e).toLowerCase() === address);
+}
+
+/** What public sign-up and Add say of an address that is somebody's already: the same whether a roster lists it or the engine has an
+ * account for it that nobody lists, so that asking says nothing of which. */
+const SIGN_UP_TAKEN = "That e-mail address already belongs to a workspace.";
+const ADD_OTHER_WORKSPACE = "This person is already a member of another workspace: an operator adds them.";
+
+/** The workspace's record read afresh (the 30-second copy is dropped first), or null when the registry has no such workspace. A list
+ * that cannot be read is no answer: this refuses (503, in the caller's words) instead of handing back the copy it had, which a write
+ * made from it would then take for the roster. */
+async function freshTenantByKey(key: string, unavailable: string): Promise<Tenant | null> {
+  return (await readWorkspacesNow(unavailable)).byKey.get(key) ?? null;
+}
+
+// What puts a person on a workspace's roster or takes them off it (a first sign-in, Add, Remove) takes turns per workspace: Strapi has
+// no "append", so each write is the whole list, and two that read it together would drop one of them. People who sign in for the first
+// time at the same moment (an organisation's first morning with single sign-on) are the case that is met.
+const rosterTurns = new Map<string, Promise<unknown>>();
+
+/** Makes `email` listed (with `listed` false: not listed) on the workspace's roster as the roster is now, never as the copy a request
+ * began with: that can be half a minute old, and writing it back would drop whoever was removed, or listed, since. Those in this
+ * process take turns, and each write is read back: an entry that another process's write dropped is written again (three times at
+ * most, then this refuses, 503). Nothing is written from a roster that could not be read. */
+async function settleRoster(key: string, email: string, listed: boolean, unavailable: string): Promise<void> {
+  const turn = (rosterTurns.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    for (let writes = 0; ; writes++) {
+      const current = await freshTenantByKey(key, unavailable);
+      if (!current) throw new CmsError("Unknown workspace", 404);
+      const roster = current.adminEmails || [];
+      if (rosterHas(roster, email) === listed) return;
+      if (writes === 3) throw new CmsError(unavailable, 503);
+      const adminEmails = listed ? [...roster, email] : roster.filter((e) => String(e).toLowerCase() !== email);
+      await tenantStore().entries.update(TENANT_UID, current.documentId ?? current.id, { adminEmails });
+    }
+  });
+  rosterTurns.set(key, turn);
+  try { await turn; } finally { if (rosterTurns.get(key) === turn) rosterTurns.delete(key); }
+}
+function listOnRoster(key: string, email: string, unavailable = "The workspace list cannot be read."): Promise<void> {
+  return settleRoster(key, email, true, unavailable);
+}
+function unlistFromRoster(key: string, email: string, unavailable = "The workspace list cannot be read."): Promise<void> {
+  return settleRoster(key, email, false, unavailable);
+}
+
+/** Bringing a person webx-control keeps into Strapi (a place on the roster, an engine account) is not for an address another workspace
+ * lists, unless this workspace lists it already: Strapi gives an address one account, and Studio one workspace (the last roster that
+ * lists it), so doing it here would take the person from the workspace that has them. Asked before anything is written, by every
+ * route that does it: Add, and a role change for a person made on the spot (webx-control's own sign-in makes members that Strapi has
+ * not heard of). An operator lists such a person (409). */
+async function assertNotAnotherWorkspacesAddress(target: Tenant, email: string, opts: { accountsAsked?: boolean } = {}): Promise<void> {
+  if (rosterHas(target.adminEmails, email)) return;
+  if (await listedByAnotherWorkspace(email, target.key)) {
+    throw new CmsError(ADD_OTHER_WORKSPACE, 409);
+  }
+  // and an account that is the engine's own (an operator's, the scheduler's) is on no roster by design: listing its address here would
+  // narrow it to this workspace. (Only these, not every account no roster lists: a person whose Add or role change stopped half way has
+  // one, and the next try finishes it. Add asks for the others itself, which is what `accountsAsked` says it did.)
+  if (opts.accountsAsked) return;
+  const holder = await withEngineAdapter("strapi", (a) => a.auth.findUserByEmail(email)).catch(() => { throw new CmsError("The account list cannot be read.", 503); });
+  if (holder && holder.roles.some(isEngineSuperRole)) throw new CmsError(ADD_OTHER_WORKSPACE, 409);
+}
+
+/** The questions Add asks of an address this workspace does not list, before it makes anyone: does another workspace list it, and does the
+ * engine hold an account for it that nobody lists. Either is somebody's, and the answer is the same words (sign-up's too: SIGN_UP_TAKEN).
+ * A list or an account list that cannot be read is no answer: 503, so that no account is made on a guess. */
+async function assertAddressIsNobodyElses(address: string, tenantKey: string): Promise<void> {
+  if (await listedByAnotherWorkspace(address, tenantKey)) throw new CmsError(ADD_OTHER_WORKSPACE, 409);
+  const holder = await withEngineAdapter("strapi", (a) => a.auth.findUserByEmail(address)).catch(() => { throw new CmsError("The account list cannot be read.", 503); });
+  if (holder) throw new CmsError(ADD_OTHER_WORKSPACE, 409);
 }
 
 // ---------- Billing (Stripe) ----------
@@ -816,14 +1066,23 @@ export async function selfServeSignup(input: {
   if (!orgName || !key) throw new CmsError("A workspace name is required", 400);
   if (!input.firstname?.trim()) throw new CmsError("Your name is required", 400);
   if (!email || !email.includes("@")) throw new CmsError("A valid email is required", 400);
-  if (!input.password || input.password.length < 8) throw new CmsError("Password must be at least 8 characters", 400);
+  // the engine's own rule for a password, which it applies only once the account exists: asked here, before anything is made for it
+  const weak = passwordProblem(input.password);
+  if (weak) throw new CmsError(weak, 400);
 
   if (await resolveTenantByKey(key)) throw new CmsError("That workspace name is already taken", 409);
+  // an address a workspace lists is that workspace's, with or without an engine account yet, and nothing here proves the address is the
+  // visitor's: the first to ask for an account for it must not be a stranger
+  if (await listedByAnotherWorkspace(email, "", "Signup is temporarily unavailable")) throw new CmsError(SIGN_UP_TAKEN, 409);
 
   const token = await schedulerStrapiToken();
   if (!token) throw new CmsError("Signup is temporarily unavailable", 500);
 
   return withServiceToken(token, async () => {
+    // an address that has an engine account nobody lists is as much somebody's as one a roster lists, and is told alike (nobody can
+    // tell which it was by asking); asked before any record is made, so that nothing is written and taken back
+    const holder = await strapiAdapter.auth.findUserByEmail(email).catch(() => { throw new CmsError("Signup is temporarily unavailable", 503); });
+    if (holder) throw new CmsError(SIGN_UP_TAKEN, 409);
     const roles = await strapiAdapter.auth.listRoles();
     const editorRole = editorRoleOf(roles); // never the engine's first role: that is its Super Admin
     if (!editorRole) throw new CmsError("Signup is temporarily unavailable", 500);
@@ -1481,7 +1740,24 @@ export async function mfaEnforcementStatus(): Promise<{ required: boolean; enrol
 
 /** JIT-provisioning + login orchestration — the callback route's single
  * call once the IdP has confirmed the user's email. */
-export async function ssoLogin(tenantKey: string, rawEmail: string, usedSettings?: string): Promise<{ token: string; refresh: string | null }> {
+export async function ssoLogin(tenantKey: string, rawEmail: string, usedSettings?: string, from?: string): Promise<{ token: string; refresh: string | null }> {
+  // `from` is the address the callback came from. A provider anyone may run vouches for any address, and what this refuses says
+  // something about it: the refusals are counted per address and stop at the number the password sign-in's attempts are held to
+  // (lib/refusedSignIns.ts). The place in the count is taken before anything is asked, so that callbacks that arrive at the same moment
+  // are each held to it (a count made after the answers is one that all of them pass), and is given back unless this was a refusal
+  const place = from ? reserveRefusal(from) : null;
+  if (from && !place) throw new CmsError("sso_unavailable", 429);
+  let refused = false;
+  try {
+    return await ssoLoginOnce(tenantKey, rawEmail, usedSettings);
+  } catch (e) {
+    refused = e instanceof CmsError && e.message === RULE_MESSAGES.unknownUser;
+    throw e;
+  } finally {
+    if (!refused) place?.giveBack();
+  }
+}
+async function ssoLoginOnce(tenantKey: string, rawEmail: string, usedSettings?: string): Promise<{ token: string; refresh: string | null }> {
   const email = rawEmail.trim().toLowerCase();
   const target = await resolveTenantByKey(tenantKey);
   if (!target?.sso?.enabled) throw new CmsError("SSO is not enabled for this workspace", 403);
@@ -1500,9 +1776,21 @@ export async function ssoLogin(tenantKey: string, rawEmail: string, usedSettings
 
     // E2: what the workspace does with someone it does not know (lib/cms/signOnRules.ts). A workspace that never chose is "as before":
     // an Editor is made and put on the roster, exactly as below. Chosen on, the account is made with the lowest role; chosen off, only
-    // someone already on the roster gets in, so a refused person gets no account and no roster entry from this.
-    const onRoster = (target.adminEmails || []).some((e) => e.toLowerCase() === email);
-    const plan = planSsoSignIn(target.sso, { onRoster, hasAccount: Boolean(row) });
+    // someone already on the roster gets in, so a refused person gets no account and no roster entry from this. Whatever was chosen,
+    // someone who has an account, or whose address another workspace lists, is let in only by a workspace that lists them: its provider
+    // is whichever its administrators point it at, so it cannot say who holds an address that is somebody else's, and no account is
+    // anybody's by the name of the workspace that made it. (Whoever has an account is refused without asking the list; only a person
+    // with none is asked about, and the list is read afresh for that.)
+    const onRoster = rosterHas(target.adminEmails, email);
+    // A person two workspaces list lands in the one the registry resolves them to (the last roster that lists them: a session names
+    // no workspace), whichever provider they came through. So this provider signs nobody in to another workspace: it is refused for
+    // a person it would not open this workspace for, and they sign in through the workspace they belong to, or with their password.
+    if (onRoster) {
+      const landsIn = (await refreshTenantCache()).byEmail.get(email);
+      if (landsIn && landsIn.key !== tenantKey) throw new CmsError(RULE_MESSAGES.otherWorkspace, 403);
+    }
+    const listedElsewhere = !onRoster && !row && (await listedByAnotherWorkspace(email, tenantKey, "sso_unavailable"));
+    const plan = planSsoSignIn(target.sso, { onRoster, hasAccount: Boolean(row), listedElsewhere });
     if (!plan.ok) throw new CmsError(RULE_MESSAGES.unknownUser, 403);
 
     if (!row) {
@@ -1516,9 +1804,20 @@ export async function ssoLogin(tenantKey: string, rawEmail: string, usedSettings
       const editorRole = plan.role === "lowest" ? lowestRole(roles) : editorRoleOf(roles);
       if (!editorRole) throw new CmsError("SSO sign-in is temporarily unavailable", 500);
       const tempPassword = genTempPassword();
-      const created = await strapiAdapter.auth.create({
-        email, firstname: email.split("@")[0] || email, lastname: "(SSO)", roleId: editorRole.id, password: tempPassword,
-      });
+      let created: Awaited<ReturnType<typeof strapiAdapter.auth.create>>;
+      try {
+        created = await strapiAdapter.auth.create({
+          email, firstname: email.split("@")[0] || email, lastname: "(SSO)", roleId: editorRole.id, password: tempPassword,
+        });
+      } catch (e) {
+        // an address that has an engine account nobody lists is refused as one another workspace lists is: nobody can tell which it
+        // was by asking. (A person this workspace lists who has a password account is not asked about: this sign-in cannot take that
+        // account over, as it never could.)
+        if (!onRoster && e instanceof CmsError && e.status === 400 && (await strapiAdapter.auth.findUserByEmail(email).catch(() => null))) {
+          throw new CmsError(RULE_MESSAGES.unknownUser, 403);
+        }
+        throw e;
+      }
       row = await strapiAdapter.entries.create(SSO_CREDENTIAL_UID, {
         adminEmail: email, tenantKey, passwordEnc: encrypt(tempPassword), strapiUserId: String(created.user.id),
       });
@@ -1526,14 +1825,14 @@ export async function ssoLogin(tenantKey: string, rawEmail: string, usedSettings
       await writeAudit("sso_jit_provision", TENANT_UID, target.documentId ?? target.id, actor, tenantKey);
     }
 
-    // Roster membership is per-TARGET-tenant and must be (re-)checked on
-    // every login, not just when the shadow credential is first created —
-    // the same globally-shared shadow account can log into more than one
-    // tenant's SSO (see the "one shadow account per email" note), and each
-    // of those tenants needs this email in its OWN adminEmails, independent
-    // of which tenant happened to trigger the credential's creation.
+    // Roster membership is per-TARGET-tenant and was checked above on every login, not just when the shadow credential is first
+    // created: the same globally-shared shadow account can log into more than one tenant's SSO (see the "one shadow account per
+    // email" note) once each of those tenants lists the email in its OWN adminEmails, which a workspace's own provider does only for
+    // a person who is new (an operator lists the others). The roster is written as it is now, one write at a time per workspace and read
+    // back (listOnRoster): the copy this request began with can be half a minute old, and people who sign in for the first time at
+    // the same moment would drop one another.
     if (plan.joinRoster) {
-      await tenantStore().entries.update(TENANT_UID, target.documentId ?? target.id, { adminEmails: [...(target.adminEmails || []), email] });
+      await listOnRoster(tenantKey, email, "sso_unavailable");
       invalidateTenantCache();
     }
 
@@ -1885,6 +2184,7 @@ export async function assignCustomRole(tenantKey: string, email: string, roleKey
     await assertCustomRoleOf(tenantKey, roleKey);
     const m = await viaBroker((b) => b.member(tenantKey, email));
     if (!m?.role) throw new CmsError("Not a member of this workspace", 404);
+    await assertNotAnotherWorkspacesAddress(target, String(m.email).trim().toLowerCase());
     await viaBroker((b) => b.saveMember(tenantKey, m.email, cs.token, { role: m.role!, customRole: roleKey }));
     await mirrorMemberIn(target, mode, { email: m.email, firstname: "", lastname: "", role: m.role, customRole: roleKey });
     await writeAudit(roleKey ? "custom_role_assign" : "custom_role_unassign", TENANT_UID, target.documentId ?? target.id, caller, tenantKey);
@@ -2846,10 +3146,11 @@ async function currentUser(): Promise<CurrentUser | null> {
   // C4 step 7 review: only the engine's own super admin (the scheduler, an operator) acts with no workspace. Anyone else on no roster
   // used to be taken for one: a member who deleted their workspace's row through the generic route, or someone taken off a roster
   // while their session lived, then acted on every workspace
-  const { byEmail, byKey } = await refreshTenantCache();
-  if (byKey.size === 0) throw new CmsError("The workspace list cannot be read.", 503);
-  const eff = me.email ? byEmail.get(me.email.toLowerCase()) : undefined;
+  const cache = await refreshTenantCache();
+  if (cache.byKey.size === 0) throw new CmsError("The workspace list cannot be read.", 503);
+  const eff = me.email ? await engineConfirmsPlacement(me.email, cache.byEmail.get(me.email.toLowerCase()), cache) : null;
   if (!eff) throw new CmsError("This account belongs to no workspace.", 403);
+  await assertSessionIsForPlacement(eff);
   // and where webx-control keeps the workspace's people, managing it is for an administrator signed in through it (D22), never this way
   if (await mayBeSwitched(eff.key)) me.manages = false;
   return me;
@@ -3013,8 +3314,9 @@ async function mirrorMemberIn(target: Tenant, mode: "both" | "control", p: { ema
     await withEngineAdapter("strapi", (a) => a.auth.create({ email, firstname: p.firstname || email.split("@")[0], lastname: p.lastname, roleId: role.id, password: pw }));
     password = pw;
   }
-  invalidateTenantCache();
-  const t = (await resolveTenantByKey(target.key)) ?? target;
+  // the roster as it is now, read for this write: one that cannot be read is refused (503), where the copy this process held went back as
+  // the roster and dropped whoever was listed, or took off, since it was read (independent read of the fourth round, 18 Dec 2026, N4)
+  const t = (await freshTenantByKey(target.key, "The workspace list cannot be read.")) ?? target;
   const roster = t.adminEmails || [];
   const assignments = { ...(t.customRoleAssignments || {}) };
   if (p.customRole) assignments[email] = p.customRole; else delete assignments[email];
@@ -3052,12 +3354,24 @@ async function addControlMember(target: Tenant, mode: "both" | "control", input:
   // C4 step 7 review: an engine account that is not already this workspace's (a Super Admin, the scheduler, someone on another
   // workspace's roster) is an operator's to add. Strapi gives an e-mail one workspace, so putting it on this roster moves it here:
   // the scheduler or an operator would be narrowed to this workspace, another workspace's member taken from it
-  // a Rust workspace has no engine accounts (R3): nobody there is anyone else's
-  const account = target.engine === "rust" ? null : await withEngineAdapter(target.engine === "wordpress" ? "wordpress" : "strapi", (a) => a.auth.findUserByEmail(email));
+  // The roster is Strapi's whichever engine the workspace is on, and so are the operators' and the scheduler's accounts: an address that has
+  // one is asked about in every workspace, a WordPress or Rust one too (a Rust workspace has no engine accounts of its own: R3), or the
+  // address would be listed here and the operator it names narrowed to this workspace. A WordPress workspace's own accounts are asked as well
+  // For a person webx-control has already (one it made on the spot at a sign-in, whom no roster lists, or one whose Add stopped half way: Add
+  // is how Strapi is brought in step) only the engine's own accounts are asked about, an operator's or the scheduler's, as a role change
+  // asks: listing such an address would narrow that account to this workspace (independent read, 18 Dec 2026, N3). A new member is asked
+  // about every account that is not only this workspace's.
   const onThisRoster = (target.adminEmails || []).some((e) => e.toLowerCase() === email);
-  if (account && !already && (account.roles.some(isEngineSuperRole) || !onThisRoster)) {
-    throw new CmsError("This person already has an account that is not only this workspace's: an operator adds them.", 409);
+  const engines: ("strapi" | "wordpress")[] = target.engine === "wordpress" ? ["strapi", "wordpress"] : ["strapi"];
+  for (const engine of engines) {
+    const account = await withEngineAdapter(engine, (a) => a.auth.findUserByEmail(email));
+    if (account && (account.roles.some(isEngineSuperRole) || (!already && !onThisRoster))) {
+      throw new CmsError("This person already has an account that is not only this workspace's: an operator adds them.", 409);
+    }
   }
+  // and an address another workspace lists is theirs whether or not the engine has an account for it yet (a viewer has none), and
+  // whether or not webx-control has them here already (a person it made on the spot is on no roster): see the helper
+  await assertNotAnotherWorkspacesAddress(target, email, { accountsAsked: true });
   const firstname = String(input.firstname || "").trim();
   const lastname = String(input.lastname || "").trim();
   const name = [firstname, lastname].filter(Boolean).join(" ");
@@ -3077,8 +3391,7 @@ async function addControlMember(target: Tenant, mode: "both" | "control", input:
  * workspace lists them, as it does today, and only theirs (found by their e-mail), never a Super Admin's. */
 async function mirrorMemberOut(target: Tenant, rawEmail: string): Promise<boolean> {
   const email = rawEmail.toLowerCase();
-  invalidateTenantCache();
-  const t = (await resolveTenantByKey(target.key)) ?? target;
+  const t = (await freshTenantByKey(target.key, "The workspace list cannot be read.")) ?? target; // as in mirrorMemberIn
   const assignments = { ...(t.customRoleAssignments || {}) };
   delete assignments[email];
   await strapiBookkeeping(() => tenantStore().entries.update(TENANT_UID, t.documentId ?? t.id, {
@@ -3091,7 +3404,10 @@ async function mirrorMemberOut(target: Tenant, rawEmail: string): Promise<boolea
 /** Deletes the engine account of `email` when no workspace's roster lists it any more: found by that e-mail (never an id a browser
  * sent), and never one with the Super Admin role, which belongs to no workspace. True when it was deleted. */
 async function removeEngineAccountIfUnlisted(engine: "strapi" | "wordpress", email: string): Promise<boolean> {
-  const { byKey } = await refreshTenantCache();
+  // whether anybody lists the address is answered from a read of its own (a copy up to half a minute old can lack a roster that listed the
+  // address since, and the account would go): a list that cannot be read leaves the account, which is a cleanup nit
+  let byKey: Map<string, Tenant>;
+  try { ({ byKey } = await readWorkspacesNow("The workspace list cannot be read.")); } catch { return false; }
   if ([...byKey.values()].some((t) => (t.adminEmails || []).some((e) => e.toLowerCase() === email))) return false;
   try {
     const account = await withEngineAdapter(engine, (a) => a.auth.findUserByEmail(email));
@@ -4494,6 +4810,10 @@ export const governed = {
       // provider's sign-in cannot take over an account that exists (it would make a second one for the same address). So people join
       // by signing in with the provider, and are not added here
       if ((target.engine || "strapi") === "strapi" && requireInForce(target.sso)) throw new CmsError(RULE_MESSAGES.addWhileRequired, 409);
+      // The address as everything else reads it: without spaces around it, in lower case. The engine takes the address with a no-break
+      // space after it as another person's, and the account made for that one would be listed here as the first person's.
+      const address = String(input.email || "").trim().toLowerCase();
+      const onThisRoster = rosterHas(target.adminEmails, address);
       // Seat limit applies to the TARGET tenant regardless of whether the
       // caller is scoped or an unscoped super admin adding someone on a
       // tenant's behalf — unlike content items, there's no "no tenant to
@@ -4509,6 +4829,12 @@ export const governed = {
       // already use, with the custom role assigned on top afterward.
       let engineInput = input;
       let customRoleKey: string | null = null;
+      // a password the request brings is the engine's to take or refuse, at the moment of activation, when the account is made already: it
+      // is asked here instead, with the rest of the request, before the address and before anything is made
+      if (input.password && (target.engine || "strapi") === "strapi") {
+        const weak = passwordProblem(input.password);
+        if (weak) throw new CmsError(weak, 400);
+      }
       const roles = await withEngineAdapter(target.engine || "strapi", (a) => a.auth.listRoles());
       if (typeof input.roleId === "string" && input.roleId.startsWith("custom:")) {
         customRoleKey = input.roleId.slice("custom:".length);
@@ -4522,24 +4848,26 @@ export const governed = {
         // role at all — found live while building the WordPress backstop.
         const base = editorRoleOf(roles); // never the engine's first role: on Strapi that is its Super Admin
         if (!base) throw new CmsError("Could not provision the account's base role", 500);
-        engineInput = { ...input, roleId: base.id };
+        engineInput = { ...input, email: address, roleId: base.id };
       } else {
         // the engine's Super Admin role belongs to no workspace: a workspace's own administrator does not hand it out (found in step 7:
         // such an account manages the engine itself, its API tokens included, outside every workspace). The role is found by the id the
         // engine lists and that id goes on, not the text that was sent: the engine reads "01" as 1, and as text it was no role at all
         // (found in the E3 review; lib/cms/engineRef.ts)
-        engineInput = { ...input, roleId: resolveEngineRole(roles, input.roleId, isEngineSuperRole, Boolean(eff)).id };
+        engineInput = { ...input, email: address, roleId: resolveEngineRole(roles, input.roleId, isEngineSuperRole, Boolean(eff)).id };
       }
+      // An address that is somebody's already is refused, and told alike whichever way it is somebody's (nobody can tell which by asking):
+      // another workspace lists it, or the engine has an account for it that no roster lists (an operator's, the scheduler's). Asked after
+      // everything about the request itself (the seats, the role), so that the two reach this point by the same road, and before anything is
+      // made. The operator who lists a person on a second roster is the one who adds them, as webx-control asks (addControlMember), so an
+      // operator is not asked. The accounts are Strapi's whichever engine the workspace is on, and so is the roster: a workspace on
+      // another engine lists the address here too, and an operator's account found by it would be taken to that workspace
+      if (!caller.isSuperAdmin && !onThisRoster) await assertAddressIsNobodyElses(address, tenantKey);
       const result = await withEngineAdapter(target.engine || "strapi", (a) => a.auth.create(engineInput));
-      const current = new Set((target.adminEmails || []).map((e) => e.toLowerCase()));
-      if (!current.has(input.email.toLowerCase())) {
-        const updated = [...(target.adminEmails || []), input.email];
-        await strapiBookkeeping(() =>
-          tenantStore().entries.update(TENANT_UID, target.documentId ?? target.id, { adminEmails: updated })
-        );
-        invalidateTenantCache();
-      }
-      if (customRoleKey) await assignCustomRole(tenantKey, input.email, customRoleKey);
+      // the roster as it is now, in its turn (a first sign-in may be listing someone at this moment)
+      await strapiBookkeeping(() => listOnRoster(tenantKey, address));
+      invalidateTenantCache();
+      if (customRoleKey) await assignCustomRole(tenantKey, address, customRoleKey);
       // Never the password — it exists only in this call's return value.
       await writeAudit("create_user", "admin::user", result.user.id, caller, tenantKey);
       return result;
@@ -4559,7 +4887,10 @@ export const governed = {
       const customRole = input.customRole || null;
       await assertCustomRoleOf(tenantKey, customRole);
       // a member's role: adding someone goes through create, with its seat limit and checks (C4 step 7 review)
-      if (!(await viaBroker((b) => b.member(tenantKey, email)))?.role) throw new CmsError("Not a member of this workspace", 404);
+      const held = await viaBroker((b) => b.member(tenantKey, email));
+      if (!held?.role) throw new CmsError("Not a member of this workspace", 404);
+      // before webx-control is written: bringing a person it made on the spot into Strapi lists them here (and may make their account)
+      await assertNotAnotherWorkspacesAddress(target, String(held.email || email).trim().toLowerCase());
       const { member } = await viaBroker((b) => b.saveMember(tenantKey, email, cs.token, { role, customRole }));
       forgetIfOwn(cs, member.email);
       await mirrorMemberIn(target, mode, { email: member.email, firstname: "", lastname: "", role, customRole });
@@ -4607,9 +4938,7 @@ export const governed = {
       if (requireInForce(target.sso) && (await isSsoAdministrator(email, target)) && !(await someoneCanStillSignIn(remaining, (e) => isSsoAdministrator(e, target)))) {
         throw new CmsError(RULE_MESSAGES.lastSsoMember, 409);
       }
-      await strapiBookkeeping(() =>
-        tenantStore().entries.update(TENANT_UID, target.documentId ?? target.id, { adminEmails: remaining })
-      );
+      await strapiBookkeeping(() => unlistFromRoster(tenantKey, email));
       invalidateTenantCache();
 
       // Only delete the underlying account if this was their last workspace

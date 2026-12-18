@@ -6,6 +6,8 @@ import { exchangeCode } from "@/lib/oidc";
 import { CmsError } from "@/lib/cms/types";
 import { SESSION_COOKIE, SESSION_TTL, REFRESH_COOKIE, REFRESH_TTL, ENGINE_COOKIE } from "@/lib/config";
 import { clearControlCookies, endCurrentControlSession, identity, safeNext } from "@/lib/identity";
+import { sealProviderToken } from "@/lib/providerSession";
+import { clientAddress, trustedProxies } from "@/lib/clientAddress";
 import { backToSignIn, takePendingSignIn } from "@/lib/controlSignIn";
 
 // The old SSO's callback (a workspace's own SSO settings, a Strapi shadow account). A sign-in through webx-control comes back to
@@ -42,7 +44,7 @@ export async function GET(req: NextRequest) {
 
   let login: { token: string; refresh: string | null };
   try {
-    login = await ssoLogin(pending.tenantKey, result.email, cfg.fingerprint);
+    login = await ssoLogin(pending.tenantKey, result.email, cfg.fingerprint, clientAddress(req.headers.get("x-forwarded-for"), trustedProxies(process.env.WEBX_TRUSTED_PROXIES)));
   } catch (e) {
     return back(e instanceof CmsError ? e.message : "sso_failed");
   }
@@ -51,9 +53,11 @@ export async function GET(req: NextRequest) {
   // a webx-control session this browser had is ended, not only forgotten
   await endCurrentControlSession();
   clearControlCookies(jar);
-  jar.set(SESSION_COOKIE, login.token, { ...base, maxAge: SESSION_TTL });
+  // A session this workspace's provider opened is this workspace's: its two tokens are sealed with the workspace's key, so the browser
+  // holds neither the token alone nor a note of the workspace it could take off, and Studio holds the person to it (lib/providerSession.ts)
+  jar.set(SESSION_COOKIE, sealProviderToken("access", login.token, pending.tenantKey, SESSION_TTL), { ...base, maxAge: SESSION_TTL });
   jar.set(ENGINE_COOKIE, "strapi", { ...base, maxAge: SESSION_TTL });
-  if (login.refresh) jar.set(REFRESH_COOKIE, login.refresh, { ...base, maxAge: REFRESH_TTL });
+  if (login.refresh) jar.set(REFRESH_COOKIE, sealProviderToken("renewal", login.refresh, pending.tenantKey, REFRESH_TTL), { ...base, maxAge: REFRESH_TTL });
 
   // `next.startsWith("/")` alone lets a protocol-relative value through —
   // "//evil.com" passes that check but new URL("//evil.com", req.url)

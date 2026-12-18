@@ -26,7 +26,8 @@ import { controlEngineAuth, engineAuth, engineAuthHeaders } from "@/lib/engineAu
 import { STRAPI_URL } from "@/lib/config";
 import { controlSession, hasControlCookie, type ControlSession } from "@/lib/identity";
 import { rustChecksActing, rustUrl } from "@/lib/controlEngines";
-import { workspaceEngine } from "@/lib/cms/governance";
+import { requireUser, resolveEffectiveTenant, workspaceEngine } from "@/lib/cms/governance";
+import { CmsError } from "@/lib/cms/types";
 
 // C4 step 6: a person signed in through webx-control has no Strapi token of their own; their calls go with the scheduler's
 // credential, naming them as the one acting (lib/engineAuth.ts). Strapi narrows to them only inside its document service, so
@@ -130,11 +131,37 @@ async function handle(req: NextRequest, path: string[]) {
 
   const rule = cs ? controlRule(path, req.method, cs) : {};
   if (rule.refuse) return NextResponse.json({ error: rule.refuse }, { status: 403 });
-  // the query is passed on as sent, except that a webx-control session's workspace replaces any ?tenant= it names
+  // A session the engine opened itself (a password's, or a workspace's single sign-on provider's) goes on with the person's own engine
+  // token, which the engine narrows to the one workspace it places them in. Who that is, and whether this session may act there, is
+  // decided here as every other route of Studio decides it (requireUser): a person no roster lists, a session another workspace's
+  // provider opened (the person is placed elsewhere now), an account the engine does not place where Studio does, are refused before
+  // anything is sent (independent read of 18 Dec 2026, N1). The uploaded files are public: nothing of a workspace's is in them.
+  let pinTo = cs && rule.pin ? cs.tenantKey : undefined;
+  if (!cs && !(req.method === "GET" && path[0] === "uploads")) {
+    try {
+      const user = await requireUser();
+      if (!user.isSuperAdmin) {
+        const placed = await resolveEffectiveTenant(user.email);
+        if (!placed) throw new CmsError("This account belongs to no workspace.", 403);
+        // the branding is an administrator's or an Editor's to change, as for a session webx-control made (controlRule)
+        if (path.join("/") === "api/console/branding" && req.method !== "GET" && !user.roles.some((r) => String(r).toLowerCase() === "editor")) {
+          throw new CmsError("Your role cannot change this workspace's branding.", 403);
+        }
+        // what decides by the workspace the request names is asked for their own: only an operator names one
+        if (PINNED_TO_WORKSPACE.has(path.join("/")) || path.join("/") === "api/console/context") pinTo = placed.key;
+      }
+    } catch (e) {
+      if (e instanceof CmsError) return NextResponse.json({ error: e.message }, { status: e.status || 401 });
+      // anything else is the engine (or something between) not answering, not a person the engine turned down: a refusal is 401, and a
+      // down engine is 502, as the call below says it, so a screen does not sign a person out because the engine is restarting
+      return NextResponse.json({ error: "Upstream unreachable" }, { status: 502 });
+    }
+  }
+  // the query is passed on as sent, except that the workspace the session is for replaces any ?tenant= it names
   let query = req.nextUrl.search;
-  if (cs && rule.pin) {
+  if (pinTo) {
     const search = new URLSearchParams(req.nextUrl.search);
-    search.set("tenant", cs.tenantKey);
+    search.set("tenant", pinTo);
     query = "?" + search.toString();
   }
   const target = `${STRAPI_URL}/${path.join("/")}${query}`;

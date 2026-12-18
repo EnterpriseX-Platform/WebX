@@ -4,12 +4,21 @@
 // data) can reuse the exact same logic instead of a third reimplementation
 // alongside webx-studio/lib/cms/governance.ts's own TS-side copy.
 
+import { allTenantRows } from './tenants';
+
 /** แคช email(admin/editor) → tenant สำหรับ per-tenant RBAC หลังบ้าน */
 let adminCache: { at: number; map: Map<string, { key: string; id: number; customRoleAssignments: Record<string, string> }> } = { at: 0, map: new Map() };
+/** Forget the map, so that the next question reads the workspaces again: the workspace's lifecycles do it when this process writes one
+ * (a roster, a person's custom role), and a test for a fresh start. Another engine process reads the change within 30 seconds. */
+export function invalidateAdminTenants(): void {
+  adminCache = { at: 0, map: new Map() };
+}
 export async function adminTenantFor(strapi: any, email: string) {
   const now = Date.now();
   if (now - adminCache.at > 30000 || adminCache.map.size === 0) {
-    const list = await strapi.db.query('api::tenant.tenant').findMany({ select: ['id', 'key', 'adminEmails', 'customRoleAssignments'], limit: 500 });
+    // every workspace, oldest first: the first 500 were all this read (the same order as Studio's, so that a person two workspaces list is
+    // the newest's here as there). A person on the roster of the 501st was placed in none, and the hook read that as "every workspace"
+    const list = await allTenantRows(strapi, ['id', 'key', 'adminEmails', 'customRoleAssignments']);
     const m = new Map<string, { key: string; id: number; customRoleAssignments: Record<string, string> }>();
     list.forEach((t: any) => (t.adminEmails || []).forEach((e: string) => m.set(String(e).toLowerCase(), { key: t.key, id: t.id, customRoleAssignments: t.customRoleAssignments || {} })));
     adminCache = { at: now, map: m };

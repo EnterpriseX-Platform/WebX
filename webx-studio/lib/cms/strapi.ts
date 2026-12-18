@@ -336,7 +336,13 @@ export const strapiAdapter: CmsAdapter = {
         body: JSON.stringify({ password: tempPassword, isActive: true }),
         cache: "no-store",
       });
-      if (!activateRes.ok) throw new CmsError("activate user failed", activateRes.status);
+      if (!activateRes.ok) {
+        // The account the engine has just made is inactive, and holds the address: nobody could be given an account for it again, and
+        // nobody can sign in to this one. It is the one this call made (the id the engine answered with, never one that was sent), and
+        // it is taken back; a failure to take it back leaves it, as it would be left, and the answer is the activation's
+        await fetch(BASE + "/admin/users/" + engineId(created.id), { method: "DELETE", headers: await authHeaders(), cache: "no-store" }).catch(() => {});
+        throw new CmsError("activate user failed", activateRes.status);
+      }
       const activated = (await json(activateRes))?.data ?? created;
       const user: AdminUser = {
         id: activated.id, firstname: activated.firstname, lastname: activated.lastname, email: activated.email,

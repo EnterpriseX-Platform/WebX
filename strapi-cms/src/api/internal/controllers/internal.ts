@@ -1,5 +1,6 @@
 import { adminTenantFor, resolveCustomRolePerms } from '../../../utils/custom-role';
 import { SCOPED } from '../../../index';
+import { hasInternalSecret } from '../../../utils/internal-secret';
 
 /**
  * internal controller — narrow, secret-protected lookups for webx-studio's
@@ -38,8 +39,7 @@ export default {
    * half of this fix.
    */
   async health(ctx: any) {
-    const secret = process.env.WEBX_INTERNAL_SECRET;
-    if (!secret || ctx.request.header['x-internal-secret'] !== secret) {
+    if (!hasInternalSecret(ctx)) {
       ctx.status = 401; ctx.body = { error: 'unauthorized' }; return;
     }
     ctx.body = { ok: true };
@@ -47,8 +47,7 @@ export default {
 
   async tenantOf(ctx: any) {
     const strapi = (global as any).strapi;
-    const secret = process.env.WEBX_INTERNAL_SECRET;
-    if (!secret || ctx.request.header['x-internal-secret'] !== secret) {
+    if (!hasInternalSecret(ctx)) {
       ctx.status = 401; ctx.body = { error: 'unauthorized' }; return;
     }
     const uid = ctx.query.uid;
@@ -80,8 +79,7 @@ export default {
    */
   async customRolePermissions(ctx: any) {
     const strapi = (global as any).strapi;
-    const secret = process.env.WEBX_INTERNAL_SECRET;
-    if (!secret || ctx.request.header['x-internal-secret'] !== secret) {
+    if (!hasInternalSecret(ctx)) {
       ctx.status = 401; ctx.body = { error: 'unauthorized' }; return;
     }
     const email = String(ctx.query.email || '').toLowerCase();

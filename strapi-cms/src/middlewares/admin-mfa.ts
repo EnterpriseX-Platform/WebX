@@ -19,21 +19,15 @@
    /content-manager/* for every read/write the Visual Builder and content
    screens make. Found live, immediately: without this exemption, every
    real login and every content operation through webx-studio 401'd. */
-import crypto from 'node:crypto';
 import { MFA_ENABLED, COOKIE_NAME, verifyCookie } from '../utils/mfa';
-
-/** The internal secret, compared in a time that does not depend on where a guess first goes wrong (C4 threat model). */
-function secretMatches(given: unknown, expected: string): boolean {
-  if (typeof given !== 'string') return false;
-  const a = Buffer.from(given), b = Buffer.from(expected);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
+import { hasInternalSecret } from '../utils/internal-secret';
 
 export default (_config: any, _ctx: any) => {
   return async (ctx: any, next: any) => {
     if (!MFA_ENABLED) return next();
-    const internalSecret = process.env.WEBX_INTERNAL_SECRET;
-    if (internalSecret && secretMatches(ctx.headers['x-internal-secret'], internalSecret)) return next();
+    // the one place the engine asks who has the internal secret: compared with sameSecret, which hashes both sides, so that neither where
+    // a guess first goes wrong nor the secret's length shows (this gate compared the lengths first: independent read of 18 Dec 2026, E5)
+    if (hasInternalSecret(ctx)) return next();
     const p = ctx.path || '';
     const isPublic = p.indexOf('/api/') === 0 || p.indexOf('/uploads/') === 0;
     if (isPublic) return next();

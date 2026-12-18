@@ -2,6 +2,7 @@
    (GEO/AEO: ให้ search engine + AI crawler อ้างอิงเนื้อหาจาก CMS ได้)
    วางไว้ต้น ๆ chain (ก่อน strapi::query) */
 import { defaultTenant } from '../utils/default-tenant';
+import { allActiveTenants } from '../utils/tenants';
 
 let tcache: { at: number; list: any[] } = { at: 0, list: [] };
 
@@ -9,7 +10,7 @@ async function loadTenants(strapi: any): Promise<any[]> {
   const now = Date.now();
   if (now - tcache.at < 30000 && tcache.list.length) return tcache.list;
   try {
-    const l = await strapi.documents('api::tenant.tenant').findMany({ filters: { active: true }, limit: 500 });
+    const l = await allActiveTenants(strapi);
     tcache = { at: now, list: l };
     return l;
   } catch (e) { return tcache.list; }

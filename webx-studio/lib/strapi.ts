@@ -4,6 +4,7 @@ import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { cookies } from "next/headers";
 import { STRAPI_URL, SESSION_COOKIE, ENGINE_COOKIE, STRAPI_INTERNAL_SECRET } from "./config";
+import { isSealedSession, openProviderToken } from "./providerSession";
 import type { CurrentUser } from "./cms/types";
 
 // Sent on every call this file makes to Strapi's admin surface (/admin/*) —
@@ -37,11 +38,32 @@ export function serviceTokenOverride(): string | undefined {
   return tokenOverride.getStore();
 }
 
+/** The session cookie as this request carries it: the engine's token, and the workspace whose single sign-on provider opened the session
+ * when one did (lib/providerSession.ts: such a cookie is sealed with the workspace's key). A sealed value that does not open (changed, past
+ * its time, made under another secret) is no session at all, and is never read as a token. Any other value is the engine's token as it
+ * always was and names no workspace. */
+async function sessionCookie(): Promise<{ token: string; workspace: string | null } | null> {
+  const jar = await cookies();
+  const value = jar.get(SESSION_COOKIE)?.value;
+  if (!value) return null;
+  if (!isSealedSession(value)) return { token: value, workspace: null };
+  const opened = openProviderToken("access", value);
+  return opened ? { token: opened.token, workspace: opened.workspace } : null;
+}
+
 export async function sessionToken(): Promise<string | null> {
   const override = tokenOverride.getStore();
   if (override) return override;
-  const jar = await cookies();
-  return jar.get(SESSION_COOKIE)?.value ?? null;
+  return (await sessionCookie())?.token ?? null;
+}
+
+/** The workspace whose provider opened the session this request carries, for a session one did (E2; governance.ts holds the person to it).
+ * Null for any other: a password's, one from before sessions were sealed, a call made on a service token or for a background job, and a call
+ * that is no request at all. */
+export async function sessionWorkspace(): Promise<string | null> {
+  if (tokenOverride.getStore() || actingStore.getStore()) return null;
+  try { return (await sessionCookie())?.workspace ?? null; }
+  catch { return null; } // cookies() outside a request
 }
 
 /** A background agent job acting as its owner (lib/cms/governance.ts's

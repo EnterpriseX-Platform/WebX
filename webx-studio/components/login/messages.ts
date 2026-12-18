@@ -19,6 +19,8 @@ export const SSO_ERRORS: Record<string, string> = {
   legacy_retired: "Signing in with an engine account has been retired: sign in with your organisation's account.",
   not_a_member: "Your account is not a member of this workspace. Ask one of its administrators to add you.",
   unknown_user: "There is no account for you in this workspace. Ask one of its administrators to add you.",
+  // a person two workspaces list: a sign-in opens the workspace Studio resolves them to, so only that one's provider signs them in
+  other_workspace: "Your address belongs to another workspace too, which a sign-in here would not open. Sign in through that workspace's single sign-on, or with your password.",
   user_disabled: "Your account is disabled.",
   email_not_verified: "Your organisation's sign-in has not verified your e-mail address.",
   issuer_mismatch: "That is not this workspace's sign-in provider.",

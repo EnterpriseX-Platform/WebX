@@ -79,14 +79,23 @@ export function autoCreateShown(s: SsoSettings | null | undefined): boolean {
 }
 
 /** What happens when the provider vouches for `email`. `onRoster`: the workspace lists them; `hasAccount`: there is already a
- * single sign-on account for them (the shadow account an earlier sign-in made, here or in another workspace). */
+ * single sign-on account for them (the shadow account an earlier sign-in made, in this workspace or another); `listedElsewhere`:
+ * some other workspace lists their address. */
 export type SsoSignInPlan =
   | { ok: true; createAccount: boolean; role: "editor" | "lowest"; joinRoster: boolean }
   | { ok: false };
-export function planSsoSignIn(s: SsoSettings | null | undefined, who: { onRoster: boolean; hasAccount: boolean }): SsoSignInPlan {
+export function planSsoSignIn(s: SsoSettings | null | undefined, who: { onRoster: boolean; hasAccount: boolean; listedElsewhere?: boolean }): SsoSignInPlan {
   const mode = autoCreateOf(s);
   // off: the workspace takes only people it already lists. Someone another workspace's sign-in made is not its member either.
   if (mode === "off" && !who.onRoster) return { ok: false };
+  // whatever was chosen, a provider makes a person who is new and takes nobody who exists: a workspace's provider is whichever its
+  // administrators point it at (anyone may sign up for a workspace and run a provider of their own, which vouches for any address), so
+  // what it says of an address says nothing about who holds it. Someone who has an account, or whose address another workspace lists,
+  // signs in here once this workspace lists them, which an operator does (webx-control asks the same of an account that is not only
+  // its workspace's): Strapi gives an address one account and Studio one workspace. No account is anybody's by the name of the
+  // workspace that made it: a name can be taken again once the workspace is gone, and an operator may have listed the person elsewhere
+  // since.
+  if (!who.onRoster && (who.hasAccount || who.listedElsewhere)) return { ok: false };
   return { ok: true, createAccount: !who.hasAccount, role: mode === "as_before" ? "editor" : "lowest", joinRoster: !who.onRoster };
 }
 
@@ -153,6 +162,7 @@ export const MESSAGES = {
   recordsUnreadable: "The single sign-on records cannot be read just now, so this cannot be checked. Try again in a moment; if it keeps happening, tell whoever runs this installation.",
   addWhileRequired: "Single sign-on is required here, so a person is not added with a password: it would not let them in. They join by signing in with single sign-on, while \"Create accounts at first sign-in\" is on.",
   unknownUser: "unknown_user",
+  otherWorkspace: "other_workspace",
   passwordRefused: "This workspace requires single sign-on. Sign in with your organisation's account.",
 } as const;
 

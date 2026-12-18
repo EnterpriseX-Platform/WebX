@@ -54,19 +54,32 @@ services:
       # ENCRYPTION_KEY (Strapi core's own) and WEBX_ENCRYPTION_KEY (webx's,
       # below) by design — different security domains.
       PII_ENCRYPTION_KEY: ${PII_ENCRYPTION_KEY:?set PII_ENCRYPTION_KEY}
-      # Demo MFA gate on Strapi's own native /admin UI (utils/mfa.ts) — TOTP
-      # secret + HMAC cookie-signing secret. These were never wired through
-      # to this container at all, so a value set in .env was silently
-      # ignored and the code's own hardcoded fallbacks (a literal
+      # MFA gate on Strapi's own admin panel (utils/mfa.ts, middlewares/
+      # admin-mfa.ts) — TOTP secret + HMAC cookie-signing secret. These were
+      # never wired through to this container at all, so a value set in .env
+      # was silently ignored and the code's own hardcoded fallbacks (a literal
       # well-known example TOTP secret) always applied in every deployment,
       # found in a full-codebase audit (2026-09-12). Left optional, not
-      # `:?`-required like the secrets above — this gate is a documented
-      # demo/soft protection (doesn't cover the real admin login API, only
-      # direct browser navigation — see MFA_ENABLED below to turn it off
-      # instead of relying on it). Set real values here if you want it to
-      # mean anything in production; MFA_COOKIE_SECRET falls back to
-      # ADMIN_JWT_SECRET when unset, which is a reasonable default once that
-      # secret itself is real.
+      # `:?`-required like the secrets above. The gate covers every path
+      # outside /api/ and /uploads/ — the panel's pages AND its API
+      # (/admin/login, /admin/users/me, /content-manager, /upload ...), not
+      # only browser navigation — and lets through a request that carries
+      # X-Internal-Secret (Studio's own server) or the gate's cookie. It is
+      # not the per-person MFA of Studio's own login. Set real values here if
+      # you want the demo TOTP to mean anything in production;
+      # MFA_COOKIE_SECRET falls back to ADMIN_JWT_SECRET when unset, which is
+      # a reasonable default once that secret itself is real.
+      #
+      # MFA_ENABLED=false takes the gate away: the panel and its API are then
+      # open to whoever holds an admin account's password or token, and so
+      # are the engine's console, dashboard and media routes
+      # (/api/console/*, /api/analytics/*, /api/media-meta/*), which check
+      # the caller by asking the engine's own /admin/users/me and are open to
+      # every admin account of the engine (the console and dashboard act for
+      # an account in the one workspace it is placed in, and for a Super
+      # Admin in the one it names) — as the engine stands, the gate is what
+      # turns that check away while it is on. So with it off the engine's
+      # port stays on a private network and is never published to browsers.
       MFA_ENABLED: ${MFA_ENABLED:-true}
       MFA_SECRET: ${MFA_SECRET:-}
       MFA_COOKIE_SECRET: ${MFA_COOKIE_SECRET:-}

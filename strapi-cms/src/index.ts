@@ -7,6 +7,7 @@ import {
   ensureEditorPublishPermissions, ensurePageBuilderEditorPermissions, ensureBlockTypeFieldPermissions, ensureBreakingNewsPermissions,
 } from './setup';
 import { adminTenantFor, resolveCustomRolePerms } from './utils/custom-role';
+import { allTenantRows } from './utils/tenants';
 import { auditedByWebx } from './utils/governed-audit';
 import { acting as actingWiring, actingConfig, validTenantKey, verifyActingToken, type ActingClaims } from './utils/webx-token';
 import { actingAccess, contentActionOf, policyRoleName } from './utils/acting-rules';
@@ -140,6 +141,15 @@ async function isSuperAdmin(strapi: any, user: any): Promise<boolean> {
   try { const rs = await strapi.db.query('admin::role').findMany({ where: { id: { $in: ids } }, select: ['code'] }); return rs.some((r: any) => r.code === 'strapi-super-admin'); }
   catch { return false; }
 }
+/** An engine admin account (what the admin panel's sessions carry: a list of roles) that is no Super Admin, for the one question the
+ * hook below asks when it finds no workspace for a request: whether this is someone to refuse. A Super Admin (an operator, the scheduler)
+ * is on no roster by design and acts on every workspace; nobody signed in (a visitor, an API token, the engine's own work at start) and
+ * an account that is not an admin's (a site's visitor with a login) are not what this is about. */
+export async function isUnplacedAdmin(strapi: any, reqCtx: any): Promise<boolean> {
+  const user = reqCtx?.state?.user;
+  if (!user || !Array.isArray(user.roles)) return false;
+  return !(await isSuperAdmin(strapi, user));
+}
 /** `signed`: the call is made for someone on webx-control's token (C4 step 8), who is policed as the Strapi role their base role stands
  * for (utils/acting-rules.ts), and as a super admin only if webx-control says they are one. */
 async function stripPolicyFields(strapi: any, user: any, uid: string, data: any, signed: ActingClaims | undefined, tenantKey: string | null) {
@@ -182,10 +192,12 @@ type Acting = { email: string; tenant: any; user: any; signed?: ActingClaims };
 
 /** A workspace by its key, for a call made for someone on webx-control's token (the token names the workspace by key). */
 let tenantKeys: { at: number; map: Map<string, { key: string; id: number }> } = { at: 0, map: new Map() };
-async function tenantByKey(strapi: any, key: string) {
+export async function tenantByKey(strapi: any, key: string) {
   const now = Date.now();
   if (now - tenantKeys.at > 30_000 || !tenantKeys.map.has(key)) {
-    const list = await strapi.db.query('api::tenant.tenant').findMany({ select: ['id', 'key'], limit: 1000 });
+    // every workspace, as the map of who belongs to whom reads them: the first thousand were all this read, so a token that names the
+    // 1001st workspace was refused as naming one the engine does not have (utils/tenants.ts)
+    const list = await allTenantRows(strapi, ['id', 'key']);
     tenantKeys = { at: now, map: new Map(list.map((t: any) => [t.key, { key: t.key, id: t.id }])) };
   }
   return tenantKeys.map.get(key) || null;
@@ -318,6 +330,12 @@ export default {
       const adminEmail = acting ? acting.email : reqCtx?.state?.user?.email;
       const adminUser = acting ? acting.user : reqCtx?.state?.user;
       const eff = acting ? acting.tenant : await effectiveTenant(strapi);
+      // An admin account that is no Super Admin and that no workspace lists is refused. With no workspace the rest of this hook applies
+      // none (no filter, no stamp, no ownership check), which is how a Super Admin reads every workspace, and how such an account would
+      // too: one on the roster of a workspace this engine's map did not reach (it read the first 500 only until 18 Dec 2026), or on none.
+      if (!acting && !eff && (await isUnplacedAdmin(strapi, reqCtx))) {
+        throw new errors.ForbiddenError('This account belongs to no workspace.');
+      }
       context.params = context.params || {};
 
       // Custom-role action gate — deny before anything else runs. Super

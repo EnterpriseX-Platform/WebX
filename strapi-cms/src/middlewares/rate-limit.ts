@@ -18,6 +18,7 @@
  * scheduler account entirely, the same way requireUnscoped()-style
  * exemptions work elsewhere in this system for the one caller that's
  * infrastructure, not a person hitting "sign in" too many times. */
+import { hasInternalSecret } from '../utils/internal-secret';
 import { isServiceAccount } from '../utils/service-accounts';
 
 const hits = new Map<string, number[]>();
@@ -43,8 +44,7 @@ export default (_config: any, _ctx: any) => {
       // webx-studio's own service calls (the agent worker heartbeats and
       // checkpoints every few seconds per job) all come from one container IP
       // and would share the public 60-per-minute bucket with every form post.
-      const internalSecret = process.env.WEBX_INTERNAL_SECRET;
-      if (p.indexOf('/api/internal/') === 0 && internalSecret && ctx.request.header['x-internal-secret'] === internalSecret) {
+      if (p.indexOf('/api/internal/') === 0 && hasInternalSecret(ctx)) {
         return next();
       }
       const ip = ctx.request.ip || 'unknown';

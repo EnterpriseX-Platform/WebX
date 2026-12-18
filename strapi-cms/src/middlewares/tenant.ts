@@ -14,6 +14,7 @@
  * the default tenant.
  */
 import { defaultTenant } from '../utils/default-tenant';
+import { allActiveTenants } from '../utils/tenants';
 
 let cache: { at: number; list: any[] } = { at: 0, list: [] };
 
@@ -30,9 +31,8 @@ async function loadTenants(strapi: any): Promise<any[]> {
   const now = Date.now();
   if (now - cache.at < 30000 && cache.list.length) return cache.list;
   try {
-    const list = await strapi.documents('api::tenant.tenant').findMany({
-      filters: { active: true }, fields: ['key', 'domains'], limit: 500,
-    });
+    // every active workspace: with the first 500 only, a site past them was "unknown" (no rows at all, D9)
+    const list = await allActiveTenants(strapi, ['key', 'domains']);
     cache = { at: now, list };
     return list;
   } catch (e) {

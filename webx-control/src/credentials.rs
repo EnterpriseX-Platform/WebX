@@ -6,8 +6,8 @@
 //! is an editor of its workspace like any other: a credential that leaks gives its own workspace, never another's.
 //!
 //! The account a credential names is the workspace's by its name, which the engines read the workspace from:
-//!   strapi     an admin `svc-<key>@<domain>` (an Editor on the workspace's roster)
-//!   wordpress  a user `svc-<key>` with an application password (an editor; its e-mail on the workspace's roster)
+//!   strapi     an admin `svc-<key>@<domain>` (an Editor; no roster lists it, its name places it)
+//!   wordpress  a user `svc-<key>` with an application password (an editor; no roster lists it either)
 //!   rust       the engine's own per-tenant write token (`webx-read-engine token --tenant <key>`); the principal is its label
 //!
 //!   GET    /admin/engines/<key>/credential          what is kept for the workspace (never a secret)    the admin token

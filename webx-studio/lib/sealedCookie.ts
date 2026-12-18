@@ -76,6 +76,12 @@ function keyFor(purpose: string, given?: string): Buffer {
   return Buffer.from(hkdfSync("sha256", Buffer.from(secretToUse(given), "utf8"), SALT, Buffer.from("sealed-cookie|" + purpose, "utf8"), 32));
 }
 
+/** Whether `value` is of the form this module writes (not whether it opens: that is open()'s say). A caller that keeps a sealed value and a
+ * plain one in the same cookie tells them apart by this, so that one that is sealed and does not open is never read as a plain one. */
+export function isSealedValue(value: unknown): boolean {
+  return typeof value === "string" && value.startsWith(PREFIX);
+}
+
 /** Seal `data` (anything JSON holds) for `purpose`, to be good for `ttlSeconds` from now. `id` is what spend() takes. */
 export function seal(purpose: string, data: unknown, ttlSeconds: number, o: SealOptions = {}): { value: string; id: string; expiresAt: number } {
   if (!purpose) throw new Error("a sealed value needs a purpose");

@@ -162,6 +162,102 @@ first value written is a choice even when it equals what the screen showed.
 The lowest role is never a fall-back to something higher: if the engine has no Author role, no account is made and the sign-in
 fails. This is decided in `ssoLogin` (`lib/cms/governance.ts`) by `planSsoSignIn`.
 
+**Single sign-on makes people who are new, and does not take one who already exists**, whatever the choice. A workspace's
+provider is whichever its administrators point it at, so what it says of an address says nothing about who holds the address. A
+person is made an account, and put on the roster, only when no single sign-on account exists for their address and no other
+workspace lists it. Someone who already has a single sign-on account (whichever workspace's sign-in made it, this one's included:
+no account is anybody's by the name of the workspace that made it, because a name can be taken again), or whose address another
+workspace lists, is refused by a workspace that does not list them (the refusal above: 403 `unknown_user`) until its roster does,
+which an operator sees to; so is one whose first sign-in stopped before the roster was written. A person already on its roster
+signs in as ever, whichever workspace made their account. A workspace that webx-control keeps asks the same: adding someone who has
+an account that is not only the workspace's, or whom another workspace lists, is an operator's, because Strapi gives an address one
+account and Studio one workspace. So is changing the role of someone webx-control made on the spot (at their first sign-in) whom the
+workspace's Strapi roster does not list, when another workspace lists them: the change would list them here and make their account.
+An address is the address without spaces around it and in lower case: Add makes the account and the roster entry that way, and a
+roster entry with spaces around it is another address, which lets nobody in. (Asking who else lists an address reads past such
+spaces, so a mistyped entry refuses more and never admits.)
+
+A person two workspaces list lands in one of them whichever provider they sign in through: Studio resolves the person to the last
+workspace that lists them, in the engine's own order of workspaces, oldest first (a password's session names no workspace). So a workspace's
+provider signs in the people it would open that workspace for, and refuses a person who is on its roster and on another's when the
+other is the one they land in (403 `other_workspace`: "Your address belongs to another workspace too, which a sign-in here would not
+open. Sign in through that workspace's single sign-on, or with your password."), making no account and writing no roster. The words
+name no workspace. Such a person signs in through the provider of the workspace they land in, or with their password. The
+landing is looked up in the workspace list that every request reads, kept for thirty seconds, so a person an operator has just
+listed on a second roster can still sign in through either provider until that copy is renewed.
+
+**A session a provider opened is that workspace's.** The callback seals the engine's two tokens (`lib/providerSession.ts`, with the key
+the second-factor step uses, made from `STRAPI_INTERNAL_SECRET`) together with the key of the workspace whose provider opened the
+session, so the browser can neither read them nor take the workspace off. Where the person is placed in another workspace than that
+one (the workspace they signed in through removed them while another keeps them, or a newer workspace listed them) every request of
+the session is refused (401, "This sign-in was made for another workspace: sign in again."), its renewal ends it (401, reason
+`workspace_changed`, the cookies taken off) and the page sends them to the sign-in, to sign in through the provider of the workspace
+they are placed in. An operator is on no roster and is not ended; a person on no roster is refused as ever (403, "This account belongs
+to no workspace."). A password's session names no workspace and is held to none; nor is a session a provider opened before sessions
+were sealed, which runs out at its normal time. Changing `WEBX_SESSION_COOKIE` ends every session at once.
+
+The same goes for the other two ways an account is made for an address, because an address a workspace lists is that workspace's
+whether or not the engine has an account for it yet (a person whose people webx-control keeps may have none). Public sign-up
+refuses such an address (409, "That e-mail address already belongs to a workspace."). So does Add, in a workspace on any engine
+(the roster is Studio's whichever engine the workspace is on) and in one that webx-control keeps (409, "This person is already a
+member of another workspace: an operator adds them."), unless the workspace lists the address already or, in a workspace that does
+not sign in through webx-control, the person adding is an operator. All of them read the workspace list afresh when they ask who
+lists an address, and wait (503) while it cannot be read, so that no account is made on a guess. The list is read a page at a time,
+oldest first by the engine's own number (so that a record written between two pages cannot make one workspace be read twice and
+another not at all), until the engine's own count of workspaces is reached; one that cannot be read to its end (a page fails, or the
+pages do not add up to the count) is an unreadable list. Each of those questions answers from its own read of the list, never from a copy another
+request holds, and is 503 when that read fails. The engine places a person by the same list, read to its end, and refuses on the
+content it scopes by workspace an account that is not a Super Admin's and that no workspace lists (403, "This account belongs to no
+workspace."): `strapi-cms/src/utils/tenants.ts`, `isUnplacedAdmin` in `strapi-cms/src/index.ts`. A Studio that runs against an engine
+that has not been updated asks it where it places a person whose workspace stands past the first five hundred of the list (what such
+an engine reads), and goes on only when it names the same workspace (`engineConfirmsPlacement`). Where webx-control keeps the
+workspaces' records (`WEBX_CONTROL_HOLDS=tenant`) it asks about everyone, because the rosters it reads there are a copy of Strapi's,
+which the engine places people by: a person the engine places elsewhere, or nowhere, is refused (403) until the two agree: the copy
+is made after Strapi's change, the engine's own map of who belongs to whom is kept for up to thirty seconds (the process that writes a
+workspace's record forgets it at once, another replica of the engine reads the change within the thirty), and an answer of the
+engine's that disagrees with Studio's is not kept, so the next request asks again. The list is put in the engine's order of workspaces (its own number, oldest first) whichever of the two answered it. The engine's console API (the
+screens' branding, users, export and context) and its dashboard (the counts and the monthly report) act for an account that is
+not a Super Admin's in that same workspace, the newest roster that lists it, whatever workspace the request names, and whichever one
+the engine would otherwise make of a request that names none (the one its Host belongs to, or the default workspace); an account no
+roster lists has none and is refused, and counting every workspace together is a Super Admin's alone. A workspace's own service account
+(`svc-<key>@…`), which no roster lists, has in both the workspace that webx-control's signed token names, when it is the account's
+own, for the person and with the role the token names, and none without one. A shared service account (the scheduler's, or one
+`WEBX_SERVICE_ACCOUNTS` names) is placed as any account is: where it is a Super Admin, as the scheduler is by its seed, it names the
+workspace the request names (what Studio's count of a workspace's items asks as); where it is not, normally no roster lists it and it
+is refused, with a token or without, and that count answers 0 as it does for any refusal (the scheduler is made a Super Admin when the
+engine first creates it, and a restart does not change an existing account's role). Only a Super Admin or an Editor of the engine changes a
+workspace's branding (`strapi-cms/src/utils/admin-scope.ts`). Its users route lists, for an account that is not a Super Admin's, the
+people the workspace's roster lists and no other account of the engine, and writes the roster only for a Super Admin or an Editor who has no
+custom role (for a person acting through a workspace's own service account, for the administrator webx-control's token names); apart from
+a Super Admin, whoever writes it may not put on it, as Add may not, an
+address another workspace lists, one the engine already has an account for, or a service account's (409, one answer whichever it
+is; an operator adds such a person). Studio's engine proxy (`app/api/strapi`),
+through which the screens reach those routes with the person's own token, asks first what every other route asks: who the person is
+and where they are placed (a person no roster lists, or a session another workspace's provider opened, is refused there and nothing
+is sent on), and for the routes that decide by a workspace it names the person's own, whatever `?tenant=` the request brings or
+leaves out, unless they are an operator.
+
+Add asks its questions in one order whoever the address belongs to: who may add, the requirement, the seats, a password and the role
+the request brings, and then the address, the roster question and the engine's accounts together, so that an address a roster lists
+and an account no roster lists meet the same answer at every step. An address whose engine account is an operator's or the
+scheduler's is refused by Add in a workspace on any engine (unless an operator adds them), as it is by Add and by a role change in
+one webx-control keeps: listing it would narrow the account to that workspace.
+
+An address that has an engine account which no roster lists is told in the same words as one a roster lists: public sign-up and Add
+answer it with the same status and text as above, and the provider's sign-in with the same 403 `unknown_user`, so asking says
+nothing of which it is. (For a person this workspace lists already, Add answers as the engine does.) What cannot be hidden is the
+answer for an address nobody holds, which is made: a workspace, a person, an account. The provider's sign-in also counts the
+sign-ins it refuses to each calling address, as many in as long as the password sign-in's attempts are counted (ten in ten minutes,
+`WEBX_AUTH_RATE_MAX`; `lib/refusedSignIns.ts`), and answers "The sign-in service cannot be reached — please try again shortly."
+(`sso_unavailable`) to an address that has reached that number: the middleware counts POSTs before a handler answers, and cannot
+count what the callback, a GET, refuses. A callback takes its place in the count before it asks anything and gives it back unless it
+is refused, so callbacks that arrive together are each held to the number; the count is of those under way as well as those refused.
+
+What puts a person on a workspace's roster, or takes them off it, in a workspace on the Strapi engine (a first sign-in, Add, Remove)
+takes turns per workspace: each writes the roster as it is then and reads it back, so people who sign in for the first time at the
+same moment (an organisation's first morning with single sign-on), or an administrator adding or removing someone meanwhile, do
+not drop one another.
+
 The old behaviour is kept for a workspace that never chose because "off means turned away, as today" is true only for a
 workspace that signs in through webx-control (its `allow_jit` is off by default); the Studio's own single sign-on has always
 made accounts. Making the default "off" for workspaces that never chose would be a change of behaviour for every workspace with
@@ -222,8 +318,9 @@ Every change writes one row to the Audit log: `sso_require_enable`, `sso_require
   for a roster of up to 300 people; a bigger roster gets the question before turning the requirement on without the number, and
   the question still says that passwords stop working for everyone.
 - **A person who already has a single sign-on account keeps its role.** The account belongs to the engine and is shared by every
-  workspace the person signs in to (one account per e-mail address), so "the lowest role" is the role of an account made now.
-  Someone whose account another workspace's sign-in made keeps the role it has, whatever this workspace chose.
+  workspace that lists the person (one account per e-mail address), so "the lowest role" is the role of an account made now.
+  Someone whose account another workspace's sign-in made keeps the role it has, whatever this workspace chose, and signs in to this
+  workspace once it lists them (section 4).
 - **Sessions already open** are not ended at the moment the requirement is turned on; they are not renewed, so they end with their
   access token (section 2). The engine's own admin sign-in is a different door.
 - **A person on a roster who is also an operator** is treated as a member and refused a password. Operators should be on no roster.
@@ -261,7 +358,8 @@ Every change writes one row to the Audit log: `sso_require_enable`, `sso_require
 - **The last-administrator count follows the engine's accounts as they are**: an account the deprovisioning job has not yet
   switched off, though the provider no longer lists the person, still counts until the job runs.
 - **A lookup of an account by address** reads the engine's first twenty matches for the address, as it always did; an address
-  that is part of twenty or more others would not be found.
+  that is part of twenty or more others would not be found, and is then answered as the engine answers it (400), not as the
+  sentences above.
 - **Records left behind**: a single sign-on record whose account was deleted in the engine's own admin counts for nothing (the
   account has to exist, and the record has to name it), but stays until someone removes it; the multi-factor enrolment of a
   deleted account stays too. The re-making of a machine password goes by the account number the record names, without asking the
@@ -274,6 +372,79 @@ Every change writes one row to the Audit log: `sso_require_enable`, `sso_require
   screens no longer offer them the buttons; an administrator or an operator does it instead. A workspace with no administrator at all (everyone an
   Author) needs an operator to add one. What is already in place does not change: the people, the provider and the roles stay as
   they were.
+- **A provider makes people who are new, and does not join one who already exists** (section 4). A workspace with single sign-on
+  refuses, until it lists them, a person who already has a single sign-on account or whose address another workspace lists,
+  whatever it chose, from the first request after Studio is updated: nothing is migrated and there is no setting to turn on. What
+  an existing workspace notices: a person who signs in to its provider for the first time and already has an account (made by
+  another workspace's sign-in, or by an earlier sign-in of its own that stopped before the roster was written) is told "There is no
+  account for you in this workspace", and an operator lists them there. What is already in place does not change: everyone on a
+  roster signs in as before (a person two workspaces list, through the provider of the workspace they land in: section 4), and so does everyone who is new to the engine and to every roster.
+  Public sign-up and Add refuse an address another workspace lists too, from the same request on: that person's account is made by
+  the workspace that lists them. So does a role change in a workspace webx-control keeps, for a person webx-control made on the
+  spot whom Strapi does not list.
+- **What is not closed** by the questions above. None of it is a way to sign in as somebody else.
+  - Each of them reads the workspace list afresh (public sign-up, the first sign-in of someone new, an Add of an address this
+    workspace does not list). Public sign-up is limited to ten in ten minutes per address, and so are the sign-ins the provider's
+    callback refuses; many addresses together can still cost the engine one read each. The count is per client address as
+    `lib/clientAddress.ts` works it out, as the password sign-in's is: where no reverse proxy is trusted (`WEBX_TRUSTED_PROXIES`),
+    callers share one count.
+  - What lists a person on a roster, and what it asks first. Add (in a workspace on any engine, and in one webx-control keeps), a
+    first sign-in of someone new and public sign-up make an account and list the address; a role change in a workspace webx-control
+    keeps lists a member webx-control made on the spot. Each asks whether another workspace lists the address. Add and sign-up ask as
+    well whether the engine has an account for it that no roster lists (an operator's, the scheduler's, or one another workspace's
+    sign-in made); in a workspace webx-control keeps Add asks that for an operator included, since it lists an address that has an
+    account, and asks about an operator's or the scheduler's account for a person webx-control has already as for a new one. A
+    role change asks only about an operator's account (the Super Admin role), because the next try of a role change that stopped
+    half way finds the account it made. Where a refusal above says an operator lists the person, the operator puts the address
+    on the workspace's roster (the list of e-mail addresses in its record) directly: through the generic entries route for the record,
+    signed in as an operator, or in the engine's own admin panel. A workspace whose people webx-control keeps needs the person to be a
+    member there as well.
+  - Add, Remove and a role change in a workspace webx-control keeps read the workspace's roster afresh before they write it, but
+    do not take their turn on it or read it back, as the first sign-ins, Add and Remove of the other workspaces do: two of them at
+    the very same instant can undo one another's change to the roster (an entry dropped, or one kept that was taken off).
+    webx-control has the right people either way; doing the same change again brings Strapi in step. The read is their own: a roster
+    that cannot be read is refused (503) and nothing is written from the copy this process holds, and an engine account that no
+    roster lists any more is deleted only on such a read too (left where it cannot be had).
+  - `webx-control/tools/users-map.mjs`, which maps accounts when a workspace's people move to webx-control, reads a roster entry
+    with spaces around it as the person it lists, where Studio does not (the entry is another address and lets nobody in), so it
+    can map a person whom Studio does not let in until the entry is corrected.
+  - Taking turns on a workspace's roster holds the people behind one that waits: an engine that does not answer holds the first
+    sign-ins, Adds and Removes of that workspace until it does. A roster written by another process at the very instant (a second
+    instance, the engine's own admin) can still take one write: each write is read back and made again up to three times, and a
+    person whose roster write fails (503) is left with an account and no roster entry, which an operator lists.
+  - A role change in a workspace webx-control keeps asks who else lists the address and whether its engine account is an operator's,
+    but not whether the engine has another account for it that no roster lists (Add asks both): a person webx-control made on the
+    spot, whose address is such an account's (one that is not a Super Admin's and that no roster lists), could be listed on the
+    workspace's roster by a role change, which takes the account to that workspace. It needs a workspace whose people webx-control
+    makes on the spot (`allow_jit`), which an operator switches on.
+  - The seat check of an Add and the last-administrator check of a Remove read the workspace's record as this process last read it (up
+    to thirty seconds old), before the roster's turn: two Adds at the same instant can each find a seat free and exceed the plan's
+    count by one, and two Removes each see the other person still there (the item above on removals says what that leaves). Neither
+    reaches another workspace. Deciding inside the turn would hold the people behind a check that asks the engine eight people at a
+    time.
+  - A Studio that goes out before the engine is updated refuses, for a person whose workspace stands past the first five hundred, what
+    it cannot confirm with the engine (403, or 503 when the engine cannot be asked); that is Studio's only. An engine that has not
+    been updated reads five hundred workspaces for its own admin panel and its console API as before, so an account that is not a
+    Super Admin's, whose workspace is past them, reads unscoped there until the engine is updated: update the engine first. Nor does
+    such an engine apply to its console API and its dashboard what section 4 says of them (the workspace an account acts in, who
+    changes the branding): Studio's engine proxy applies it to what goes through it, and the engine to what reaches it any other way,
+    so both are needed, the engine first. A Studio that goes out first opens nothing that was shut; what the engine decides itself, it
+    decides as before.
+  - **Deploy every engine replica first, then Studio.** While the two versions serve together (a rolling update, or more than one
+    engine or Studio): an engine replica that has not been updated decides for what reaches it directly as before, so the narrowing
+    of the dashboard and the console to the person's own workspace, and the rule on who changes the branding and the roster, hold on
+    the updated replicas only; a Studio that has not been updated behaves as it did, and what an updated engine decides for itself
+    holds whichever Studio is in front of it; and where Studio asks the engine where it places a person (past the five hundredth
+    workspace, or where webx-control keeps the workspaces' records), an updated and an old replica can answer differently, so some
+    people are refused (403) now and then until the last replica is updated. A person is never let through on that: the refusal is
+    what a difference between the two does.
+  - The binding of a provider's session to its workspace is Studio's: the engine's own admin panel honours the engine's session as
+    ever. A Studio with no `STRAPI_INTERNAL_SECRET` seals under a key its process made up, so a restart (or a second instance) ends
+    the sessions it sealed; every install has the secret.
+  - The engine's own admin panel can write any workspace's roster without these questions, and its console API's roster write asks
+    two of them (that the caller is one of the workspace's administrators, and Add's refusals of an address another workspace
+    lists, one the engine already has an account for and a service account's), not the seats, the requirement or the last administrator: an installation that
+    reaches the engine from browsers has nothing of Studio's in front of that door. The engine is meant to be on a private network.
 - **The rules' audit rows are best effort**, like every audit row in Studio: a failure to write one is swallowed, so a change can
   stand without its row if the engine fails at that moment.
 - **The provider's e-mail address is taken as it comes.** Studio's own single sign-on does not check that the provider marks the
@@ -303,10 +474,20 @@ source for each workspace, the one that signs its people in.
 | What | Where |
 |---|---|
 | The rules: defaults, who may change them, what a sign-in does | `webx-studio/lib/cms/signOnRules.ts` |
+| That single sign-on makes people who are new and takes nobody who exists | `planSsoSignIn` in `lib/cms/signOnRules.ts`; `ssoLogin` and `listedByAnotherWorkspace` in `lib/cms/governance.ts` |
+| That public sign-up, Add and a role change make no account for an address another workspace lists | `selfServeSignup`, the Add and the role changes in `lib/cms/governance.ts` (`listedByAnotherWorkspace`, `assertNotAnotherWorkspacesAddress`) |
+| That the roster is written one write at a time, as it is then, and read back | `settleRoster` in `lib/cms/governance.ts` |
+| That an address that has an account is told as one a roster lists is, and the provider's refusals are counted | `selfServeSignup`, the Add and `ssoLogin` in `lib/cms/governance.ts`; `lib/refusedSignIns.ts`; `app/api/auth/sso/callback/route.ts` |
+| That the workspace list is read to its end, by Studio and by the engine | `readWorkspaces`, `readWorkspacesNow` in `lib/cms/governance.ts`; `strapi-cms/src/utils/tenants.ts`, `adminTenantFor` in `strapi-cms/src/utils/custom-role.ts`, `tenantByKey` in `strapi-cms/src/index.ts` |
+| That the engine refuses an account no workspace lists, and Studio asks it where it places a person past the first five hundred | `isUnplacedAdmin` in `strapi-cms/src/index.ts`; `engineConfirmsPlacement` in `lib/cms/governance.ts` |
+| That a provider's session is its workspace's | `lib/providerSession.ts`, `lib/sealedCookie.ts`, `sessionWorkspace` in `lib/strapi.ts`; `assertSessionIsForPlacement`, `providerSessionEnded`, `sessionIsForAnotherWorkspace` in `lib/cms/governance.ts`; `app/api/auth/sso/callback/route.ts`, `app/api/auth/refresh/route.ts`, `components/SessionKeeper.tsx` |
+| That a password meets the engine's rule before anything is made, and an account the engine would not activate is taken back | `passwordProblem` in `lib/cms/genPassword.ts`; `selfServeSignup` and the Add in `lib/cms/governance.ts`; `create` in `lib/cms/strapi.ts` |
+| That a person two workspaces list signs in through the one they land in | `ssoLogin` in `lib/cms/governance.ts` |
 | Reading and writing the switches; the password check; the sign-in plan; the provider held still and proven per person; the last administrator; who may add and remove people and change a custom role | `webx-studio/lib/cms/governance.ts` (`getSignOnRules`, `saveSignOnRules`, `passwordSignInRequiresSso`, `someWorkspaceRequiresSso`, `passwordSessionEnds`, `ssoLogin`, `providerFingerprint`, `rememberSignedIn`, `saveTenantSsoConfig`, `governed.auth.create`, `governed.auth.remove`, `saveCustomRole`, `deleteCustomRole`, `assignCustomRole`, `forgetSsoCredential`) |
 | The one field the rules added to the engine's content model | `content-model/api/sso-credential/sso-credential/schema.json` (`provedWith`, JSON, private) |
 | The password sign-in, its second step, the renewal | `webx-studio/app/api/auth/login/route.ts`, `app/api/auth/mfa/verify-login/route.ts`, `app/api/auth/refresh/route.ts` |
 | The rules API | `webx-studio/app/api/cms/sso/rules/route.ts` |
 | What the Users, Roles and single sign-on screens are told about who may use Add, Remove, the role buttons and Save | `webx-studio/app/api/cms/auth/access/route.ts`, `GET /api/cms/sso` (`mayChange`), `offerOf` in `lib/cms/signOnRules.ts` |
 | What the sign-in page says | `webx-studio/components/login/messages.ts`, `useSignIn.ts` |
-| Tests: off is unchanged; on is enforced; nobody is locked out; accounts made on and off; who may add, remove, change the provider and change a role | `webx-studio/tests/sign-on-rules.test.ts` |
+| Tests: off is unchanged; on is enforced; nobody is locked out; accounts made on and off; who may add, remove, change the provider and change a role; the questions Add asks; a provider's session and its workspace; the count of refused sign-ins; passwords | `webx-studio/tests/sign-on-rules.test.ts`, `tests/provider-session.test.ts`, `tests/identity-people.test.ts` |
+| Tests: the engine reads the workspace list to its end and refuses an account no workspace lists | `strapi-cms/tests/tenant-map.test.ts` |

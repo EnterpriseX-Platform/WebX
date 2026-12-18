@@ -51,6 +51,11 @@ const accounts: Account[] = [
 const LEGACY: Record<string, string> = { "Bearer legacy-ann": "ann@acme.local", "Bearer legacy-nan": "nan@globex.local", "Bearer legacy-ops": "ops@webx.local" };
 /** the next writes of the tenant row that Strapi fails (a removal whose second half fails) */
 let failTenantWrites = 0;
+/** the next reads of the workspace list that Strapi fails (the roster cannot be read at the moment Strapi is brought in step) */
+let failTenantReads = 0;
+/** at the n-th look for an account by this address: something happens meanwhile (a roster listed by someone else), and from then on the
+ * list cannot be read: the moment between webx-control's write of an Add and Strapi's */
+let atLookup: { email: string; nth: number; seen: number; then: () => void } | null = null;
 const strapiWrites: { method: string; path: string; body: any }[] = [];
 const realFetch = globalThis.fetch;
 async function peopleFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -71,6 +76,7 @@ async function peopleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
   if (u.pathname === "/admin/roles") return json({ data: ROLES });
   if (u.pathname === "/admin/users" && method === "GET") {
     const q = (u.searchParams.get("_q") || "").toLowerCase();
+    if (atLookup && q === atLookup.email && ++atLookup.seen === atLookup.nth) { atLookup.then(); failTenantReads = 999; }
     return json({ data: { results: accounts.filter((a) => !q || a.email.includes(q)).map(view) } });
   }
   if (u.pathname === "/admin/users" && method === "POST") {
@@ -93,6 +99,7 @@ async function peopleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
       Object.assign(t, body);
       return json({ data: t });
     }
+    if (failTenantReads > 0) { failTenantReads--; return json({ error: { message: "Strapi is down" } }, 500); }
     return json({ results: tenants, pagination: { total: tenants.length, pageCount: 1 } });
   }
   if (u.pathname.includes("api::agent-job.agent-job")) {
@@ -453,6 +460,159 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
       assert.equal(r.status, 409, `${email}: ${JSON.stringify(r.json)}`);
       assert.equal((await member(email))?.role ?? null, null, `${email} is not a member`);
       assert.ok(!acme().adminEmails.includes(email), `${email} is not on acme's roster`);
+    }
+  });
+
+  it("an operator's or the scheduler's address is an operator's to add in a workspace on any engine: a Rust one has no accounts of its own and still asks (fourth independent read, 18 Dec 2026)", async () => {
+    // the roster is Strapi's whichever engine the workspace is on, and so are these accounts: listing the address would narrow them to acme
+    const was = acme().engine;
+    acme().engine = "rust";
+    lib.gov.invalidateTenantCache();
+    try {
+      const before = JSON.stringify({ accounts, roster: acme().adminEmails, assignments: acme().customRoleAssignments });
+      for (const email of ["root@webx.local", "scheduler@webx.local", "ops@webx.local"]) { // the third is an Editor on no roster
+        const r = await addUser(lea, { firstname: "X", lastname: "", email, roleId: "author" });
+        assert.equal(r.status, 409, `${email}: ${JSON.stringify(r.json)}`);
+        assert.equal((await member(email))?.role ?? null, null, `${email} is not a member`);
+      }
+      assert.equal(JSON.stringify({ accounts, roster: acme().adminEmails, assignments: acme().customRoleAssignments }), before, "nobody was listed and nothing was made");
+    } finally {
+      acme().engine = was;
+      lib.gov.invalidateTenantCache();
+    }
+  });
+
+  it("a member webx-control made on the spot whose address is an operator's is not listed on the roster by a role change either", async () => {
+    assert.ok([200, 201].includes((await admin("PUT", "/admin/users/root@webx.local", { memberships: [{ tenantKey: "acme", role: "author", customRole: null }] })).status));
+    try {
+      const state = () => JSON.stringify({ accounts, roster: acme().adminEmails, assignments: acme().customRoleAssignments });
+      const before = state();
+      const r = await setRole(lea, "root@webx.local", { role: "editor" });
+      assert.equal(r.status, 409, JSON.stringify(r.json));
+      assert.match(String(r.json?.error), /already a member of another workspace: an operator adds them/);
+      assert.equal((await member("root@webx.local"))?.role, "author", "webx-control was not written either");
+      assert.equal(state(), before, "the operator is on no roster still");
+    } finally {
+      await admin("PUT", "/admin/users/root@webx.local", { memberships: [] });
+    }
+  });
+
+  it("nor by an Add of that member again: the address of an operator's account is asked about for a person webx-control has already too (fifth round, 18 Dec 2026, N3)", async () => {
+    assert.ok([200, 201].includes((await admin("PUT", "/admin/users/root@webx.local", { memberships: [{ tenantKey: "acme", role: "author", customRole: null }] })).status));
+    try {
+      const state = () => JSON.stringify({ accounts, roster: acme().adminEmails, assignments: acme().customRoleAssignments });
+      const before = state();
+      const r = await addUser(lea, { firstname: "Ro", lastname: "Ot", email: "root@webx.local", roleId: "editor" });
+      assert.equal(r.status, 409, JSON.stringify(r.json));
+      assert.match(String(r.json?.error), /already has an account that is not only this workspace's: an operator adds them/);
+      assert.equal((await member("root@webx.local"))?.role, "author", "webx-control was not written either");
+      assert.equal(state(), before, "the operator is on no roster still, and no account was touched");
+    } finally {
+      await admin("PUT", "/admin/users/root@webx.local", { memberships: [] });
+    }
+  });
+
+  it("an Add whose roster cannot be read when Strapi is brought in step writes nothing from the copy it had; trying again keeps who was listed meanwhile (fifth round, N4)", async () => {
+    const address = "nina@acme.local";
+    // between webx-control's write and the roster's read, someone else lists a person on acme's roster, and the list cannot be read any more
+    atLookup = { email: address, nth: 2, seen: 0, then: () => { acme().adminEmails.push("late@acme.local"); } };
+    const failed = await addUser(lea, { firstname: "Nina", lastname: "N", email: address, roleId: "author" });
+    atLookup = null; failTenantReads = 0;
+    try {
+      assert.equal(failed.status, 502, JSON.stringify(failed.json));
+      assert.match(String(failed.json?.error), /Added in webx-control, but Strapi could not be brought in step/);
+      assert.ok(acme().adminEmails.includes("late@acme.local"), "who was listed meanwhile is still listed: nothing was written from the old copy");
+      assert.ok(!acme().adminEmails.includes(address), "and the person is not listed yet");
+      assert.equal((await member(address))?.role, "author", "webx-control has them, which is what the retry finishes");
+      const again = await addUser(lea, { firstname: "Nina", lastname: "N", email: address, roleId: "author" });
+      assert.equal(again.status, 200, JSON.stringify(again.json));
+      assert.ok(acme().adminEmails.includes(address) && acme().adminEmails.includes("late@acme.local"), "the retry lists them and keeps the other");
+    } finally {
+      await removeUser(lea, address);
+      acme().adminEmails.splice(acme().adminEmails.indexOf("late@acme.local"), 1);
+      lib.gov.invalidateTenantCache();
+    }
+  });
+
+  it("a removal whose roster cannot be read when Strapi is brought in step writes nothing from the copy it had either, and trying again finishes it (fifth round, N4)", async () => {
+    const address = "otto@acme.local";
+    assert.equal((await addUser(lea, { firstname: "Otto", lastname: "O", email: address, roleId: "author" })).status, 200);
+    try {
+      acme().adminEmails.push("late@acme.local"); // listed by someone else since this process last read the list
+      failTenantReads = 999;
+      const failed = await removeUser(lea, address);
+      failTenantReads = 0;
+      assert.equal(failed.status, 503, JSON.stringify(failed.json));
+      assert.ok(acme().adminEmails.includes("late@acme.local"), "who was listed meanwhile is still listed");
+      assert.ok(acme().adminEmails.includes(address), "Strapi still lists the person: nothing was written");
+      assert.equal(await member(address), null, "webx-control has let them go");
+      const again = await removeUser(lea, address);
+      assert.equal(again.status, 200, JSON.stringify(again.json));
+      assert.ok(!acme().adminEmails.includes(address) && acme().adminEmails.includes("late@acme.local"));
+    } finally {
+      failTenantReads = 0;
+      const at = acme().adminEmails.indexOf("late@acme.local");
+      if (at >= 0) acme().adminEmails.splice(at, 1);
+      lib.gov.invalidateTenantCache();
+    }
+  });
+
+  it("an address another workspace lists is theirs, with an engine account or without one (a viewer has none): webx-control's Add asks that too", async () => {
+    const initech = tenants.find((t) => t.key === "initech");
+    initech.adminEmails.push("viewer@initech.local");
+    lib.gov.invalidateTenantCache();
+    assert.ok(!accounts.some((a) => a.email === "viewer@initech.local"), "no engine account");
+    const r = await addUser(lea, { firstname: "Vi", lastname: "Ewer", email: "viewer@initech.local", roleId: "author" });
+    assert.equal(r.status, 409, JSON.stringify(r.json));
+    assert.match(String(r.json?.error), /already a member of another workspace: an operator adds them/);
+    assert.equal((await member("viewer@initech.local"))?.role ?? null, null, "not a member here");
+    assert.ok(!acme().adminEmails.includes("viewer@initech.local"), "not on acme's roster");
+    assert.ok(!accounts.some((a) => a.email === "viewer@initech.local"), "and no account was made");
+    initech.adminEmails.splice(initech.adminEmails.indexOf("viewer@initech.local"), 1);
+    lib.gov.invalidateTenantCache();
+  });
+
+  it("an address this workspace's roster lists already is its own to add to webx-control, though another workspace lists it too", async () => {
+    const initech = tenants.find((t) => t.key === "initech");
+    acme().adminEmails.push("dual@acme.local");
+    initech.adminEmails.push("dual@acme.local");
+    lib.gov.invalidateTenantCache();
+    try {
+      const added = await addUser(lea, { firstname: "Du", lastname: "Al", email: "dual@acme.local", roleId: "author" });
+      assert.equal(added.status, 200, JSON.stringify(added.json));
+      assert.equal((await member("dual@acme.local"))?.role, "author");
+    } finally {
+      await removeUser(lea, "dual@acme.local");
+      initech.adminEmails.splice(initech.adminEmails.indexOf("dual@acme.local"), 1);
+      const at = accounts.findIndex((a) => a.email === "dual@acme.local");
+      if (at >= 0) accounts.splice(at, 1);
+      lib.gov.invalidateTenantCache();
+    }
+  });
+
+  it("a person webx-control made on the spot is on no roster: bringing them into Strapi asks what Add asks, in a role change, a custom role and an Add again", async () => {
+    // webx-control makes members on the spot at a sign-in (allow_jit) and tells Strapi nothing; here its operator API does it
+    const initech = tenants.find((t) => t.key === "initech");
+    initech.adminEmails.push("viewer@initech.local"); // another workspace lists them, and the engine has no account for them (a viewer)
+    lib.gov.invalidateTenantCache();
+    assert.ok([200, 201].includes((await admin("PUT", "/admin/users/viewer@initech.local", { memberships: [{ tenantKey: "acme", role: "author", customRole: null }] })).status));
+    try {
+      const state = () => JSON.stringify({ accounts, roster: acme().adminEmails, assignments: acme().customRoleAssignments });
+      const before = state();
+      const refused = (r: { status: number; json: any }, what: string) => {
+        assert.equal(r.status, 409, `${what}: ${JSON.stringify(r.json)}`);
+        assert.match(String(r.json?.error), /already a member of another workspace: an operator adds them/, what);
+      };
+      refused(await setRole(lea, "viewer@initech.local", { role: "editor" }), "a role change");
+      refused(await setRole(lea, "viewer@initech.local", { role: "author", customRole: "reviewer" }), "a custom role through the role change");
+      refused(await addUser(lea, { firstname: "Vi", lastname: "", email: "viewer@initech.local", roleId: "editor" }), "an Add of a member webx-control has already");
+      refused(await call(lea, "POST", "/x", () => lib.helpers.handle(() => lib.gov.assignCustomRole("acme", "viewer@initech.local", "reviewer"))), "assigning a custom role");
+      assert.equal((await member("viewer@initech.local"))?.role, "author", "webx-control was not written either");
+      assert.equal(state(), before, "no account was made and nobody was listed");
+    } finally {
+      await admin("PUT", "/admin/users/viewer@initech.local", { memberships: [] });
+      initech.adminEmails.splice(initech.adminEmails.indexOf("viewer@initech.local"), 1);
+      lib.gov.invalidateTenantCache();
     }
   });
 

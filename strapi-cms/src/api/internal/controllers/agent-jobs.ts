@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { hasInternalSecret } from '../../../utils/internal-secret';
 
 /**
  * Background job leases for webx-studio's agent worker (lib/agent/worker.ts).
@@ -20,8 +21,7 @@ const RECLAIM_BASE_MS = 30_000;
 const EVENTS_KEPT = 200;
 
 function authorized(ctx: any): boolean {
-  const secret = process.env.WEBX_INTERNAL_SECRET;
-  if (!secret || ctx.request.header['x-internal-secret'] !== secret) {
+  if (!hasInternalSecret(ctx)) {
     ctx.status = 401;
     ctx.body = { error: 'unauthorized' };
     return false;

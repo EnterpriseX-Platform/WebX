@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { sessionEngine, strapiMe, strapiGet } from "@/lib/strapi";
 import { engineAuth } from "@/lib/engineAuth";
 import { wordpressMe } from "@/lib/wordpress";
-import { resolveMyTenant, mfaEnforcementStatus, controlWorkspaces, workspaceEngine, workspacePlans } from "@/lib/cms/governance";
+import { resolveMyTenant, mfaEnforcementStatus, controlWorkspaces, workspaceEngine, workspacePlans, sessionIsForAnotherWorkspace } from "@/lib/cms/governance";
 import { controlSession, hasControlCookie } from "@/lib/identity";
 import { planLimitsOn } from "@/lib/plans";
 // Studio's frame. "@edition/" is components/enterprise when that folder is there and components/community when it is not
@@ -50,6 +50,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const wp = engine === "wordpress";
   const me = auth ? await (wp ? wordpressMe(auth.credential) : strapiMe(auth.credential)) : null;
   if (!me) redirect("/login");
+  // E2: a session a workspace's single sign-on provider opened is that workspace's; where the person is another's now (removed from it,
+  // listed by a newer one) every question this page asks would be refused: they sign in again instead (lib/providerSession.ts)
+  if (!wp && me.email && (await sessionIsForAnotherWorkspace(String(me.email)).catch(() => false))) redirect("/login");
 
   // Tenants come from the WebX console endpoint when present; otherwise a
   // single workspace. The console endpoint is Strapi-admin-session-only

@@ -18,6 +18,8 @@ import {
   offerOf, PROOF_MAX_AGE_MS, PROOF_REFRESH_MS, proofHolds, proofsOf, RULE_FAULTS, requireSsoInForce, ruleFault, someoneCanStillSignIn, ssoIsUsable,
 } from "../lib/cms/signOnRules";
 
+import { forgetRefusals } from "../lib/refusedSignIns";
+
 if (typeof (globalThis as any).AsyncLocalStorage !== "function") (globalThis as any).AsyncLocalStorage = AsyncLocalStorage;
 
 const SSO = { enabled: true, issuerUrl: "https://idp.example.test/realms/acme", clientId: "webx-studio", clientSecretEnc: "iv.ct.tag" };
@@ -67,10 +69,12 @@ describe("the rules: both off until somebody chooses", () => {
       const s = { ...SSO, autoCreate };
       assert.deepEqual(planSsoSignIn(s, { onRoster: true, hasAccount: true }), { ok: true, createAccount: false, role: autoCreate === undefined ? "editor" : "lowest", joinRoster: false });
     }
-    // an account an earlier sign-in made (here or in another workspace) is not made again, but a person it makes a member joins the roster
-    assert.deepEqual(planSsoSignIn({ ...SSO, autoCreate: true }, { onRoster: false, hasAccount: true }), { ok: true, createAccount: false, role: "lowest", joinRoster: true });
-    // off: the account is not this workspace's member, so it is refused (an account another workspace's sign-in made is nobody here)
-    assert.deepEqual(planSsoSignIn({ ...SSO, autoCreate: false }, { onRoster: false, hasAccount: true }), { ok: false });
+    // an account an earlier sign-in made in another workspace is not made again, and a workspace that does not list the person does not
+    // take them, whatever was chosen: its provider is whichever its administrators point it at, so a provider makes people who are new
+    // (the account is not this workspace's member, so it is refused: no account is anybody's by the name of the workspace that made it)
+    for (const autoCreate of [undefined, true, false]) {
+      assert.deepEqual(planSsoSignIn({ ...SSO, autoCreate }, { onRoster: false, hasAccount: true }), { ok: false }, String(autoCreate));
+    }
   });
 
   it("takes the lowest role to be the engine's Author and never anything higher", () => {
@@ -336,9 +340,29 @@ let registryDown = false;
 let meCalls = 0;
 /** the engine does not answer who a token belongs to (a hung connection, not an error) */
 let meHangs = false;
+/** the engine cannot be reached at all (a connection that is refused or reset), as it is while it restarts */
+let engineUnreachable = false;
 /** called with how many times the workspace list has been read since it was set: for a test that changes a record between two reads */
 let tenantListHook: ((n: number) => void) | null = null;
 let tenantListReads = 0;
+/** the order each read of the list asked for (the `sort` it sent, null for none): an engine that is asked for none answers in the order
+ * it keeps its rows in, which is the order of `tenants` here, and one that is asked for the number's order answers in that */
+let tenantListSorts: (string | null)[] = [];
+/** called with how many times the list has been read: a promise it returns holds that read's answer back (the answer is the one the engine
+ * had when the read arrived, and whether it is an error is decided then too), for a test of reads that overlap */
+let tenantListGate: ((n: number) => Promise<void> | undefined) | null = null;
+/** how many times a workspace's record was written; and how many of the next writes the engine answers and keeps no trace of, because
+ * another process wrote the whole record over them */
+let tenantPuts = 0;
+let dropTenantWrites = 0;
+/** how many of the next writes of a workspace's record the engine answers with an error */
+let failTenantPuts = 0;
+/** the engine makes the next account only once this has been released: a test holds an Add there to let something else happen */
+let userCreateGate: Promise<void> | null = null;
+let userCreateReached: (() => void) | null = null;
+/** how many workspace records were made; how many more workspaces than it lists the engine says it holds */
+let tenantPosts = 0;
+let tenantTotalExtra = 0;
 /** the engine's list of accounts does not answer */
 let usersDown = false;
 /** the engine's list of single sign-on records does not answer */
@@ -347,10 +371,23 @@ let credentialsDown = false;
 let releases: any[] = [];
 let published: string[] = [];
 let customRoles: any[] = [];
+/** What the engine answers when Studio asks where it places a person (strapi-cms's /api/internal/custom-role-permissions): "whole" is
+ * an engine that maps people from every workspace it holds; "first500" the one built before 18 Dec 2026, which read the first 500 and no
+ * more, so it places nobody on a roster after them; the rest are an engine that is down, one that places everyone in another workspace,
+ * and one that turns the shared secret away. `placementAsked` is who it was asked about. */
+let engineMap: "whole" | "first500" | "down" | "elsewhere" | "no_secret" = "whole";
+let placementAsked: string[] = [];
+/** the engine refuses to activate the accounts it makes (as it does a password its rules do not take), after it has made them */
+let activationRefused = false;
+/** what Studio's engine proxy (app/api/strapi) sent on to the engine: the routes the screens use there, with the query and the credential */
+let proxied: { method: string; path: string; search: string; auth: string }[] = [];
 
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input instanceof Request ? input.url : input);
+  // WordPress has nothing behind it here: it answers that it is not there, as it does when it is down
+  if (url.startsWith("http://localhost:8081/wp-json")) return new Response(JSON.stringify({ code: "no_wordpress" }), { status: 503, headers: { "content-type": "application/json" } });
   if (!url.startsWith(STRAPI)) return realFetch(input, init);
+  if (engineUnreachable) throw new TypeError("fetch failed");
   const method = init?.method ?? "GET";
   const u = new URL(url);
   const auth = new Headers(init?.headers as any).get("authorization") || "";
@@ -358,6 +395,13 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
   const view = (a: Account) => ({ id: a.id, email: a.email, isActive: a.isActive, roles: a.roles });
   const list = (rows: any[]) => json({ results: rows, pagination: { total: rows.length, pageCount: 1 } });
+
+  // the routes Studio's engine proxy forwards (app/api/strapi): recorded as they arrive, and answered with an empty list
+  if (u.pathname.startsWith("/api/console/") || u.pathname.startsWith("/api/analytics/") || u.pathname === "/upload"
+    || /^\/content-manager\/collection-types\/api::(block-type|icon)\./.test(u.pathname) || u.pathname.startsWith("/uploads/")) {
+    proxied.push({ method, path: u.pathname, search: u.search, auth });
+    return json({ data: [] });
+  }
 
   if (u.pathname === "/admin/login" && method === "POST") {
     logins.push(body.email);
@@ -381,12 +425,25 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     });
   }
   if (u.pathname === "/admin/roles") return json({ data: roles });
+  if (u.pathname === "/api/internal/custom-role-permissions") {
+    const asked = (u.searchParams.get("email") || "").toLowerCase();
+    placementAsked.push(asked);
+    if (engineMap === "down") return json({ error: "down" }, 500);
+    if (engineMap === "no_secret" || new Headers(init?.headers as any).get("x-internal-secret") !== "internal") return json({ error: "unauthorized" }, 401);
+    // the newest roster, by the engine's own number, that lists the address, among the workspaces this engine reads: not in the order of
+    // this array, which is not the order Studio reads the list in either unless it asks for the engine's (it does, and a test says so)
+    const read = [...tenants].sort((a, b) => a.id - b.id).slice(0, engineMap === "first500" ? 500 : undefined);
+    const mine = read.filter((t) => (t.adminEmails || []).some((e: string) => String(e).toLowerCase() === asked)).pop();
+    return json({ tenantKey: engineMap === "elsewhere" ? "globex" : (mine?.key ?? null), hasCustomRole: false });
+  }
   if (u.pathname === "/admin/users" && method === "GET") {
     if (usersDown) return json({ error: { message: "down" } }, 500);
     const q = (u.searchParams.get("_q") || "").toLowerCase();
     return json({ data: { results: accounts.filter((a) => !q || a.email.includes(q)).map(view) } });
   }
   if (u.pathname === "/admin/users" && method === "POST") {
+    const gate = userCreateGate;
+    if (gate) { userCreateGate = null; userCreateReached?.(); await gate; }
     if (accounts.some((a) => a.email === body.email)) return json({ error: { message: "Email already taken" } }, 400);
     const a: Account = { id: nextId++, email: body.email, password: "", isActive: false, roles: roles.filter((r) => body.roles.includes(r.id)) };
     accounts.push(a);
@@ -398,6 +455,12 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     if (i < 0) return json({ error: "not found" }, 404);
     if (method === "DELETE") { accounts.splice(i, 1); return json({ data: {} }); }
     if (method === "PUT") {
+      // the engine's rules for a password, applied when it is set: 8 characters, 72 bytes, a lowercase, an uppercase, a digit
+      const p = body.password;
+      if (activationRefused && body.isActive === true) return json({ error: { message: "refused" } }, 400);
+      if (p !== undefined && !(typeof p === "string" && p.length >= 8 && Buffer.byteLength(p) <= 72 && /[a-z]/.test(p) && /[A-Z]/.test(p) && /\d/.test(p))) {
+        return json({ error: { message: "password must contain at least one lowercase character, one uppercase character and one number" } }, 400);
+      }
       if (body.password !== undefined) accounts[i].password = body.password;
       if (body.isActive !== undefined) accounts[i].isActive = body.isActive;
       return json({ data: view(accounts[i]) });
@@ -416,15 +479,41 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       return list(customRoles);
     }
     if (uid === "api::tenant.tenant") {
+      if (method === "POST") {
+        tenantPosts++;
+        if (tenants.some((t) => t.key === body.key)) return json({ error: { message: "This attribute must be unique" } }, 400);
+        const row = { id: nextId++, documentId: "t-" + body.key, ...body };
+        tenants.push(row);
+        return json({ data: row });
+      }
+      if (method === "DELETE" && id) {
+        const i = tenants.findIndex((x) => x.documentId === id || String(x.id) === id);
+        if (i >= 0) tenants.splice(i, 1);
+        return json({ data: {} });
+      }
       if (method === "PUT" && id) {
         const t = tenants.find((x) => x.documentId === id || String(x.id) === id);
         if (!t) return json({ error: "not found" }, 404);
+        tenantPuts++;
+        if (failTenantPuts > 0) { failTenantPuts--; return json({ error: { message: "The engine could not write it" } }, 500); }
+        if (dropTenantWrites > 0) { dropTenantWrites--; return json({ data: t }); }
         Object.assign(t, body);
         return json({ data: t });
       }
       tenantListReads++;
+      tenantListSorts.push(u.searchParams.get("sort"));
       if (tenantListHook) tenantListHook(tenantListReads);
-      return registryDown ? json({ error: { message: "Strapi is down" } }, 500) : list(tenants);
+      const gate = tenantListGate ? tenantListGate(tenantListReads) : undefined;
+      // a page at a time, as the engine answers, with its own count of what it holds; in the order it was asked for (the workspaces' number,
+      // oldest first), and with no order asked for, in the order it keeps its rows in
+      const size = Number(u.searchParams.get("pageSize")) || tenants.length || 1;
+      const page = Number(u.searchParams.get("page")) || 1;
+      const rows = u.searchParams.get("sort") === "id:asc" ? [...tenants].sort((a, b) => a.id - b.id) : tenants;
+      const answer = registryDown
+        ? json({ error: { message: "Strapi is down" } }, 500)
+        : json({ results: rows.slice((page - 1) * size, page * size), pagination: { total: tenants.length + tenantTotalExtra, pageCount: Math.max(1, Math.ceil(tenants.length / size)) } });
+      if (gate) await gate;
+      return answer;
     }
     if (uid === "api::sso-credential.sso-credential") {
       if (method === "POST") {
@@ -513,6 +602,19 @@ const addMember = (jar: Jar, tenant: string, body: unknown) => call(jar, "POST",
 /** what the Users screen asks before it draws Add and Remove, and what the provider screen is told about Save */
 const accessOf = (jar: Jar, tenant: string) => call(jar, "GET", `/api/cms/auth/access?tenant=${tenant}`, lib.access.GET);
 const providerOf = (jar: Jar, tenant: string) => call(jar, "GET", `/api/cms/sso?tenant=${tenant}`, lib.sso.GET);
+/** what a screen sends through Studio's engine proxy */
+const viaProxy = (jar: Jar, method: "GET" | "PUT" | "POST", route: string, query = "", body?: unknown) =>
+  call(jar, method, "/api/strapi/" + route + query, (req) => lib.proxy[method](req, { params: Promise.resolve({ path: route.split("/") }) }), body);
+/** the routes of the proxy a screen of a workspace uses, and what each is sent as */
+const PROXY_ROUTES = [
+  ["PUT", "api/console/branding", "", { brand: { primaryColor: "#000000" } }],
+  ["GET", "api/console/context", "", undefined],
+  ["GET", "content-manager/collection-types/api::block-type.block-type", "", undefined],
+  ["GET", "content-manager/collection-types/api::icon.icon", "", undefined],
+  ["GET", "api/analytics/summary", "?tenant=globex", undefined],
+  ["GET", "api/analytics/report", "?tenant=globex&month=2026-11", undefined],
+  ["POST", "upload", "", undefined],
+] as const;
 const rolesOf = (jar: Jar, tenant: string) => call(jar, "GET", `/api/cms/roles?tenant=${tenant}`, lib.roles.GET);
 const saveRole = (jar: Jar, tenant: string, body: unknown) => call(jar, "POST", `/api/cms/roles?tenant=${tenant}`, lib.roles.POST, body);
 const changeRole = (jar: Jar, tenant: string, key: string, body: unknown) =>
@@ -540,8 +642,23 @@ function reset() {
   registryDown = false;
   meCalls = 0;
   meHangs = false;
+  engineUnreachable = false;
   tenantListHook = null;
+  tenantListGate = null;
   tenantListReads = 0;
+  tenantListSorts = [];
+  tenantPuts = 0;
+  dropTenantWrites = 0;
+  failTenantPuts = 0;
+  userCreateGate = null;
+  userCreateReached = null;
+  tenantPosts = 0;
+  tenantTotalExtra = 0;
+  engineMap = "whole";
+  placementAsked = [];
+  activationRefused = false;
+  proxied = [];
+  forgetRefusals();
   usersDown = false;
   credentialsDown = false;
   releases = [];
@@ -608,6 +725,7 @@ describe("the sign-on rules where they are enforced", () => {
       user: await import("../app/api/cms/auth/users/[id]/route"),
       users: await import("../app/api/cms/auth/users/route"),
       access: await import("../app/api/cms/auth/access/route"),
+      proxy: await import("../app/api/strapi/[...path]/route"),
       roles: await import("../app/api/cms/roles/route"),
       roleKey: await import("../app/api/cms/roles/[key]/route"),
       config: await import("../lib/config"),
@@ -909,13 +1027,14 @@ describe("the sign-on rules where they are enforced", () => {
       assert.deepEqual((await rulesOf(them, "acme")).json.mayRequire, { ok: true });
     });
 
-    it("on: makes no account, and no second one, for a person who already has one, and puts them on the roster", async () => {
+    it("on: makes no second account for a person who already has one and whom the workspace lists", async () => {
       tenantRow("acme").sso = { ...SSO, autoCreate: true };
+      tenantRow("acme").adminEmails.push("kim@elsewhere.test"); // an operator listed her: her account is the one another workspace's sign-in made
       lib.gov.invalidateTenantCache();
       const before = accounts.length;
       assert.ok((await lib.gov.ssoLogin("acme", "kim@elsewhere.test")).token);
       assert.equal(accounts.length, before);
-      assert.ok(tenantRow("acme").adminEmails.includes("kim@elsewhere.test"));
+      assert.equal(tenantRow("acme").adminEmails.filter((e: string) => e === "kim@elsewhere.test").length, 1);
     });
 
     it("on, but the engine has no Author role: no account is made, and nobody is let in with a higher one", async () => {
@@ -941,7 +1060,7 @@ describe("the sign-on rules where they are enforced", () => {
       roles = ROLES.filter((r) => r.name !== "Editor");
       const before = { accounts: accounts.length, tenants: tenants.length };
       await assert.rejects(
-        lib.gov.selfServeSignup({ orgName: "Umbrella Co", key: "umbrella", firstname: "Una", lastname: "Lee", email: "una@umbrella.test", password: "long-enough-pass" }),
+        lib.gov.selfServeSignup({ orgName: "Umbrella Co", key: "umbrella", firstname: "Una", lastname: "Lee", email: "una@umbrella.test", password: "Long-enough-pass1" }),
         (e: any) => e.status === 500,
       );
       assert.deepEqual({ accounts: accounts.length, tenants: tenants.length }, before);
@@ -1613,6 +1732,1294 @@ describe("the sign-on rules where they are enforced", () => {
         assert.equal(forWho(made), !may, email + " make: " + JSON.stringify(made.json));
         assert.equal(forWho(gone), !may, email + " delete: " + JSON.stringify(gone.json));
       }
+    });
+  });
+
+  describe("an account that exists is not taken by another workspace's provider", () => {
+    // Anyone may sign up for a workspace of their own, which they administer, and point its single sign-on at a provider they run: it
+    // vouches for whatever address they like. What such a provider may make of an address is the question.
+    const OUTSIDER = { orgName: "Mallory Co", key: "mallory", firstname: "Mal", lastname: "Lory", email: "mal@mallory.test", password: "Long-enough-pass1" };
+    const THEIRS = { enabled: true, issuerUrl: "https://idp.mallory.test/realms/mine", clientId: "mine", clientSecret: "s3cret" };
+    async function outsiderWithOwnProvider() {
+      await lib.gov.selfServeSignup(OUTSIDER);
+      const set = await setProvider(sessionOf(OUTSIDER.email), "mallory", THEIRS);
+      assert.equal(set.status, 200, JSON.stringify(set.json));
+    }
+    const unknownUser = (e: any) => e.message === "unknown_user" && e.status === 403;
+    const MODES: [string, object][] = [["never chosen", {}], ["on", { autoCreate: true }], ["off", { autoCreate: false }]];
+    const useRules = (workspace: string, rules: object) => { tenantRow(workspace).sso = { ...SSO, ...rules }; lib.gov.invalidateTenantCache(); };
+    const snapshot = () => JSON.stringify({ accounts: accounts.map((a) => [a.id, a.email, a.password]), credentials, tenants: tenants.map((t) => [t.key, t.adminEmails]) });
+
+    it("an outsider's workspace, with a provider of their own, does not sign in as someone whose account another workspace's sign-in made", async () => {
+      await outsiderWithOwnProvider();
+      const before = snapshot();
+      await assert.rejects(lib.gov.ssoLogin("mallory", "kim@elsewhere.test"), unknownUser);
+      assert.equal(snapshot(), before, "nothing was made, changed or put on a roster");
+      assert.ok(!logins.includes("kim@elsewhere.test"), "and the engine was never asked for kim's session, so none left it");
+    });
+
+    it("nor as an operator whose address has a single sign-on record, whose session is the engine's own Super Admin", async () => {
+      credentials.push({ id: 9, documentId: "c-ops", adminEmail: "ops@webx.test", tenantKey: "acme", passwordEnc: lib.crypto.encrypt("ops-password"), strapiUserId: "2" });
+      await outsiderWithOwnProvider();
+      const before = snapshot();
+      await assert.rejects(lib.gov.ssoLogin("mallory", "ops@webx.test"), unknownUser);
+      assert.equal(snapshot(), before);
+      assert.ok(!logins.includes("ops@webx.test"));
+    });
+
+    for (const [name, rules] of MODES) {
+      it(`${name}: refuses a person whose account exists and whom the workspace does not list, however the address is written, and makes nothing`, async () => {
+        useRules("acme", rules);
+        const before = snapshot();
+        for (const address of ["kim@elsewhere.test", "Kim@Elsewhere.test"]) {
+          await assert.rejects(lib.gov.ssoLogin("acme", address), unknownUser, address);
+        }
+        assert.equal(snapshot(), before);
+        assert.ok(!logins.includes("kim@elsewhere.test"));
+        assert.equal(actionsOf("sso_jit_provision").length, 0);
+      });
+
+      it(`${name}: lets in a person whose account exists and whom the workspace lists, whichever workspace's sign-in made it`, async () => {
+        useRules("acme", rules);
+        tenantRow("acme").adminEmails.push("kim@elsewhere.test"); // an operator listed her
+        lib.gov.invalidateTenantCache();
+        const before = accounts.length;
+        assert.equal((await lib.gov.ssoLogin("acme", "kim@elsewhere.test")).token, "tok-kim@elsewhere.test");
+        assert.equal(accounts.length, before, "no second account");
+        assert.equal(tenantRow("acme").adminEmails.filter((e: string) => e === "kim@elsewhere.test").length, 1, "and no second roster entry");
+        assert.equal((await lib.gov.ssoLogin("acme", "lea@acme.test")).token, "tok-lea@acme.test", "a member whose account this workspace made, as ever");
+      });
+
+      it(`${name}: does not take over the password account of a person the workspace lists, and does not answer them as it answers a stranger`, async () => {
+        useRules("acme", rules);
+        const before = snapshot();
+        // ann is listed, has a password account and no single sign-on record: the engine refuses a second account for her address, as it
+        // always did; she is not told "there is no account for you here", which is what a stranger who holds an address is told
+        await assert.rejects(lib.gov.ssoLogin("acme", "ann@acme.test"), (e: any) => e.status === 400 && e.message !== "unknown_user");
+        assert.equal(snapshot(), before, "nothing was made, changed or listed");
+        assert.ok(!logins.includes("ann@acme.test"), "and no session left");
+      });
+    }
+
+    it("a person on the rosters of two workspaces signs in through the one they land in, and is told so at the other", async () => {
+      for (const workspace of ["acme", "hooli"]) tenantRow(workspace).adminEmails.push("kim@elsewhere.test");
+      lib.gov.invalidateTenantCache();
+      // a session names no workspace: the registry resolves the person to the last roster that lists them
+      assert.equal((await lib.gov.resolveEffectiveTenant("kim@elsewhere.test"))?.key, "hooli");
+      assert.equal((await lib.gov.ssoLogin("hooli", "kim@elsewhere.test")).token, "tok-kim@elsewhere.test");
+      // so acme's provider, which would sign them in to hooli, is not asked to
+      const before = JSON.stringify([accounts, credentials, tenants.map((t) => t.adminEmails)]);
+      await assert.rejects(lib.gov.ssoLogin("acme", "kim@elsewhere.test"), (e: any) => e.status === 403 && e.message === "other_workspace");
+      assert.equal(JSON.stringify([accounts, credentials, tenants.map((t) => t.adminEmails)]), before, "and nothing is made or written");
+      const { SSO_ERRORS } = await import("../components/login/messages");
+      assert.ok(SSO_ERRORS.other_workspace, "the page has words for it");
+      assert.doesNotMatch(SSO_ERRORS.other_workspace, /acme|hooli|globex|initech/i, "and they name no workspace");
+    });
+
+    it("a person two workspaces list is refused at the one they do not land in whichever way their sign-in would have gone: new, or with an account", async () => {
+      for (const workspace of ["acme", "globex"]) tenantRow(workspace).adminEmails.push("newbie@elsewhere.test"); // listed by an operator, no account yet
+      lib.gov.invalidateTenantCache();
+      await assert.rejects(lib.gov.ssoLogin("acme", "newbie@elsewhere.test"), (e: any) => e.status === 403 && e.message === "other_workspace");
+      assert.ok(!accountOf("newbie@elsewhere.test"), "no account is made by the workspace they do not land in");
+    });
+
+    for (const [name, rules] of MODES) {
+      it(`${name}: someone the workspace listed before they had an account gets one at their first sign-in, with the role the choice gives`, async () => {
+        useRules("acme", rules);
+        tenantRow("acme").adminEmails.push("ivy@acme.test");
+        lib.gov.invalidateTenantCache();
+        assert.equal((await lib.gov.ssoLogin("acme", "ivy@acme.test")).token, "tok-ivy@acme.test");
+        assert.deepEqual(accountOf("ivy@acme.test")?.roles.map((r) => r.name), [name === "never chosen" ? "Editor" : "Author"]);
+        assert.equal(credentials.find((c) => c.adminEmail === "ivy@acme.test")?.tenantKey, "acme");
+        assert.equal(tenantRow("acme").adminEmails.filter((e: string) => e === "ivy@acme.test").length, 1);
+      });
+    }
+
+    for (const [name, rules] of MODES.slice(0, 2)) {
+      it(`${name}: someone the engine has never heard of is made an account and put on the roster, as before`, async () => {
+        useRules("acme", rules);
+        assert.equal((await lib.gov.ssoLogin("acme", "new@acme.test")).token, "tok-new@acme.test");
+        assert.ok(tenantRow("acme").adminEmails.includes("new@acme.test"));
+        assert.deepEqual(accountOf("new@acme.test")?.roles.map((r) => r.name), [name === "never chosen" ? "Editor" : "Author"]);
+      });
+    }
+
+    describe("an account no roster lists, whichever workspace's sign-in made it", () => {
+      // no account is anybody's by the name of the workspace that made it: a name can be taken again once the workspace is gone, and an
+      // operator may have listed the person elsewhere since. A first sign-in that stopped after the account was made and before the
+      // roster was written is an operator's to finish
+      const ned = () => {
+        accounts.push({ id: 61, email: "ned@acme.test", password: "machine-ned", isActive: true, roles: [ROLES[1]] });
+        credentials.push({ id: 61, documentId: "c-ned", adminEmail: "ned@acme.test", tenantKey: "acme", passwordEnc: lib.crypto.encrypt("machine-ned"), strapiUserId: "61" });
+      };
+
+      for (const [name, rules] of MODES) {
+        it(`${name}: is refused by the workspace whose sign-in made it, until its roster lists the person`, async () => {
+          useRules("acme", rules);
+          ned();
+          const before = snapshot();
+          await assert.rejects(lib.gov.ssoLogin("acme", "ned@acme.test"), unknownUser);
+          assert.equal(snapshot(), before);
+          assert.ok(!logins.includes("ned@acme.test"));
+          tenantRow("acme").adminEmails.push("ned@acme.test"); // an operator lists them
+          lib.gov.invalidateTenantCache();
+          assert.equal((await lib.gov.ssoLogin("acme", "ned@acme.test")).token, "tok-ned@acme.test");
+          assert.equal(accounts.filter((a) => a.email === "ned@acme.test").length, 1);
+        });
+      }
+
+      it("is not another workspace's to take: the same account, through a workspace that did not make it, is refused", async () => {
+        ned();
+        await outsiderWithOwnProvider();
+        const before = snapshot();
+        await assert.rejects(lib.gov.ssoLogin("mallory", "ned@acme.test"), unknownUser);
+        assert.equal(snapshot(), before);
+        assert.ok(!logins.includes("ned@acme.test"));
+      });
+
+      it("is not taken by whoever registers the name of the workspace that made it, once that one is gone", async () => {
+        // kim's account was made by "elsewhere", which is no workspace: the records of a workspace that is removed stay, and its key is free
+        await lib.gov.selfServeSignup({ ...OUTSIDER, key: "elsewhere" });
+        assert.equal((await setProvider(sessionOf(OUTSIDER.email), "elsewhere", THEIRS)).status, 200);
+        const before = snapshot();
+        await assert.rejects(lib.gov.ssoLogin("elsewhere", "kim@elsewhere.test"), unknownUser);
+        assert.equal(snapshot(), before);
+        assert.ok(!logins.includes("kim@elsewhere.test"));
+      });
+
+      it("is not taken back by the workspace that made it once an operator has listed the person in another", async () => {
+        ned();
+        tenantRow("globex").adminEmails.push("ned@acme.test");
+        lib.gov.invalidateTenantCache();
+        const before = snapshot();
+        await assert.rejects(lib.gov.ssoLogin("acme", "ned@acme.test"), unknownUser);
+        assert.equal(snapshot(), before);
+        assert.ok(!tenantRow("acme").adminEmails.includes("ned@acme.test"));
+      });
+    });
+
+    it("is decided by the plan: an address that exists, or that another workspace lists, is joined to a roster by nobody's provider", () => {
+      const plan = (rules: object, who: { onRoster: boolean; hasAccount: boolean; listedElsewhere?: boolean }) => planSsoSignIn({ ...SSO, ...rules } as any, who);
+      for (const [, rules] of MODES) {
+        assert.deepEqual(plan(rules, { onRoster: false, hasAccount: true }), { ok: false }, "an account that exists, not listed here");
+        assert.deepEqual(plan(rules, { onRoster: false, hasAccount: false, listedElsewhere: true }), { ok: false }, "an address another workspace lists");
+        assert.equal((plan(rules, { onRoster: true, hasAccount: true }) as any).joinRoster, false, "listed here, with an account: nothing to join");
+        assert.equal((plan(rules, { onRoster: true, hasAccount: true }) as any).createAccount, false);
+        assert.equal((plan(rules, { onRoster: true, hasAccount: false }) as any).createAccount, true, "listed here, no account yet: one is made");
+        assert.equal((plan(rules, { onRoster: true, hasAccount: false, listedElsewhere: true }) as any).createAccount, true, "listed here and elsewhere: this workspace's person");
+      }
+      assert.deepEqual(plan({}, { onRoster: false, hasAccount: false }), { ok: true, createAccount: true, role: "editor", joinRoster: true });
+      assert.deepEqual(plan({ autoCreate: true }, { onRoster: false, hasAccount: false }), { ok: true, createAccount: true, role: "lowest", joinRoster: true });
+      assert.deepEqual(plan({ autoCreate: false }, { onRoster: false, hasAccount: false }), { ok: false });
+    });
+  });
+
+  describe("an address a workspace lists is not claimed by someone else", () => {
+    // a member of a workspace whose people webx-control keeps is listed on the roster Strapi holds whether or not they have an engine
+    // account (a viewer has none): that address is theirs, and the first to ask for an account for it must not be a stranger
+    const LISTED = "viewer@globex.test";
+    const listed = () => { tenantRow("globex").adminEmails.push(LISTED); lib.gov.invalidateTenantCache(); };
+    const SIGN_UP = { orgName: "Mallory Co", key: "mallory", firstname: "Mal", lastname: "Lory", email: "mal@mallory.test", password: "Long-enough-pass1" };
+
+    it("public sign-up with an address another workspace lists makes no workspace and no account", async () => {
+      listed();
+      const before = { accounts: accounts.length, tenants: tenants.length };
+      for (const email of [LISTED, "Viewer@Globex.test"]) {
+        await assert.rejects(lib.gov.selfServeSignup({ ...SIGN_UP, email }), (e: any) => e.status === 409 && /already belongs to a workspace/.test(e.message), email);
+      }
+      assert.deepEqual({ accounts: accounts.length, tenants: tenants.length }, before);
+      assert.ok(!accountOf(LISTED), "nobody holds the address's engine account but the person it belongs to");
+      assert.ok(!tenantRow("mallory"));
+      assert.equal(tenantPosts, 0, "no record was made, so none was taken back");
+    });
+
+    it("public sign-up still makes a workspace and an account for an address nobody lists", async () => {
+      listed();
+      const login = await lib.gov.selfServeSignup(SIGN_UP);
+      assert.equal(login.token, "tok-mal@mallory.test");
+      assert.deepEqual(tenantRow("mallory").adminEmails, ["mal@mallory.test"]);
+      assert.deepEqual(accountOf("mal@mallory.test")?.roles.map((r) => r.name), ["Editor"]);
+    });
+
+    it("adding a person with an address another workspace lists is for an operator, and nothing is made", async () => {
+      listed();
+      const lea = sessionOf("lea@acme.test");
+      const before = snapshot2();
+      const r = await addMember(lea, "acme", { email: LISTED, firstname: "Vi", lastname: "Ewer", roleId: 3 });
+      assert.equal(r.status, 409, JSON.stringify(r.json));
+      assert.match(String(r.json?.error), /already a member of another workspace: an operator adds them/);
+      assert.equal(snapshot2(), before);
+      assert.ok(!tenantRow("acme").adminEmails.includes(LISTED));
+      // an address nobody lists is added as before
+      const ok = await addMember(lea, "acme", { email: "zed@acme.test", firstname: "Zed", lastname: "Acme", roleId: 3 });
+      assert.equal(ok.status, 200, JSON.stringify(ok.json));
+      assert.ok(tenantRow("acme").adminEmails.includes("zed@acme.test"));
+    });
+
+    it("compares addresses without regard to case: a roster's spelling and a sign-up's meet", async () => {
+      tenantRow("globex").adminEmails.push("Viewer@Globex.test");
+      lib.gov.invalidateTenantCache();
+      const before = { accounts: accounts.length, tenants: tenants.length };
+      await assert.rejects(lib.gov.selfServeSignup({ ...SIGN_UP, email: "viewer@globex.test" }), (e: any) => e.status === 409);
+      await assert.rejects(lib.gov.ssoLogin("acme", "viewer@globex.test"), (e: any) => e.message === "unknown_user");
+      assert.equal((await addMember(sessionOf("lea@acme.test"), "acme", { email: "VIEWER@globex.test", firstname: "Vi", lastname: "Ewer", roleId: 3 })).status, 409);
+      assert.deepEqual({ accounts: accounts.length, tenants: tenants.length }, before);
+    });
+
+    it("reads the registry afresh when someone signs up: a roster that changed a moment ago still counts", async () => {
+      await lib.gov.resolveEffectiveTenant("lea@acme.test"); // the 30-second copy of the registry is warm
+      tenantRow("globex").adminEmails.push(LISTED); // listed since, and nobody told the copy
+      await assert.rejects(lib.gov.selfServeSignup({ ...SIGN_UP, email: LISTED }), (e: any) => e.status === 409);
+      assert.ok(!accountOf(LISTED));
+    });
+
+    it("makes no account on a guess: while the workspace list cannot be read, sign-up waits, and goes through once it can", async () => {
+      await lib.gov.resolveEffectiveTenant("lea@acme.test"); // read once, so there is a copy to fall back on
+      registryDown = true;
+      const before = { accounts: accounts.length, tenants: tenants.length };
+      await assert.rejects(lib.gov.selfServeSignup(SIGN_UP), (e: any) => e.status === 503 && /temporarily unavailable/.test(e.message));
+      assert.deepEqual({ accounts: accounts.length, tenants: tenants.length }, before, "nothing was made");
+      registryDown = false;
+      assert.equal((await lib.gov.selfServeSignup(SIGN_UP)).token, "tok-mal@mallory.test");
+    });
+
+    it("single sign-on reads the registry afresh too: an address another workspace listed a moment ago is refused", async () => {
+      await lib.gov.resolveEffectiveTenant("lea@acme.test"); // the 30-second copy of the registry is warm
+      tenantRow("globex").adminEmails.push(LISTED); // listed since, and nobody told the copy
+      const before = snapshot2();
+      await assert.rejects(lib.gov.ssoLogin("acme", LISTED), (e: any) => e.message === "unknown_user" && e.status === 403);
+      assert.equal(snapshot2(), before);
+      assert.ok(!accountOf(LISTED));
+    });
+
+    it("single sign-on makes no account on a guess: while the workspace list cannot be read a new person waits, and a member is not stopped", async () => {
+      tenantRow("acme").adminEmails.push("ida@acme.test"); // listed here, no account yet
+      lib.gov.invalidateTenantCache();
+      await lib.gov.resolveEffectiveTenant("lea@acme.test"); // read once, so there is a copy to fall back on
+      registryDown = true;
+      const before = snapshot2();
+      await assert.rejects(lib.gov.ssoLogin("acme", "new@elsewhere.test"), (e: any) => e.message === "sso_unavailable" && e.status === 503);
+      assert.equal(snapshot2(), before, "nothing was made");
+      assert.equal((await lib.gov.ssoLogin("acme", "ida@acme.test")).token, "tok-ida@acme.test", "someone the workspace lists is not asked about the others");
+      registryDown = false;
+      assert.equal((await lib.gov.ssoLogin("acme", "new@elsewhere.test")).token, "tok-new@elsewhere.test");
+    });
+
+    it("adding a person waits while the workspace list cannot be read, and goes through once it can", async () => {
+      const lea = sessionOf("lea@acme.test");
+      lib.gov.invalidateTenantCache();
+      await lib.gov.resolveEffectiveTenant("lea@acme.test"); // read once, so the copy there is to fall back on is this test's own
+      registryDown = true;
+      const before = snapshot2();
+      const r = await addMember(lea, "acme", { email: "zed@acme.test", firstname: "Zed", lastname: "Acme", roleId: 3 });
+      assert.equal(r.status, 503, JSON.stringify(r.json));
+      assert.equal(snapshot2(), before, "nothing was made");
+      registryDown = false;
+      assert.equal((await addMember(lea, "acme", { email: "zed@acme.test", firstname: "Zed", lastname: "Acme", roleId: 3 })).status, 200);
+    });
+
+    it("joins a new person to the roster as it is now: whoever was removed or added in the last half minute stays so", async () => {
+      await lib.gov.resolveEffectiveTenant("lea@acme.test"); // the 30-second copy is warm, with acme's roster as it was
+      const roster = tenantRow("acme").adminEmails;
+      roster.splice(roster.indexOf("ann@acme.test"), 1); // removed since, somewhere this process does not see
+      roster.push("ida@acme.test"); // and someone listed since
+      assert.equal((await lib.gov.ssoLogin("acme", "new@elsewhere.test")).token, "tok-new@elsewhere.test");
+      const after = tenantRow("acme").adminEmails;
+      assert.ok(!after.includes("ann@acme.test"), "the removal was not written back");
+      assert.ok(after.includes("ida@acme.test"), "nor was the listing lost");
+      assert.equal(after.filter((e: string) => e === "new@elsewhere.test").length, 1);
+      // and a person listed here since, whom the copy does not show yet, is not listed twice
+      await lib.gov.resolveEffectiveTenant("lea@acme.test");
+      tenantRow("acme").adminEmails.push("late@elsewhere.test");
+      assert.equal((await lib.gov.ssoLogin("acme", "late@elsewhere.test")).token, "tok-late@elsewhere.test");
+      assert.equal(tenantRow("acme").adminEmails.filter((e: string) => e === "late@elsewhere.test").length, 1);
+    });
+
+    it("lists people who sign in for the first time at the same moment, each once, with one write apiece", async () => {
+      // an organisation's first morning with single sign-on: nobody may drop another from the roster
+      const crowd = ["c1", "c2", "c3", "c4", "c5", "c6"].map((n) => `${n}@elsewhere.test`);
+      const before = [...tenantRow("acme").adminEmails];
+      const signed = await Promise.all(crowd.map((e) => lib.gov.ssoLogin("acme", e)));
+      assert.deepEqual(signed.map((s: any) => s.token), crowd.map((e) => "tok-" + e));
+      const after = tenantRow("acme").adminEmails;
+      for (const e of crowd) assert.equal(after.filter((x: string) => x === e).length, 1, e);
+      for (const e of before) assert.ok(after.includes(e), `${e} stays listed`);
+      assert.equal(tenantPuts, crowd.length, "one write for each, none wasted on a roster another's write had changed");
+    });
+
+    it("writes a person again when another process's write took their place, and gives up after three writes", async () => {
+      dropTenantWrites = 1; // the first write is lost: another process wrote the list as it had read it
+      assert.equal((await lib.gov.ssoLogin("acme", "new@elsewhere.test")).token, "tok-new@elsewhere.test");
+      assert.equal(tenantRow("acme").adminEmails.filter((e: string) => e === "new@elsewhere.test").length, 1);
+      assert.equal(tenantPuts, 2, "read back, found missing, written again");
+      tenantPuts = 0;
+      dropTenantWrites = 99; // and now none is kept
+      await assert.rejects(lib.gov.ssoLogin("acme", "two@elsewhere.test"), (e: any) => e.status === 503 && e.message === "sso_unavailable");
+      assert.equal(tenantPuts, 3, "three writes, not more");
+      assert.ok(!tenantRow("acme").adminEmails.includes("two@elsewhere.test"));
+      // their account stands, and the next sign-in is refused until an operator lists them (nobody is let in on a roster that is not there)
+      dropTenantWrites = 0;
+      await assert.rejects(lib.gov.ssoLogin("acme", "two@elsewhere.test"), (e: any) => e.status === 403 && e.message === "unknown_user");
+      tenantRow("acme").adminEmails.push("two@elsewhere.test");
+      lib.gov.invalidateTenantCache();
+      assert.equal((await lib.gov.ssoLogin("acme", "two@elsewhere.test")).token, "tok-two@elsewhere.test");
+    });
+
+    it("writes nothing from a roster it could not read: the person is left for an operator to list", async () => {
+      await lib.gov.resolveEffectiveTenant("lea@acme.test"); // the 30-second copy is warm
+      const before = JSON.stringify(tenants.map((t) => [t.key, t.adminEmails]));
+      tenantListReads = 0;
+      // the first read is the question of who else lists them, the second is the roster's own, read for the write
+      tenantListHook = (n) => { if (n === 2) registryDown = true; };
+      await assert.rejects(lib.gov.ssoLogin("acme", "new@elsewhere.test"), (e: any) => e.status === 503 && e.message === "sso_unavailable");
+      registryDown = false;
+      tenantListHook = null;
+      assert.equal(JSON.stringify(tenants.map((t) => [t.key, t.adminEmails])), before, "no roster was written from the copy it had");
+      assert.equal(tenantPuts, 0);
+    });
+
+    it("does not let in a person whose roster entry has stray spaces: an entry with spaces around it is another address", async () => {
+      accounts.push({ id: 72, email: "dee@acme.test", password: "machine-dee", isActive: true, roles: [ROLES[1]] });
+      credentials.push({ id: 72, documentId: "c-dee", adminEmail: "dee@acme.test", tenantKey: "acme", passwordEnc: lib.crypto.encrypt("machine-dee"), strapiUserId: "72" });
+      tenantRow("acme").adminEmails.push("dee@acme.test "); // typed so by whoever listed them
+      lib.gov.invalidateTenantCache();
+      const before = snapshot2();
+      await assert.rejects(lib.gov.ssoLogin("acme", "dee@acme.test"), (e: any) => e.status === 403 && e.message === "unknown_user");
+      assert.equal(snapshot2(), before, "and nothing is written for it: whoever listed them puts the entry right");
+      assert.equal(tenantPuts, 0);
+    });
+
+    it("does not let in an address because a roster holds it with a no-break space after it: that is another address", async () => {
+      // the engine takes "kim@elsewhere.test" plus a no-break space for a new person's address, and JavaScript's trim() strips it
+      tenantRow("acme").adminEmails.push("kim@elsewhere.test\u00A0"); // however it got there: the engine's own console, an old Add
+      lib.gov.invalidateTenantCache();
+      const before = snapshot2();
+      await assert.rejects(lib.gov.ssoLogin("acme", "kim@elsewhere.test"), (e: any) => e.status === 403 && e.message === "unknown_user");
+      assert.equal(snapshot2(), before);
+    });
+
+    it("makes no account for an address with a no-break space after it, and lists nobody: the person it spells already has an account", async () => {
+      const before = snapshot2();
+      for (const spaced of ["kim@elsewhere.test\u00A0", "kim@elsewhere.test\u3000", "\uFEFFkim@elsewhere.test", " Kim@Elsewhere.test "]) {
+        const r = await addMember(sessionOf("nan@globex.test"), "globex", { email: spaced, firstname: "Ki", lastname: "Mm", roleId: 3 });
+        assert.equal(r.status, 409, JSON.stringify(r.json));
+        assert.equal(snapshot2(), before, "no account was made and no roster written for " + JSON.stringify(spaced));
+      }
+    });
+
+    it("makes the account and the roster entry of an address as everything else reads it: without spaces around it, in lower case", async () => {
+      const r = await addMember(sessionOf("nan@globex.test"), "globex", { email: "  New.Person@Globex.test ", firstname: "New", lastname: "Person", roleId: 3 });
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      assert.ok(accountOf("new.person@globex.test"), "the account is the address as it is read");
+      assert.deepEqual(tenantRow("globex").adminEmails, ["nan@globex.test", "new.person@globex.test"]);
+    });
+
+    it("lists the person Added and the person who signs in meanwhile, both: an Add takes its turn on the roster like a first sign-in", async () => {
+      tenantRow("globex").sso = { ...SSO };
+      lib.gov.invalidateTenantCache();
+      let reached!: () => void;
+      const atEngine = new Promise<void>((resolve) => { reached = resolve; });
+      let release!: () => void;
+      userCreateGate = new Promise<void>((resolve) => { release = resolve; });
+      userCreateReached = reached;
+      const adding = addMember(sessionOf("nan@globex.test"), "globex", { email: "ann.new@globex.test", firstname: "An", lastname: "Ne", roleId: 3 });
+      await atEngine; // the Add has asked the engine for the account and is waiting for it
+      assert.equal((await lib.gov.ssoLogin("globex", "first@elsewhere.test")).token, "tok-first@elsewhere.test"); // somebody signs in for the first time
+      release();
+      assert.equal((await adding).status, 200);
+      assert.deepEqual(tenantRow("globex").adminEmails.slice().sort(), ["ann.new@globex.test", "first@elsewhere.test", "nan@globex.test"]);
+    });
+
+    it("adds a person to the roster as it is now, not as the copy the request began with: somebody listed meanwhile stays", async () => {
+      await lib.gov.resolveEffectiveTenant("nan@globex.test"); // the 30-second copy is warm
+      tenantRow("globex").adminEmails.push("ext@globex.test"); // listed since, by another process
+      const r = await addMember(sessionOf("nan@globex.test"), "globex", { email: "new@globex.test", firstname: "Ne", lastname: "W", roleId: 3 });
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      assert.deepEqual(tenantRow("globex").adminEmails.slice().sort(), ["ext@globex.test", "nan@globex.test", "new@globex.test"]);
+    });
+
+    it("removes a person from the roster as it is now: somebody listed meanwhile stays", async () => {
+      tenantRow("globex").adminEmails.push("gone@globex.test");
+      accounts.push({ id: 75, email: "gone@globex.test", password: "gone-password", isActive: true, roles: [ROLES[1]] });
+      lib.gov.invalidateTenantCache();
+      await lib.gov.resolveEffectiveTenant("nan@globex.test"); // the 30-second copy is warm
+      tenantRow("globex").adminEmails.push("ext@globex.test"); // listed since, by another process
+      const r = await removeMember(sessionOf("nan@globex.test"), "globex", "gone@globex.test");
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      assert.deepEqual(tenantRow("globex").adminEmails, ["nan@globex.test", "ext@globex.test"]);
+    });
+
+    it("goes on with the next person when one write fails: a turn that throws does not stop the ones behind it", async () => {
+      failTenantPuts = 1;
+      const settled = await Promise.allSettled([lib.gov.ssoLogin("acme", "p1@elsewhere.test"), lib.gov.ssoLogin("acme", "p2@elsewhere.test")]);
+      assert.deepEqual(settled.map((s) => s.status).sort(), ["fulfilled", "rejected"]);
+      const kept = (settled.find((s) => s.status === "fulfilled") as PromiseFulfilledResult<{ token: string }>).value.token.replace("tok-", "");
+      assert.equal(tenantRow("acme").adminEmails.filter((e: string) => e === kept).length, 1, "the one whose write went through is listed");
+      assert.equal(tenantPuts, 2, "one write failed, one was kept");
+    });
+
+    it("reads a roster entry in capitals as the person it lists: a member whose entry is typed Zed@Acme.test signs in", async () => {
+      accounts.push({ id: 76, email: "zed@acme.test", password: "machine-zed", isActive: true, roles: [ROLES[1]] });
+      credentials.push({ id: 76, documentId: "c-zed", adminEmail: "zed@acme.test", tenantKey: "acme", passwordEnc: lib.crypto.encrypt("machine-zed"), strapiUserId: "76" });
+      tenantRow("acme").adminEmails.push("Zed@Acme.test");
+      lib.gov.invalidateTenantCache();
+      assert.equal((await lib.gov.ssoLogin("acme", "zed@acme.test")).token, "tok-zed@acme.test");
+      assert.equal(tenantPuts, 0, "listed already: nothing is written");
+    });
+
+    it("refuses a person who has an account without asking the list, so it says the same while the list cannot be read", async () => {
+      accounts.push({ id: 73, email: "gil@acme.test", password: "machine-gil", isActive: true, roles: [ROLES[1]] });
+      credentials.push({ id: 73, documentId: "c-gil", adminEmail: "gil@acme.test", tenantKey: "acme", passwordEnc: lib.crypto.encrypt("machine-gil"), strapiUserId: "73" });
+      await lib.gov.resolveEffectiveTenant("lea@acme.test");
+      registryDown = true;
+      try {
+        await assert.rejects(lib.gov.ssoLogin("acme", "gil@acme.test"), (e: any) => e.status === 403 && e.message === "unknown_user");
+      } finally {
+        registryDown = false;
+      }
+    });
+
+    it("reads a roster entry with stray spaces as the address it is", async () => {
+      tenantRow("globex").adminEmails.push(" viewer@globex.test ");
+      lib.gov.invalidateTenantCache();
+      await assert.rejects(lib.gov.selfServeSignup({ ...SIGN_UP, email: "viewer@globex.test" }), (e: any) => e.status === 409);
+      await assert.rejects(lib.gov.ssoLogin("acme", "viewer@globex.test"), (e: any) => e.message === "unknown_user");
+    });
+
+    it("an operator adds a person another workspace lists: the account is made and both rosters list them", async () => {
+      listed();
+      const r = await addMember(sessionOf("ops@webx.test"), "acme", { email: LISTED, firstname: "Vi", lastname: "Ewer", roleId: 3 });
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      assert.ok(accountOf(LISTED));
+      assert.deepEqual([tenantRow("acme"), tenantRow("globex")].map((t) => t.adminEmails.includes(LISTED)), [true, true]);
+    });
+
+    it("lets a workspace add a person it lists already, who is listed by another as well, and makes their account", async () => {
+      listed(); // globex lists them (an operator did)
+      tenantRow("acme").adminEmails.push(LISTED); // and so does acme
+      lib.gov.invalidateTenantCache();
+      const r = await addMember(sessionOf("nan@globex.test"), "globex", { email: "Viewer@Globex.test", firstname: "Vi", lastname: "Ewer", roleId: 3 });
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      assert.ok(accounts.some((a) => a.email.toLowerCase() === LISTED));
+      assert.equal(tenantRow("globex").adminEmails.filter((e: string) => e.toLowerCase() === LISTED).length, 1);
+    });
+
+    it("takes the address an Add is given without its stray spaces: one this workspace lists already is its own", async () => {
+      listed(); // globex lists them
+      tenantRow("acme").adminEmails.push(LISTED); // and so does acme
+      lib.gov.invalidateTenantCache();
+      const r = await addMember(sessionOf("nan@globex.test"), "globex", { email: "  " + LISTED + " ", firstname: "Vi", lastname: "Ewer", roleId: 3 });
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+    });
+
+    /** the scheduler's WordPress credential, held once per process (lib/serviceCredentials.ts): what an Add to a WordPress workspace asks the
+     * engine's roles with. WordPress itself is not there (the fake answers 503), and its roles are its own names */
+    const withWordpressCredential = async (run: () => Promise<void>) => {
+      const state = (globalThis as any).__webxScheduler;
+      const held = state.wp;
+      state.wp = "wp-service-token";
+      try { await run(); } finally { state.wp = held; }
+    };
+
+    it("asks the roster question of a workspace on any engine: an address another workspace lists is not Added to a WordPress workspace either", async () => {
+      listed();
+      accounts.push({ id: 49, email: "bob@initech.test", password: "x", isActive: true, roles: [ROLES[1]] });
+      const bob = sessionOf("bob@initech.test");
+      await withWordpressCredential(async () => {
+        const r = await addMember(bob, "initech", { email: LISTED, firstname: "Vi", lastname: "Ewer", roleId: "editor" });
+        assert.equal(r.status, 409, JSON.stringify(r.json));
+        assert.match(String(r.json?.error), /already a member of another workspace: an operator adds them/);
+        assert.ok(!tenantRow("initech").adminEmails.includes(LISTED));
+        // an address nobody lists goes on to the engine, which is the WordPress one's to refuse (the stand-in has none behind it)
+        const other = await addMember(bob, "initech", { email: "nobody@initech.test", firstname: "No", lastname: "Body", roleId: "editor" });
+        assert.notEqual(other.status, 409, JSON.stringify(other.json));
+        assert.ok(!tenantRow("initech").adminEmails.includes("nobody@initech.test"), "and it is on no roster, as no account was made");
+      });
+    });
+
+    it("counts the rosters of a workspace on any engine: a WordPress one and a Rust one list people too", async () => {
+      tenants.push({ id: 9, documentId: "t-rusty", key: "rusty", name: "RUSTY", engine: "rust", plan: "pro", adminEmails: ["rae@rusty.test"] });
+      lib.gov.invalidateTenantCache();
+      for (const address of ["bob@initech.test", "rae@rusty.test"]) { // initech is the WordPress workspace
+        await assert.rejects(lib.gov.selfServeSignup({ ...SIGN_UP, email: address }), (e: any) => e.status === 409, address);
+        await assert.rejects(lib.gov.ssoLogin("acme", address), (e: any) => e.message === "unknown_user", address);
+        const r = await addMember(sessionOf("lea@acme.test"), "acme", { email: address, firstname: "Xa", lastname: "Yb", roleId: 3 });
+        assert.equal(r.status, 409, address);
+      }
+      assert.equal(tenantPosts, 0);
+    });
+
+    const refusedAs = async (p: Promise<unknown>): Promise<{ status: number; message: string }> =>
+      p.then(() => { throw new Error("was not refused"); }, (e: any) => ({ status: e.status, message: e.message }));
+
+    it("tells an address that has an account nobody lists as it tells one a roster lists: the same status and the same words, in a sign-up", async () => {
+      listed();
+      const listedAnswer = await refusedAs(lib.gov.selfServeSignup({ ...SIGN_UP, email: LISTED }));
+      const holderAnswer = await refusedAs(lib.gov.selfServeSignup({ ...SIGN_UP, email: "kim@elsewhere.test" })); // an account, on no roster
+      assert.deepEqual(holderAnswer, listedAnswer);
+      assert.equal(holderAnswer.status, 409);
+      assert.equal(tenantPosts, 0, "neither made a workspace record, so none was taken back");
+      assert.ok(!tenantRow("mallory"));
+    });
+
+    it("waits (503) while the engine's accounts cannot be asked about, and makes nothing", async () => {
+      usersDown = true;
+      try {
+        const answer = await refusedAs(lib.gov.selfServeSignup(SIGN_UP));
+        assert.equal(answer.status, 503);
+      } finally {
+        usersDown = false;
+      }
+      assert.equal(tenantPosts, 0);
+      assert.ok(!accountOf("mal@mallory.test"));
+    });
+
+    it("refuses a password the engine would refuse before anything is made: no workspace record, no account, nothing to take back", async () => {
+      const before = snapshot2();
+      // too short; no uppercase; no lowercase; no digit; 78 bytes (28 characters); not a password at all
+      const weak = ["short1A", "alllowercase1", "ALLUPPERCASE1", "NoDigitsHere", "Aa1" + "\u0e01".repeat(25), undefined as any];
+      for (const password of weak) {
+        const answer = await refusedAs(lib.gov.selfServeSignup({ ...SIGN_UP, password }));
+        assert.equal(answer.status, 400, String(password));
+        assert.match(answer.message, /^Password must/, String(password));
+      }
+      assert.equal(tenantPosts, 0, "no record was made, so none was taken back");
+      assert.equal(snapshot2(), before);
+      assert.ok(!tenantRow("mallory"));
+      // one that meets the rule is let through, a long one with multi-byte characters under the byte limit too
+      assert.equal((await lib.gov.selfServeSignup({ ...SIGN_UP, password: "Aa1" + "x".repeat(60) })).token, "tok-mal@mallory.test");
+    });
+
+    it("takes back the account the engine made and then would not activate: the address is not held by one nobody can sign in to", async () => {
+      activationRefused = true;
+      const before = snapshot2();
+      const answer = await refusedAs(lib.gov.selfServeSignup(SIGN_UP));
+      assert.equal(answer.status, 400);
+      assert.equal(accountOf("mal@mallory.test"), undefined, "no inactive account is left holding the address");
+      assert.ok(!tenantRow("mallory"), "and no workspace record");
+      assert.equal(snapshot2(), before);
+      activationRefused = false;
+      // so the person can sign up when the engine takes it, as nothing holds their address
+      assert.equal((await lib.gov.selfServeSignup(SIGN_UP)).token, "tok-mal@mallory.test");
+    });
+
+    it("does the same for an Add, and asks a password the request brings as the engine does, before the address", async () => {
+      listed();
+      const lea = sessionOf("lea@acme.test");
+      const before = snapshot2();
+      // the engine refuses to activate: the account it made is taken back, and nobody was listed
+      activationRefused = true;
+      const refused = await addMember(lea, "acme", { email: "zed@acme.test", firstname: "Zed", lastname: "Acme", roleId: 3 });
+      assert.equal(refused.status, 400, JSON.stringify(refused.json));
+      assert.equal(accountOf("zed@acme.test"), undefined);
+      assert.equal(snapshot2(), before);
+      activationRefused = false;
+      // a weak password: the same answer for an address a roster lists, one that has an account, and one nobody holds
+      for (const email of [LISTED, "kim@elsewhere.test", "zed@acme.test"]) {
+        const r = await addMember(lea, "acme", { email, firstname: "Xa", lastname: "Yb", roleId: 3, password: "weakpass" });
+        assert.equal(r.status, 400, `${email}: ${JSON.stringify(r.json)}`);
+        assert.match(String(r.json?.error), /^Password must/, email);
+      }
+      assert.equal(snapshot2(), before);
+      const ok = await addMember(lea, "acme", { email: "zed@acme.test", firstname: "Zed", lastname: "Acme", roleId: 3, password: "Strong-pass-1" });
+      assert.equal(ok.status, 200, JSON.stringify(ok.json));
+      assert.equal(accountOf("zed@acme.test")?.password, "Strong-pass-1");
+    });
+
+    it("tells an address that has an account nobody lists as it tells one a roster lists, in an Add: and one this workspace lists is no other workspace's", async () => {
+      listed();
+      const lea = sessionOf("lea@acme.test");
+      const listedAnswer = await addMember(lea, "acme", { email: LISTED, firstname: "Vi", lastname: "Ewer", roleId: 3 });
+      const holderAnswer = await addMember(lea, "acme", { email: "kim@elsewhere.test", firstname: "Ki", lastname: "Mm", roleId: 3 });
+      assert.equal(holderAnswer.status, 409, JSON.stringify(holderAnswer.json));
+      assert.deepEqual([holderAnswer.status, holderAnswer.json?.error], [listedAnswer.status, listedAnswer.json?.error]);
+      const own = await addMember(lea, "acme", { email: "ann@acme.test", firstname: "An", lastname: "N", roleId: 3 }); // listed here already, and has an account
+      assert.notEqual(own.status, 409, JSON.stringify(own.json));
+    });
+
+    it("tells them alike at every step of an Add, not only at the last: a role the engine has not, a plan with no seat left, then the address", async () => {
+      listed();
+      const lea = sessionOf("lea@acme.test");
+      const held = [LISTED, "kim@elsewhere.test"]; // one a roster lists, one an account no roster lists
+      const asked = async (roleId: unknown) => {
+        const answers: [number, unknown][] = [];
+        for (const email of held) { const r = await addMember(lea, "acme", { email, firstname: "Xa", lastname: "Yb", roleId }); answers.push([r.status, r.json?.error]); }
+        return answers;
+      };
+      const before = snapshot2();
+      const noRole = await asked(999);
+      assert.deepEqual(noRole[0], noRole[1], "a role the engine has not: the same answer for both");
+      assert.equal(noRole[0][0], 400, JSON.stringify(noRole));
+      tenantRow("acme").adminEmails.push("fil@acme.test"); // five of the five a pro plan has
+      lib.gov.invalidateTenantCache();
+      const full = await asked(3);
+      assert.deepEqual(full[0], full[1], "no seat left: the same answer for both");
+      assert.equal(full[0][0], 403, JSON.stringify(full));
+      tenantRow("acme").adminEmails.pop();
+      lib.gov.invalidateTenantCache();
+      const whole = await asked(3);
+      assert.deepEqual(whole[0], whole[1], "a request that is right in everything else: the same words for both");
+      assert.equal(whole[0][0], 409, JSON.stringify(whole));
+      assert.equal(snapshot2(), before, "and nothing was made");
+    });
+
+    it("asks of a workspace on any engine whether the engine has an account for the address that no roster lists: a WordPress one too", async () => {
+      accounts.push({ id: 49, email: "bob@initech.test", password: "x", isActive: true, roles: [ROLES[1]] });
+      const bob = sessionOf("bob@initech.test");
+      const before = snapshot2();
+      await withWordpressCredential(async () => {
+        for (const email of ["kim@elsewhere.test", "ops@webx.test", "scheduler@webx.test"]) { // an account another workspace made, an operator's, the scheduler's
+          const r = await addMember(bob, "initech", { email, firstname: "Xa", lastname: "Yb", roleId: "editor" });
+          assert.equal(r.status, 409, `${email}: ${JSON.stringify(r.json)}`);
+          assert.match(String(r.json?.error), /already a member of another workspace: an operator adds them/, email);
+        }
+        assert.equal(snapshot2(), before, "nobody was listed, and so nobody's account was taken to this workspace");
+        assert.ok(!tenantRow("initech").adminEmails.includes("ops@webx.test"));
+        // an operator who lists a person on a second roster is the one who adds them: the question is not put to one (what the WordPress
+        // engine does with the request is another matter, and the stand-in has none behind it)
+        const byOperator = await addMember(sessionOf("ops@webx.test"), "initech", { email: "kim@elsewhere.test", firstname: "Ki", lastname: "Mm", roleId: "editor" });
+        assert.notEqual(byOperator.status, 409, JSON.stringify(byOperator.json));
+      });
+    });
+
+    it("tells an address that has an account nobody lists as it tells one a roster lists, in the provider's sign-in", async () => {
+      listed();
+      const listedAnswer = await refusedAs(lib.gov.ssoLogin("acme", LISTED));
+      const before = snapshot2();
+      const holderAnswer = await refusedAs(lib.gov.ssoLogin("acme", "ops@webx.test")); // an operator's account: no roster, no single sign-on record
+      assert.deepEqual(holderAnswer, listedAnswer);
+      assert.deepEqual(holderAnswer, { status: 403, message: "unknown_user" });
+      assert.equal(snapshot2(), before);
+    });
+
+    it("counts the sign-ins refused to one address and stops answering it at the number the password sign-in is held to", async () => {
+      const from = "198.51.100.7";
+      for (let i = 0; i < 10; i++) {
+        assert.deepEqual(await refusedAs(lib.gov.ssoLogin("acme", "kim@elsewhere.test", undefined, from)), { status: 403, message: "unknown_user" });
+      }
+      // the next is turned away before anything is asked, a person the workspace lists included
+      assert.deepEqual(await refusedAs(lib.gov.ssoLogin("acme", "lea@acme.test", undefined, from)), { status: 429, message: "sso_unavailable" });
+      // another address is not held to it, and a caller that names none is not counted
+      assert.equal((await lib.gov.ssoLogin("acme", "lea@acme.test", undefined, "198.51.100.8")).token, "tok-lea@acme.test");
+      assert.equal((await lib.gov.ssoLogin("acme", "lea@acme.test")).token, "tok-lea@acme.test");
+      // what is not a refusal of an address is not counted: a person who gets in, a provider that is off
+      forgetRefusals();
+      for (let i = 0; i < 12; i++) assert.equal((await lib.gov.ssoLogin("acme", "lea@acme.test", undefined, from)).token, "tok-lea@acme.test");
+    });
+
+    it("holds callbacks that arrive at the same moment to the count too: the place is taken before anything is asked", async () => {
+      const from = "198.51.100.9";
+      const answers = await Promise.all(Array.from({ length: 25 }, () => refusedAs(lib.gov.ssoLogin("acme", "kim@elsewhere.test", undefined, from))));
+      assert.equal(answers.filter((a) => a.status === 403 && a.message === "unknown_user").length, 10, "ten were asked, and refused");
+      assert.equal(answers.filter((a) => a.status === 429 && a.message === "sso_unavailable").length, 15, "the other fifteen were turned away before anything was asked");
+      assert.deepEqual(await refusedAs(lib.gov.ssoLogin("acme", "lea@acme.test", undefined, from)), { status: 429, message: "sso_unavailable" }, "and the address stays held");
+    });
+
+    it("gives the place back when the sign-in was not a refusal of the address: people who get in, and a workspace list that cannot be read", async () => {
+      const from = "198.51.100.10";
+      // eight at once, three times over, all let in: each batch has its places back for the next (twenty-four are more than the ten there are)
+      for (let batch = 0; batch < 3; batch++) {
+        const ok = await Promise.all(Array.from({ length: 8 }, () => lib.gov.ssoLogin("acme", "lea@acme.test", undefined, from)));
+        assert.ok(ok.every((r) => r.token === "tok-lea@acme.test"), "batch " + batch);
+      }
+      // the workspace list cannot be read: that is no refusal of the address, and is not counted against it
+      registryDown = true;
+      lib.gov.invalidateTenantCache();
+      for (let i = 0; i < 12; i++) assert.equal((await refusedAs(lib.gov.ssoLogin("acme", "new@elsewhere.test", undefined, from))).status, 503);
+      registryDown = false;
+      lib.gov.invalidateTenantCache();
+      // and the ten refusals the address is allowed are all still its own
+      const later: number[] = [];
+      for (let i = 0; i < 12; i++) later.push((await refusedAs(lib.gov.ssoLogin("acme", "kim@elsewhere.test", undefined, from))).status);
+      assert.deepEqual(later, [...Array(10).fill(403), 429, 429]);
+    });
+
+    it("keeps the place of a refusal for the window, and returns a place given back once only", async () => {
+      const refusals = await import("../lib/refusedSignIns");
+      const from = "198.51.100.11";
+      const t0 = 5_000_000;
+      const taken = Array.from({ length: 10 }, (_, i) => refusals.reserveRefusal(from, t0 + i));
+      assert.ok(taken.every(Boolean));
+      assert.equal(refusals.reserveRefusal(from, t0 + 20), null, "ten places, ten taken");
+      taken[0]!.giveBack();
+      taken[0]!.giveBack(); // twice is once
+      assert.ok(refusals.reserveRefusal(from, t0 + 30), "one place is free again");
+      assert.equal(refusals.reserveRefusal(from, t0 + 40), null, "and only one");
+      assert.ok(refusals.reserveRefusal(from, t0 + 10 * 60 * 1000 + 5), "a place a refusal took is free ten minutes on");
+    });
+
+    it("forgets a refusal after ten minutes", async () => {
+      const refusals = await import("../lib/refusedSignIns");
+      const t0 = 1_000_000;
+      for (let i = 0; i < 10; i++) refusals.noteRefusal("203.0.113.1", t0 + i * 1000);
+      assert.equal(refusals.tooManyRefusals("203.0.113.1", t0 + 20_000), true);
+      assert.equal(refusals.tooManyRefusals("203.0.113.2", t0 + 20_000), false, "another address");
+      assert.equal(refusals.tooManyRefusals("203.0.113.1", t0 + 10 * 60 * 1000 + 1500), false, "the oldest have gone, nine are left");
+      assert.equal(refusals.tooManyRefusals("203.0.113.1", t0 + 11 * 60 * 1000), false);
+    });
+
+    it("has the callback give the sign-in the address the request came from, so the refusals are counted", () => {
+      const route = fs.readFileSync(path.join(__dirname, "../app/api/auth/sso/callback/route.ts"), "utf8");
+      assert.match(route, /ssoLogin\(pending\.tenantKey, result\.email, cfg\.fingerprint, clientAddress\(req\.headers\.get\("x-forwarded-for"\), trustedProxies\(process\.env\.WEBX_TRUSTED_PROXIES\)\)\)/);
+    });
+
+    it("reads the whole registry a page at a time: an address a workspace past the first page lists is that workspace's", async () => {
+      for (let i = 0; i < 1100; i++) tenants.push({ id: 1000 + i, documentId: "t-fill" + i, key: "fill" + i, name: "F" + i, engine: "strapi", plan: "free", adminEmails: ["p" + i + "@filler.test"] });
+      tenants.push({ id: 3000, documentId: "t-late", key: "late", name: "LATE", engine: "strapi", plan: "free", adminEmails: ["late@late.test"] });
+      lib.gov.invalidateTenantCache();
+      tenantListReads = 0;
+      await assert.rejects(lib.gov.selfServeSignup({ ...SIGN_UP, email: "late@late.test" }), (e: any) => e.status === 409);
+      assert.equal(tenantPosts, 0);
+      assert.ok(tenantListReads >= 3, "three pages of five hundred hold 1105 workspaces, and each was read: " + tenantListReads);
+      assert.equal((await lib.gov.resolveEffectiveTenant("late@late.test"))?.key, "late");
+      await assert.rejects(lib.gov.ssoLogin("acme", "late@late.test"), (e: any) => e.message === "unknown_user");
+    });
+
+    it("asks for the workspace list oldest first, by the engine's own number, on every page", async () => {
+      for (let i = 0; i < 1100; i++) tenants.push({ id: 1000 + i, documentId: "t-fill" + i, key: "fill" + i, name: "F" + i, engine: "strapi", plan: "free", adminEmails: ["p" + i + "@filler.test"] });
+      lib.gov.invalidateTenantCache();
+      tenantListSorts = [];
+      assert.equal(await lib.gov.rosterTenantKeyOf("p7@filler.test"), "fill7");
+      assert.deepEqual(tenantListSorts, ["id:asc", "id:asc", "id:asc"], "each of the three pages of the list was asked for in that order");
+    });
+
+    it("is the newest workspace's that a person two workspaces list lands in, whatever order the engine keeps its rows in", async () => {
+      // acme (number 1) and hooli (number 3) both list them. The engine keeps hooli's row ahead of acme's, as a database does once acme's
+      // record is the one written last: read in the order it keeps them in, the last of the two would be acme, the older
+      const TWO = "two@acme-and-hooli.test";
+      tenantRow("acme").adminEmails.push(TWO);
+      tenantRow("hooli").adminEmails.push(TWO);
+      tenants.unshift(...tenants.splice(tenants.findIndex((t) => t.key === "hooli"), 1));
+      assert.deepEqual(tenants.slice(0, 2).map((t) => t.key), ["hooli", "acme"]);
+      lib.gov.invalidateTenantCache();
+      assert.equal(await lib.gov.rosterTenantKeyOf(TWO), "hooli", "the newest of the two by the engine's number");
+      assert.equal((await lib.gov.resolveEffectiveTenant(TWO))?.key, "hooli");
+    });
+
+    it("neither reads a workspace twice nor leaves one out when a record is written between two pages of the list", async () => {
+      for (let i = 0; i < 1100; i++) tenants.push({ id: 1000 + i, documentId: "t-fill" + i, key: "fill" + i, name: "F" + i, engine: "strapi", plan: "free", adminEmails: ["p" + i + "@filler.test"] });
+      lib.gov.invalidateTenantCache();
+      tenantListReads = 0;
+      // an engine that is asked for no order keeps its rows in the order they were written in, and a record that is written goes to the end of
+      // that: the first workspace's is written after the first page has been read, which moves every later row up by one. Read in that
+      // order, the second page begins one row late, and the third ends with the record that moved: the pages still add up to the count
+      tenantListHook = (n) => { if (n === 2) tenants.push(...tenants.splice(0, 1)); };
+      const left: string[] = [];
+      for (let i = 0; i < 1100; i++) if ((await lib.gov.rosterTenantKeyOf("p" + i + "@filler.test")) !== "fill" + i) left.push("fill" + i);
+      assert.deepEqual(left, [], "every workspace was read, whichever page its record fell on");
+      assert.equal(await lib.gov.rosterTenantKeyOf("lea@acme.test"), "acme");
+      assert.equal(tenantListReads, 3, "one read of three pages");
+    });
+
+    it("answers from its own read of the workspace list, never from one another request's that landed meanwhile", async () => {
+      // a read that began before a roster changed lands in the copy everybody shares, after this question dropped it; then this question's own
+      // read fails. It must not take that older copy for the answer (it says nobody lists the address, which somebody listed since)
+      await lib.gov.resolveEffectiveTenant("lea@acme.test"); // warm
+      lib.gov.invalidateTenantCache();
+      const base = tenantListReads;
+      let releaseOther!: () => void, releaseOwn!: () => void;
+      const other = new Promise<void>((r) => (releaseOther = r)), own = new Promise<void>((r) => (releaseOwn = r));
+      tenantListGate = (n) => (n === base + 1 ? other : n === base + 3 ? own : undefined);
+      const until = async (cond: () => boolean) => { for (let i = 0; i < 600 && !cond(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(cond(), "the read arrived"); };
+      const another = lib.gov.resolveEffectiveTenant("lea@acme.test"); // another request's read: held back, with the roster as it was
+      await until(() => tenantListReads === base + 1);
+      listed(); // globex lists the address since
+      registryDown = true;
+      const before = snapshot2();
+      const asking = refusedAs(lib.gov.selfServeSignup({ ...SIGN_UP, email: LISTED })); // reads (fails), then asks the question: its read is held back, and fails
+      await until(() => tenantListReads === base + 3);
+      releaseOther(); // the other request's older read lands first
+      await another;
+      releaseOwn();
+      const answer = await asking;
+      assert.equal(answer.status, 503, JSON.stringify(answer));
+      assert.equal(tenantPosts, 0, "no workspace was made on a copy that did not know");
+      assert.equal(snapshot2(), before, "and no account");
+    });
+
+    it("leaves in the shared copy what a read that began later put there: a read that lands after it does not take its place", async () => {
+      // the question's own read began first and is held back; the address is not listed any more when a newer read goes by and lands; then the
+      // question's read lands with the roster as it was. It answers for itself (it was listed when it read), and the copy everybody else
+      // reads stays the newer one
+      await lib.gov.resolveEffectiveTenant("lea@acme.test"); // warm
+      listed(); // globex lists the address: the roster as the question's read will see it
+      const base = tenantListReads;
+      let releaseOwn!: () => void;
+      const own = new Promise<void>((r) => (releaseOwn = r));
+      tenantListGate = (n) => (n === base + 2 ? own : undefined); // base + 1 is the sign-up's own look for its workspace; base + 2 the question
+      const until = async (cond: () => boolean) => { for (let i = 0; i < 600 && !cond(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(cond(), "the read arrived"); };
+      const asking = refusedAs(lib.gov.selfServeSignup({ ...SIGN_UP, email: LISTED }));
+      await until(() => tenantListReads === base + 2);
+      tenantRow("globex").adminEmails = tenantRow("globex").adminEmails.filter((e: string) => e !== LISTED); // not listed any more
+      lib.gov.invalidateTenantCache();
+      assert.equal(await lib.gov.rosterTenantKeyOf(LISTED), null, "a newer read: nobody lists the address");
+      releaseOwn();
+      assert.equal((await asking).status, 409, "the question answered from its own read, in which the address was listed");
+      assert.equal(await lib.gov.rosterTenantKeyOf(LISTED), null, "and the older read did not take the shared copy's place");
+      assert.equal(tenantPosts, 0);
+    });
+
+    it("leaves in the shared copy what a read that began later put there, for the read every request makes too (not only a question's own)", async () => {
+      // a request's read of the list began first and is held back with the roster as it was; the address is listed since, a newer read goes by
+      // and lands; then the older read lands. Every request reads the list this way (resolveEffectiveTenant), and the older one used to take the
+      // shared copy back to the roster before the change, for as long as the copy lived
+      await lib.gov.resolveEffectiveTenant("lea@acme.test"); // warm
+      lib.gov.invalidateTenantCache();
+      const base = tenantListReads;
+      let releaseOld!: () => void;
+      const old = new Promise<void>((r) => (releaseOld = r));
+      tenantListGate = (n) => (n === base + 1 ? old : undefined);
+      const until = async (cond: () => boolean) => { for (let i = 0; i < 600 && !cond(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(cond(), "the read arrived"); };
+      const lagging = lib.gov.resolveEffectiveTenant("lea@acme.test"); // its read of the list is held back, with the roster as it is now
+      await until(() => tenantListReads === base + 1);
+      await new Promise((r) => setTimeout(r, 15)); // the newer read begins at a later moment
+      listed(); // globex lists the address since
+      lib.gov.invalidateTenantCache();
+      assert.equal(await lib.gov.rosterTenantKeyOf(LISTED), "globex", "a newer read: globex lists the address");
+      releaseOld();
+      assert.equal((await lagging)?.key, "acme");
+      assert.equal(await lib.gov.rosterTenantKeyOf(LISTED), "globex", "and the older read did not take the shared copy's place");
+    });
+
+    it("waits (503) while the engine says it holds more workspaces than it lists, and makes nothing", async () => {
+      tenantTotalExtra = 5;
+      lib.gov.invalidateTenantCache();
+      const answer = await refusedAs(lib.gov.selfServeSignup(SIGN_UP));
+      assert.equal(answer.status, 503);
+      assert.equal(tenantPosts, 0);
+      assert.ok(!accountOf("mal@mallory.test"));
+    });
+
+    it("refuses to answer from a process that has never read the workspace list, while it cannot be read", async () => {
+      // a process that has just started: the module is loaded afresh, so it holds no copy of the registry at all
+      const cold: any = await import("../lib/cms/governance?cold=" + Date.now() as any);
+      registryDown = true;
+      try {
+        assert.equal((await refusedAs(cold.selfServeSignup({ ...SIGN_UP, email: "someone@elsewhere.test" }))).status, 503);
+      } finally {
+        registryDown = false;
+      }
+      assert.equal(tenantPosts, 0);
+      assert.ok(!accountOf("someone@elsewhere.test"));
+    });
+
+    function snapshot2() { return JSON.stringify({ accounts: accounts.map((a) => [a.id, a.email, a.password]), credentials: credentials.length, tenants: tenants.map((t) => [t.key, t.adminEmails]) }); }
+
+    it("single sign-on makes no account for an address another workspace lists, and puts it on no roster", async () => {
+      listed();
+      for (const [, rules] of [["never chosen", {}], ["on", { autoCreate: true }]] as const) {
+        tenantRow("acme").sso = { ...SSO, ...rules };
+        lib.gov.invalidateTenantCache();
+        const before = snapshot2();
+        await assert.rejects(lib.gov.ssoLogin("acme", LISTED), (e: any) => e.message === "unknown_user" && e.status === 403);
+        assert.equal(snapshot2(), before);
+      }
+      assert.ok(!accountOf(LISTED));
+    });
+
+    it("compares addresses without regard to case, as a roster keeps them", async () => {
+      tenantRow("globex").adminEmails.push("Viewer@Globex.test");
+      lib.gov.invalidateTenantCache();
+      const before = snapshot2();
+      for (const address of ["viewer@globex.test", "VIEWER@Globex.test", " viewer@globex.test "]) {
+        await assert.rejects(lib.gov.ssoLogin("acme", address), (e: any) => e.message === "unknown_user" && e.status === 403, address);
+      }
+      assert.equal(snapshot2(), before);
+    });
+
+    it("single sign-on makes the account of an address this workspace lists, the other workspace listing it too, where they land", async () => {
+      listed(); // globex lists them
+      tenantRow("hooli").adminEmails.push(LISTED); // an operator listed them here as well, later in the registry: the workspace they land in
+      lib.gov.invalidateTenantCache();
+      assert.equal((await lib.gov.resolveEffectiveTenant(LISTED))?.key, "hooli");
+      assert.equal((await lib.gov.ssoLogin("hooli", LISTED)).token, "tok-" + LISTED);
+      assert.ok(accountOf(LISTED));
+    });
+  });
+
+  // The engine mapped a person to a workspace from the first 500 workspaces it held and applied no workspace at all to an account it could
+  // not place (third independent read, 18 Dec 2026, finding 1). Studio reads every workspace, so for a person on a roster after the 500th it
+  // would have sent the engine their own session and had nothing narrow it there. Until the engine reads to the end, Studio asks it.
+  describe("a person on the roster of a workspace past the first 500 (the engine's own map)", () => {
+    const EDITOR = { id: 2, name: "Editor" };
+    /** 520 workspaces nobody is on, then LATE, which lists zoe */
+    function pastTheFirst500() {
+      for (let i = 0; i < 520; i++) tenants.push({ id: 1000 + i, documentId: "t-fill" + i, key: "fill" + i, name: "F" + i, engine: "strapi", plan: "free", adminEmails: [] });
+      tenants.push({ id: 3000, documentId: "t-late", key: "late", name: "LATE", engine: "strapi", plan: "free", adminEmails: ["zoe@late.test"] });
+      accounts.push({ id: 90, email: "zoe@late.test", password: "zoe-password", isActive: true, roles: [EDITOR] });
+      lib.gov.invalidateTenantCache();
+    }
+    const asZoe = () => accessOf(sessionOf("zoe@late.test"), "late");
+
+    it("goes on where the engine places them in that workspace too, and the engine is asked", async () => {
+      pastTheFirst500();
+      const r = await asZoe();
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      assert.deepEqual([...new Set(placementAsked)], ["zoe@late.test"]);
+    });
+
+    it("is told they belong to no workspace by an engine that read the first 500 only: Studio does not open it either", async () => {
+      pastTheFirst500();
+      engineMap = "first500";
+      const r = await asZoe();
+      assert.equal(r.status, 403);
+      assert.match(r.json.error, /belongs to no workspace/);
+      // not that screen only: nothing they ask of Studio goes through, and nothing is decided for them in a workspace
+      assert.equal((await rolesOf(sessionOf("zoe@late.test"), "late")).status, 403);
+      await assert.rejects(lib.gov.resolveEffectiveTenant("zoe@late.test"), (e: any) => e.status === 403 && /belongs to no workspace/.test(e.message));
+    });
+
+    it("is not let through on a guess: an engine that is down or turns the secret away is 503, one that places them elsewhere 403", async () => {
+      pastTheFirst500();
+      for (const [map, status] of [["down", 503], ["no_secret", 503], ["elsewhere", 403]] as const) {
+        engineMap = map;
+        lib.gov.invalidateTenantCache();
+        assert.equal((await asZoe()).status, status, map);
+      }
+    });
+
+    it("asks nothing for anyone whose workspace is among the first 500, nor for an operator", async () => {
+      pastTheFirst500();
+      assert.equal((await accessOf(sessionOf("lea@acme.test"), "acme")).status, 200);
+      assert.equal((await accessOf(sessionOf("ops@webx.test"), "acme")).status, 200);
+      assert.deepEqual(placementAsked, []);
+    });
+
+    it("keeps the engine's answer for a short while, and asks again once the list has been read afresh (an engine that was brought up to date)", async () => {
+      pastTheFirst500();
+      assert.equal((await asZoe()).status, 200);
+      assert.equal((await asZoe()).status, 200);
+      assert.equal(placementAsked.length, 1, "asked once for the two requests");
+      engineMap = "first500";
+      assert.equal((await asZoe()).status, 200, "what it said is still held");
+      lib.gov.invalidateTenantCache();
+      assert.equal((await asZoe()).status, 403, "and not once the list is read again");
+      assert.equal(placementAsked.length, 2);
+    });
+  });
+
+  // A provider vouches for an address on behalf of one workspace; the account behind it is the person's in every workspace that lists them,
+  // and Studio places them in the last roster that does. The session the provider's callback leaves carries its workspace, sealed with the
+  // token (lib/providerSession.ts), and is held to it: refused once the person is placed elsewhere, and not renewed (third independent read,
+  // 18 Dec 2026, finding 2).
+  describe("a session a workspace's provider opened acts in that workspace only", () => {
+    const DUAL = "dual@dual.test";
+    /** an account acme's provider made (its machine password), which acme lists and hooli, the newer, lists too: hooli is where they land */
+    function dualPerson() {
+      accounts.push({ id: 91, email: DUAL, password: "machine-dual", isActive: true, roles: [ROLES[1]] });
+      credentials.push({ id: 9, documentId: "c-dual", adminEmail: DUAL, tenantKey: "acme", passwordEnc: lib.crypto.encrypt("machine-dual"), strapiUserId: "91" });
+      tenantRow("acme").adminEmails.push(DUAL);
+      tenantRow("hooli").adminEmails.push(DUAL);
+      lib.gov.invalidateTenantCache();
+    }
+    /** the cookies the provider's callback leaves for `email`, signed in through `workspace`'s provider (the module the route seals with) */
+    async function providerSessionOf(email: string, workspace: string): Promise<Jar> {
+      const ps = await import("../lib/providerSession");
+      const j = new Jar();
+      j.kept.set(lib.config.SESSION_COOKIE, { value: ps.sealProviderToken("access", "tok-" + email, workspace, 1800), path: "/" });
+      j.kept.set(lib.config.REFRESH_COOKIE, { value: ps.sealProviderToken("renewal", `r1:${email}`, workspace, 86400), path: "/" });
+      j.kept.set(lib.config.ENGINE_COOKIE, { value: "strapi", path: "/" });
+      return j;
+    }
+    /** a browser signed in by password (or by a provider before sessions were sealed): the engine's token as it is, and its refresh token */
+    const sessionWithRefreshOf = (email: string) => {
+      const jar = sessionOf(email);
+      jar.kept.set(lib.config.REFRESH_COOKIE, { value: `r1:${email}`, path: "/" });
+      return jar;
+    };
+    const renew = (jar: Jar) => call(jar, "POST", "/api/auth/refresh", lib.refresh.POST);
+    const stillSignedIn = (jar: Jar) => Boolean(jar.get(lib.config.SESSION_COOKIE) || jar.get(lib.config.REFRESH_COOKIE));
+
+    it("works where its workspace is where the person is placed, and is renewed there with the same workspace", async () => {
+      dualPerson();
+      const jar = await providerSessionOf(DUAL, "hooli");
+      assert.equal((await accessOf(jar, "hooli")).status, 200);
+      const r = await renew(jar);
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      const ps = await import("../lib/providerSession");
+      assert.deepEqual(ps.openProviderToken("access", jar.get(lib.config.SESSION_COOKIE)!.value), { token: "tok-" + DUAL, workspace: "hooli" }, "still sealed, still hooli's");
+      assert.deepEqual(ps.openProviderToken("renewal", jar.get(lib.config.REFRESH_COOKIE)!.value), { token: `r2:${DUAL}`, workspace: "hooli" }, "and the refresh token was rotated");
+      assert.equal((await accessOf(jar, "hooli")).status, 200);
+    });
+
+    it("ends where the person's workspace removed them and another workspace keeps them: refused, and not renewed", async () => {
+      dualPerson();
+      const jar = await providerSessionOf(DUAL, "hooli");
+      assert.equal((await accessOf(jar, "hooli")).status, 200);
+      // hooli's administrator takes them off: the account stays, acme lists it too
+      assert.equal((await removeMember(sessionOf("gil@hooli.test"), "hooli", DUAL)).status, 200);
+      assert.ok(accountOf(DUAL), "acme still lists them");
+      lib.gov.invalidateTenantCache();
+      // the session hooli's provider opened is still in the browser, and the person is acme's now: it does not act there
+      for (const [what, answer] of [["access", await accessOf(jar, "acme")], ["roles", await rolesOf(jar, "acme")], ["hooli", await accessOf(jar, "hooli")]] as const) {
+        assert.equal(answer.status, 401, what + " " + JSON.stringify(answer.json));
+        assert.match(answer.json.error, /another workspace/, what);
+      }
+      // and not through the engine proxy either, where what the screens send goes with the person's own engine token: the engine scopes
+      // that to acme, the workspace the person is placed in, which hooli's provider never opened a session for
+      for (const [method, route, search, body] of PROXY_ROUTES) {
+        const answer = await viaProxy(jar, method, route, search, body);
+        assert.equal(answer.status, 401, `${method} ${route} ${JSON.stringify(answer.json)}`);
+        assert.match(answer.json.error, /another workspace/, `${method} ${route}`);
+      }
+      assert.equal(proxied.length, 0, "nothing was sent to the engine for it");
+      // and it is not renewed: the answer says why, and the cookies are gone
+      const r = await renew(jar);
+      assert.equal(r.status, 401);
+      assert.equal(r.json.reason, "workspace_changed");
+      assert.equal(stillSignedIn(jar), false, "the cookies were taken off");
+    });
+
+    it("ends where a newer workspace lists the person, though nobody removed them", async () => {
+      dualPerson();
+      const jar = await providerSessionOf(DUAL, "hooli");
+      assert.equal((await accessOf(jar, "hooli")).status, 200);
+      tenants.push({ id: 9000, documentId: "t-umbra", key: "umbra", name: "UMBRA", engine: "strapi", plan: "pro", adminEmails: [DUAL] });
+      lib.gov.invalidateTenantCache();
+      assert.equal((await lib.gov.resolveEffectiveTenant(DUAL))?.key, "umbra", "the person is umbra's now");
+      assert.equal((await accessOf(jar, "umbra")).status, 401);
+      assert.equal((await accessOf(jar, "hooli")).status, 401);
+      const r = await renew(jar);
+      assert.equal(r.status, 401);
+      assert.equal(r.json.reason, "workspace_changed");
+      assert.equal(stillSignedIn(jar), false);
+    });
+
+    it("ends where the person is on no roster any more: the account is gone, or it stays and belongs to no workspace, as before", async () => {
+      const solo = "solo@hooli.test";
+      accounts.push({ id: 92, email: solo, password: "machine-solo", isActive: true, roles: [ROLES[1]] });
+      tenantRow("hooli").adminEmails.push(solo);
+      lib.gov.invalidateTenantCache();
+      // hooli's administrator removes them and nobody else lists them: the engine's account goes with them, and so does the session
+      const removed = await providerSessionOf(solo, "hooli");
+      assert.equal((await accessOf(removed, "hooli")).status, 200);
+      assert.equal((await removeMember(sessionOf("gil@hooli.test"), "hooli", solo)).status, 200);
+      assert.equal(accountOf(solo), undefined, "the account went with the person");
+      assert.equal((await accessOf(removed, "hooli")).status, 401);
+      // the address taken off by hand (the engine's own admin): the account stays, and is refused as an account on no roster always was
+      accounts.push({ id: 93, email: solo, password: "machine-solo", isActive: true, roles: [ROLES[1]] });
+      tenantRow("hooli").adminEmails.push(solo);
+      lib.gov.invalidateTenantCache();
+      const jar = await providerSessionOf(solo, "hooli");
+      assert.equal((await accessOf(jar, "hooli")).status, 200);
+      tenantRow("hooli").adminEmails = tenantRow("hooli").adminEmails.filter((e: string) => e !== solo);
+      lib.gov.invalidateTenantCache();
+      assert.equal((await accessOf(jar, "hooli")).status, 403, "belongs to no workspace, as before");
+      const r = await renew(jar);
+      assert.equal(r.status, 401);
+      assert.equal(r.json.reason, "workspace_changed");
+      assert.equal(stillSignedIn(jar), false);
+    });
+
+    it("deletes the engine account of someone no roster lists any more only on a read of the list made for that question: where it cannot be read, the account stays", async () => {
+      const gil = sessionOf("gil@hooli.test");
+      for (const [id, email] of [[92, "solo@hooli.test"], [93, "duo@hooli.test"]] as const) {
+        accounts.push({ id, email, password: "machine-" + id, isActive: true, roles: [ROLES[1]] });
+        tenantRow("hooli").adminEmails.push(email);
+      }
+      lib.gov.invalidateTenantCache();
+      // a removal as it goes when all is well, and how many times it reads the list: the last read is the one that asks who lists the address
+      const base = tenantListReads;
+      assert.equal((await removeMember(gil, "hooli", "solo@hooli.test")).status, 200);
+      const reads = tenantListReads - base;
+      assert.equal(accountOf("solo@hooli.test"), undefined, "nobody lists them: the account went with them");
+      // the same, but another workspace lists the person after hooli's roster was written and read back, and the list cannot be read when the
+      // question is asked: the copy this process holds was read before, and says nobody lists them
+      lib.gov.invalidateTenantCache();
+      const start = tenantListReads;
+      tenantListHook = (n) => { if (n === start + reads) { tenantRow("globex").adminEmails.push("duo@hooli.test"); registryDown = true; } };
+      const removed = await removeMember(gil, "hooli", "duo@hooli.test");
+      registryDown = false;
+      tenantListHook = null;
+      assert.equal(removed.status, 200, JSON.stringify(removed.json));
+      assert.ok(!tenantRow("hooli").adminEmails.includes("duo@hooli.test"), "they are off hooli's roster");
+      assert.ok(accountOf("duo@hooli.test"), "globex lists them: their account was not deleted on a copy that did not know");
+    });
+
+    it("does not touch an operator's session, who is on no roster, nor a session no provider opened", async () => {
+      dualPerson();
+      const ops = await providerSessionOf("ops@webx.test", "acme");
+      assert.equal((await accessOf(ops, "acme")).status, 200);
+      assert.equal((await renew(ops)).status, 200, "an operator acts on no workspace: nothing to end");
+      // a password's session, and one a provider opened before sessions were sealed, carry no workspace and are held to none
+      const password = sessionWithRefreshOf(DUAL);
+      assert.equal((await accessOf(password, "hooli")).status, 200);
+      const renewed = await renew(password);
+      assert.equal(renewed.status, 200);
+      const ps = await import("../lib/providerSession");
+      assert.equal(ps.isSealedSession(password.get(lib.config.SESSION_COOKIE)!.value), false, "a password's session is not sealed by the renewal");
+      assert.equal(password.get(lib.config.SESSION_COOKIE)!.value, "tok-" + DUAL);
+    });
+
+    it("sends the person to sign in again once the session is another workspace's, and the frame asks it", async () => {
+      dualPerson();
+      const isForAnother = (jar: Jar, email: string) => inRequest(jar, () => lib.gov.sessionIsForAnotherWorkspace(email));
+      assert.equal(await isForAnother(await providerSessionOf(DUAL, "hooli"), DUAL), false, "hooli's session, and the person lands in hooli");
+      assert.equal(await isForAnother(await providerSessionOf(DUAL, "acme"), DUAL), true, "acme's session, and the person lands in hooli");
+      assert.equal(await isForAnother(sessionOf(DUAL), DUAL), false, "a password's session names no workspace");
+      assert.equal(await isForAnother(await providerSessionOf("ops@webx.test", "acme"), "ops@webx.test"), false, "an operator is on no roster: nobody to send away");
+      // the frame that draws every page asks, and sends the person to the sign-in
+      const layout = fs.readFileSync(path.join(__dirname, "../app/(app)/layout.tsx"), "utf8");
+      assert.match(layout, /sessionIsForAnotherWorkspace\(String\(me\.email\)\)[^\n]*redirect\("\/login"\)/, "the frame sends them to sign in");
+    });
+
+    it("is no session once it is changed or sealed for something else, and the browser cannot take the workspace off it", async () => {
+      dualPerson();
+      const ps = await import("../lib/providerSession");
+      const good = (await providerSessionOf(DUAL, "hooli")).get(lib.config.SESSION_COOKIE)!.value;
+      // a character changed, the renewal's seal in the session's place, the person's own token in the place of a seal
+      const swapped = good.slice(0, 20) + (good[20] === "A" ? "B" : "A") + good.slice(21);
+      const renewalSeal = ps.sealProviderToken("renewal", "tok-" + DUAL, "hooli", 1800);
+      for (const [what, value] of [["changed", swapped], ["another purpose", renewalSeal], ["cut short", good.slice(0, -2)]] as const) {
+        const j = new Jar();
+        j.kept.set(lib.config.SESSION_COOKIE, { value, path: "/" });
+        assert.equal((await accessOf(j, "hooli")).status, 401, what);
+        assert.equal(await inRequest(j, () => import("../lib/engineAuth").then((m) => m.engineAuth("strapi"))), null, what + ": no credential for the engine");
+      }
+      // the workspace is in what is sealed: there is nothing for the browser to strip
+      assert.ok(!good.includes("hooli") && !Buffer.from(good.slice(2), "base64url").toString("latin1").includes("hooli"));
+    });
+
+    it("has the callback seal the session with the workspace whose provider opened it", () => {
+      const route = fs.readFileSync(path.join(__dirname, "../app/api/auth/sso/callback/route.ts"), "utf8");
+      assert.match(route, /jar\.set\(SESSION_COOKIE, sealProviderToken\("access", login\.token, pending\.tenantKey, SESSION_TTL\)/);
+      assert.match(route, /jar\.set\(REFRESH_COOKIE, sealProviderToken\("renewal", login\.refresh, pending\.tenantKey, REFRESH_TTL\)/);
+      assert.ok(!/jar\.set\(SESSION_COOKIE, login\.token/.test(route) && !/jar\.set\(REFRESH_COOKIE, login\.refresh/.test(route), "no token goes into a cookie as it is");
+    });
+  });
+
+  // The engine proxy (app/api/strapi) forwards a few routes with the person's own engine token. The engine narrows that token to the one
+  // workspace it places the person in, so who the person is, and where they are placed, is decided before anything is sent, as every
+  // governed route decides it (independent read of the fourth round, 18 Dec 2026, N1 and P1).
+  describe("the engine proxy is held to who the person is and where they are placed", () => {
+    const sentTo = () => proxied.map((c) => c.method + " " + c.path + c.search);
+    const tenantOf = (call: { search: string }) => new URLSearchParams(call.search).get("tenant");
+
+    it("forwards a placed person's call with their own token, and names their workspace on what decides by one, whatever the request names", async () => {
+      const lea = sessionOf("lea@acme.test");
+      assert.equal((await viaProxy(lea, "GET", "api/analytics/summary", "?tenant=globex&other=1")).status, 200);
+      assert.equal((await viaProxy(lea, "GET", "api/analytics/report", "?month=2026-11&tenant=globex")).status, 200);
+      assert.equal((await viaProxy(lea, "PUT", "api/console/branding", "?tenant=globex", { brand: { primaryColor: "#000000" } })).status, 200);
+      assert.equal((await viaProxy(lea, "GET", "api/console/context", "?tenant=globex")).status, 200);
+      assert.equal(proxied.length, 4);
+      for (const c of proxied) {
+        assert.equal(tenantOf(c), "acme", `${c.path}: their own workspace, not the one the request named`);
+        assert.equal(c.auth, "Bearer tok-lea@acme.test", "with their own token");
+      }
+      assert.equal(new URLSearchParams(proxied[0].search).get("other"), "1", "and the rest of the query as it was");
+      // what the engine narrows by the account alone is sent as it comes
+      proxied = [];
+      assert.equal((await viaProxy(lea, "GET", "content-manager/collection-types/api::block-type.block-type", "?pageSize=100")).status, 200);
+      assert.deepEqual(sentTo(), ["GET /content-manager/collection-types/api::block-type.block-type?pageSize=100"]);
+    });
+
+    it("names the person's workspace where the request names none, on the dashboard and its report: the engine would take its default workspace's, or its Host's", async () => {
+      // acme is the oldest workspace, so the default one: a person of globex who names nothing is globex's all the same
+      const nan = sessionOf("nan@globex.test");
+      assert.equal((await viaProxy(nan, "GET", "api/analytics/summary", "")).status, 200);
+      assert.equal((await viaProxy(nan, "GET", "api/analytics/report", "?month=2026-11")).status, 200);
+      assert.deepEqual(proxied.map(tenantOf), ["globex", "globex"], "globex's, though nothing named it");
+      assert.equal(new URLSearchParams(proxied[1].search).get("month"), "2026-11", "and the rest of the query as it was");
+    });
+
+    it("names the workspace the person lands in when two list them: the newest, as the engine places them", async () => {
+      const dual = "dual@dual.test";
+      accounts.push({ id: 91, email: dual, password: "dual-password", isActive: true, roles: [ROLES[1]] });
+      tenantRow("acme").adminEmails.push(dual);
+      tenantRow("hooli").adminEmails.push(dual);
+      lib.gov.invalidateTenantCache();
+      assert.equal((await viaProxy(sessionOf(dual), "GET", "api/analytics/summary", "?tenant=acme")).status, 200);
+      assert.equal(tenantOf(proxied[0]), "hooli");
+    });
+
+    it("leaves an operator's query as it is: an operator names the workspace", async () => {
+      const ops = sessionOf("ops@webx.test");
+      assert.equal((await viaProxy(ops, "GET", "api/analytics/summary", "?tenant=globex")).status, 200);
+      assert.equal((await viaProxy(ops, "PUT", "api/console/branding", "?tenant=acme", { contact: { phone: "1" } })).status, 200);
+      assert.deepEqual(proxied.map(tenantOf), ["globex", "acme"]);
+    });
+
+    it("sends nothing on for a person no roster lists, whatever they ask", async () => {
+      // kim has an account (another workspace's sign-in made it) and no roster lists them
+      for (const [method, route, search, body] of PROXY_ROUTES) {
+        const answer = await viaProxy(sessionOf("kim@elsewhere.test"), method, route, search, body);
+        assert.equal(answer.status, 403, `${method} ${route} ${JSON.stringify(answer.json)}`);
+        assert.match(answer.json.error, /belongs to no workspace/);
+      }
+      assert.equal(proxied.length, 0);
+    });
+
+    it("lets an Editor change the branding and an Author not, in the engine's words and in Studio's", async () => {
+      assert.equal((await viaProxy(sessionOf("ava@acme.test"), "PUT", "api/console/branding", "", { brand: { primaryColor: "#000000" } })).status, 403);
+      assert.equal(proxied.length, 0, "an Author's change went nowhere");
+      assert.equal((await viaProxy(sessionOf("ava@acme.test"), "GET", "api/console/context")).status, 200, "what an Author may read, they read");
+      assert.equal((await viaProxy(sessionOf("lea@acme.test"), "PUT", "api/console/branding", "", { brand: { primaryColor: "#000000" } })).status, 200);
+      assert.equal(proxied.filter((c) => c.method === "PUT").length, 1);
+    });
+
+    it("answers 401 to a request with no session, and sends no credential for the engine's public files", async () => {
+      assert.equal((await viaProxy(new Jar(), "GET", "api/console/context")).status, 401);
+      assert.equal(proxied.length, 0);
+      const before = meCalls;
+      assert.equal((await viaProxy(sessionOf("kim@elsewhere.test"), "GET", "uploads/a.png")).status, 200, "a file the engine serves to anyone");
+      assert.deepEqual(sentTo(), ["GET /uploads/a.png"]);
+      assert.equal(meCalls, before, "nobody is asked who is asking for a public file");
+    });
+
+    it("says 502 when the engine cannot be reached, and 401 only for a refusal: a restarting engine does not sign anyone out", async () => {
+      engineUnreachable = true;
+      const down = await viaProxy(sessionOf("lea@acme.test"), "GET", "api/analytics/summary");
+      assert.equal(down.status, 502, JSON.stringify(down.json));
+      assert.match(down.json.error, /unreachable/i);
+      assert.equal(proxied.length, 0, "nothing was sent on");
+      engineUnreachable = false;
+      // a real refusal: the engine knows no one by that session
+      assert.equal((await viaProxy(sessionOf("nobody@elsewhere.test"), "GET", "api/analytics/summary")).status, 401);
+      // and the engine back, the same person goes through
+      assert.equal((await viaProxy(sessionOf("lea@acme.test"), "GET", "api/analytics/summary")).status, 200);
+    });
+
+    it("is not given a person's session the engine cannot place where Studio does: refused, as the governed routes refuse it", async () => {
+      // 520 workspaces nobody is on, then LATE, which lists zoe: past the first 500, which the engine before 18 Dec 2026 read and no more
+      for (let i = 0; i < 520; i++) tenants.push({ id: 1000 + i, documentId: "t-fill" + i, key: "fill" + i, name: "F" + i, engine: "strapi", plan: "free", adminEmails: [] });
+      tenants.push({ id: 3000, documentId: "t-late", key: "late", name: "LATE", engine: "strapi", plan: "free", adminEmails: ["zoe@late.test"] });
+      accounts.push({ id: 90, email: "zoe@late.test", password: "zoe-password", isActive: true, roles: [ROLES[1]] });
+      lib.gov.invalidateTenantCache();
+      engineMap = "first500";
+      for (const [method, route, search, body] of PROXY_ROUTES) {
+        const answer = await viaProxy(sessionOf("zoe@late.test"), method, route, search, body);
+        assert.equal(answer.status, 403, `${method} ${route}`);
+      }
+      assert.equal(proxied.length, 0, "the engine that cannot place them scopes nothing: nothing was sent");
+      engineMap = "whole";
+      lib.gov.invalidateTenantCache();
+      assert.equal((await viaProxy(sessionOf("zoe@late.test"), "GET", "content-manager/collection-types/api::block-type.block-type")).status, 200);
+      assert.equal(proxied.length, 1, "where the engine places them in the same workspace, it is sent");
+    });
+
+    it("no route sends the person's own engine credential on before it has decided who the person is and where they are placed", () => {
+      const root = path.join(__dirname, "..");
+      const files: string[] = [];
+      const walk = (dir: string) => {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (e.isDirectory()) { if (e.name !== "node_modules" && !e.name.startsWith(".")) walk(path.join(dir, e.name)); }
+          else if (e.name === "route.ts") files.push(path.relative(root, path.join(dir, e.name)).split(path.sep).join("/"));
+        }
+      };
+      walk(path.join(root, "app"));
+      assert.ok(files.length > 40, "the whole app was read: " + files.length);
+      // the routes that take the engine credential from engineAuth(), and what each asks about the person before it uses it
+      const decides = /\b(requireUser|resolveRequestTenantKey|resolveEffectiveTenant|governed\.[a-z]+\s*(<[^>]*>)?)\s*\(/;
+      // a route that takes it only to know that somebody is signed in, and sends it nowhere
+      const sendsNothing = new Set(["app/api/ai/generate/route.ts"]);
+      const problems: string[] = [];
+      for (const f of files) {
+        const src = fs.readFileSync(path.join(root, f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+        if (!/\b(engineAuth|controlEngineAuth)\s*\(/.test(src)) continue;
+        if (sendsNothing.has(f)) { assert.ok(!/engineAuthHeaders|auth\.credential/.test(src), f + " sends the credential after all"); continue; }
+        if (!decides.test(src)) problems.push(f);
+      }
+      assert.deepEqual(problems, [], "these take the person's engine credential and never decide who the person is or where they are placed");
     });
   });
 

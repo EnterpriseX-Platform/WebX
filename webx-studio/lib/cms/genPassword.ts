@@ -25,6 +25,16 @@ function randChar(set: string): string {
   return set[randomInt(set.length)];
 }
 
+/** What the engine requires of a password (Strapi's admin validators, common-validators.js): at least 8 characters, at most 72 bytes, a
+ * lowercase letter, an uppercase letter and a digit. The engine checks it when an account is activated, which is after the account
+ * exists, so a password it will refuse is refused here, before anything is made for it. What is wrong with it, or null. */
+export function passwordProblem(password: unknown): string | null {
+  if (typeof password !== "string" || password.length < 8) return "Password must be at least 8 characters";
+  if (new TextEncoder().encode(password).length > 72) return "Password must be at most 72 bytes long";
+  if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password)) return "Password must contain a lowercase letter, an uppercase letter and a digit";
+  return null;
+}
+
 export function genTempPassword(length = 16): string {
   const required = [randChar(LOWER), randChar(UPPER), randChar(DIGIT), randChar(SYMBOL)];
   const rest = Array.from({ length: length - required.length }, () => randChar(ALL));

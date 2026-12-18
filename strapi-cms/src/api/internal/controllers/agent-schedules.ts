@@ -10,6 +10,8 @@
  *
  * Service-to-service only: the shared secret, same as internal.ts.
  */
+import { hasInternalSecret } from '../../../utils/internal-secret';
+
 const SCHEDULE_UID = 'api::agent-schedule.agent-schedule';
 const JOB_UID = 'api::agent-job.agent-job';
 const DUE_LIMIT = 50;
@@ -19,8 +21,7 @@ const JOB_FIELDS = [
 ];
 
 function authorized(ctx: any): boolean {
-  const secret = process.env.WEBX_INTERNAL_SECRET;
-  if (!secret || ctx.request.header['x-internal-secret'] !== secret) {
+  if (!hasInternalSecret(ctx)) {
     ctx.status = 401;
     ctx.body = { error: 'unauthorized' };
     return false;

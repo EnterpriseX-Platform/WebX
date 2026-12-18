@@ -7,9 +7,10 @@ import { NextResponse } from "next/server";
 import { legacySignInOff } from "@/lib/legacySignIn";
 import { cookies } from "next/headers";
 import { strapiMe, strapiRefresh, sessionEngine } from "@/lib/strapi";
-import { passwordSessionEnds, someWorkspaceRequiresSso } from "@/lib/cms/governance";
+import { passwordSessionEnds, providerSessionEnded, someWorkspaceRequiresSso } from "@/lib/cms/governance";
 import { SESSION_COOKIE, SESSION_TTL, REFRESH_COOKIE, REFRESH_TTL } from "@/lib/config";
 import { clearControlCookies, clearLegacyCookies, identity, isBrokerError, refreshCookie, refreshMatchesAccess, setSessionCookies } from "@/lib/identity";
+import { isSealedSession, openProviderToken, sealProviderToken } from "@/lib/providerSession";
 
 /** The answer of `p`, or null when it has not come in `ms` milliseconds. */
 async function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
@@ -60,10 +61,27 @@ export async function POST() {
       : NextResponse.json({ ok: false }, { status: 401 });
   }
 
-  const refresh = jar.get(REFRESH_COOKIE)?.value;
-  if (!refresh) return NextResponse.json({ ok: false }, { status: 401 });
+  const stored = jar.get(REFRESH_COOKIE)?.value;
+  if (!stored) return NextResponse.json({ ok: false }, { status: 401 });
+  // A session a workspace's provider opened keeps its refresh token sealed with that workspace's key (lib/providerSession.ts). A sealed
+  // value that does not open is no refresh token; one that is not sealed is the engine's, as sessions have always held it
+  const opened = isSealedSession(stored) ? openProviderToken("renewal", stored) : null;
+  if (isSealedSession(stored) && !opened) return NextResponse.json({ ok: false }, { status: 401 });
+  const refresh = opened ? opened.token : stored;
   const res = await strapiRefresh(refresh);
   if (!res) return NextResponse.json({ ok: false }, { status: 401 });
+  // E2: a session a provider opened is renewed for as long as the person is that workspace's: not once another workspace lists them (or
+  // none does). It ends, the cookies with it, and the page asks them to sign in again. The engine has already rotated the refresh token, so
+  // the answer is given four seconds, as the one below is; when it cannot be decided the session is renewed as before, and the next
+  // request, which is held to the same rule, is the one that refuses.
+  if (opened) {
+    try {
+      if ((await within(providerSessionEnded(res.token, opened.workspace), 4_000)) === true) {
+        clearLegacyCookies(jar);
+        return NextResponse.json({ ok: false, reason: "workspace_changed" }, { status: 401 });
+      }
+    } catch { /* renewed as before */ }
+  }
   // E2, "Require single sign-on": a session a password opened is not renewed once its workspace requires single sign-on; it ends with the
   // access token it has. One single sign-on opened is renewed. Asked only where some workspace requires it, so an install where none
   // does renews as it always did, with no extra question about the session. The whole question is given four seconds, the lists it
@@ -73,7 +91,8 @@ export async function POST() {
     if ((await within(endsForSingleSignOn(res.token), 4_000)) === true) return NextResponse.json({ ok: false, reason: "sso_required" }, { status: 401 });
   } catch { /* renewed as before */ }
   const base = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/" };
-  jar.set(SESSION_COOKIE, res.token, { ...base, maxAge: SESSION_TTL });
-  if (res.refresh) jar.set(REFRESH_COOKIE, res.refresh, { ...base, maxAge: REFRESH_TTL });
+  // the renewed session is as sealed as it was: the same workspace, a new token
+  jar.set(SESSION_COOKIE, opened ? sealProviderToken("access", res.token, opened.workspace, SESSION_TTL) : res.token, { ...base, maxAge: SESSION_TTL });
+  if (res.refresh) jar.set(REFRESH_COOKIE, opened ? sealProviderToken("renewal", res.refresh, opened.workspace, REFRESH_TTL) : res.refresh, { ...base, maxAge: REFRESH_TTL });
   return NextResponse.json({ ok: true });
 }

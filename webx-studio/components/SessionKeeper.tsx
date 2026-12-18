@@ -17,7 +17,11 @@ export default function SessionKeeper() {
     const ping = () => {
       if (!alive) return;
       fetch("/api/auth/refresh", { method: "POST" })
-        .then((r) => (r.ok ? r.json() : null))
+        .then(async (r) => {
+          // a session a workspace's provider opened ends when the person is another workspace's: the cookies are gone, and so is this page
+          if (r.status === 401 && (await r.json().catch(() => null))?.reason === "workspace_changed") { window.location.assign("/login"); return null; }
+          return r.ok ? r.json() : null;
+        })
         .then((j) => {
           if (!alive) return;
           const exp = typeof j?.expiresAt === "number" ? j.expiresAt * 1000 : null;

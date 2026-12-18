@@ -528,12 +528,28 @@ describe("the Strapi proxy, for a session made by webx-control", () => {
     assert.ok(!calls.some((c) => c.method === "PUT" || c.url.endsWith("/upload")), "nothing reached Strapi");
   });
 
-  it("an engine session's request is passed on as before, query and all", async () => {
-    const r = await call("webx_session=person-token", "GET", ["api", "analytics", "summary"], "?tenant=initech");
+  it("an engine session's request goes on with the person's own token and the rest of its query as sent: the workspace is the person's own, and an operator names the one they want", async () => {
+    // who the engine says the two tokens are (the proxy asks, as every governed route does, before it sends anything on)
+    const who = (token: string) => (c: Call) => {
+      if (!c.url.startsWith(`${STRAPI}/admin/users/me`)) return null;
+      const auth = c.headers.Authorization ?? c.headers.authorization;
+      if (auth === `Bearer ${token}` && token === "person-token") return jsonRes({ data: { id: 41, email: "ann@acme.local", isActive: true, roles: [{ name: "Editor", code: "strapi-editor" }] } });
+      if (auth === `Bearer ${token}` && token === "operator-token") return jsonRes({ data: { id: 1, email: "ops@webx.local", isActive: true, roles: [{ name: "Super Admin", code: "strapi-super-admin" }] } });
+      return null;
+    };
+    extra = who("person-token");
+    const r = await call("webx_session=person-token", "GET", ["api", "analytics", "summary"], "?tenant=initech&range=30");
     assert.equal(r.status, 200);
     const sent = calls.find((c) => c.url.startsWith(`${STRAPI}/api/analytics/summary`));
-    assert.equal(sent?.url, `${STRAPI}/api/analytics/summary?tenant=initech`);
+    assert.equal(sent?.url, `${STRAPI}/api/analytics/summary?tenant=acme&range=30`, "ann is acme's: the workspace she named is replaced by hers, the rest is as sent");
     assert.equal(sent?.headers.Authorization, "Bearer person-token");
+    calls = [];
+    extra = who("operator-token");
+    const op = await call("webx_session=operator-token", "GET", ["api", "analytics", "summary"], "?tenant=initech");
+    assert.equal(op.status, 200);
+    const sentOp = calls.find((c) => c.url.startsWith(`${STRAPI}/api/analytics/summary`));
+    assert.equal(sentOp?.url, `${STRAPI}/api/analytics/summary?tenant=initech`, "an operator is on no roster and names the workspace");
+    assert.equal(sentOp?.headers.Authorization, "Bearer operator-token");
   });
 });
 

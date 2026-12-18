@@ -1,5 +1,6 @@
 import { fetchGa4Metrics } from '../../../utils/ga4';
 import { controlConfig, controlAudit, controlConsent, controlForms } from '../../../utils/control-plane';
+import { actsAsSuperAdmin, placedFor } from '../../../utils/admin-scope';
 
 // When Studio's audit log and the public site's cookie choices live in the WebX control plane (webx-control), the
 // dashboard reads them from there: see utils/control-plane.ts. Cookie choices and form submissions are read from BOTH (the
@@ -11,21 +12,41 @@ const warn = (what: string) => (e: any) => {
   return null;
 };
 
+/** The workspace a dashboard request is for. A Super Admin (an operator, the scheduler) names it, as the tenant middleware reads it
+ * (?tenant=, X-Tenant or the Host), and names none to count every workspace together. Anyone else's is the one the engine places them in
+ * and no other, whatever the request names: the routes took the named workspace for any admin account, so an Author of one workspace read
+ * another's counts, titles, polls, settings and audit rows with their administrators' addresses (independent read of the fourth round,
+ * 18 Dec 2026, P1). An account no workspace lists has none to count (`refused`). A workspace's own service account is on no roster: its
+ * workspace is the one webx-control's token names, when it is the account's own (utils/admin-scope.ts), and none without one (R1). */
+async function scopeOf(strapi: any, ctx: any): Promise<{ refused?: true; unknown?: true; tenantId?: number; tenantKey?: string; own?: { key: string; name: string } }> {
+  const admin = ctx.state?.adminUser || {};
+  if (await actsAsSuperAdmin(strapi, admin)) {
+    if (ctx.state?.tenantUnknown) return { unknown: true };
+    return { tenantId: ctx.state?.tenantId, tenantKey: ctx.state?.tenantKey };
+  }
+  const mine = (await placedFor(strapi, ctx, ['name']).catch(() => undefined))?.row;
+  if (!mine) return { refused: true };
+  return { tenantId: mine.id, tenantKey: mine.key, own: { key: mine.key, name: mine.name } };
+}
+
 /**
  * analytics controller — สรุปสถิติเว็บไซต์สำหรับแดชบอร์ดหลังบ้าน
  * - ดึงสถิติ first-party จริงจากฐานข้อมูล (ต่อ tenant)
  * - นับเนื้อหา (published), ฟอร์มที่ส่งเข้ามา (จำนวนรวม — ไม่เปิดเผยตัวเรคคอร์ด/PDPA),
  *   สถิติความยินยอมคุกกี้ (PDPA), บทความยอดนิยม, ผลโพล, กิจกรรมแอดมินล่าสุด
  * - ป้องกันด้วย policy global::admin-only (ต้องล็อกอิน admin)
- * - tenant: อ่านจาก ctx.state.tenantId (ตั้งโดย tenant middleware จาก ?tenant); ไม่ระบุ = รวมทุก tenant
+ * - tenant: Super Admin = อ่านจาก ctx.state.tenantId (ตั้งโดย tenant middleware จาก ?tenant); ไม่ระบุ = รวมทุก tenant
+ *           คนอื่น = tenant ที่ engine จัดให้ (adminTenantFor) เท่านั้น ไม่สนใจ ?tenant / X-Tenant / Host (scopeOf ด้านบน)
  */
 export default {
   async summary(ctx: any) {
     const strapi = (global as any).strapi;
+    const who = await scopeOf(strapi, ctx);
     // a tenant key nobody has: nothing to count (D9), and never "every tenant", which is what no tenant id means here
-    if (ctx.state?.tenantUnknown) return ctx.notFound('unknown tenant');
-    const tenantId: number | undefined = ctx.state?.tenantId;
-    const tenantKey: string | undefined = ctx.state?.tenantKey;
+    if (who.unknown) return ctx.notFound('unknown tenant');
+    if (who.refused) { ctx.status = 403; ctx.body = { error: 'ไม่พบหน่วยงานที่มีสิทธิ์เข้าถึง' }; return; }
+    const tenantId: number | undefined = who.tenantId;
+    const tenantKey: string | undefined = who.tenantKey;
     const scope = tenantId ? { tenant: tenantId } : {};
     const control = controlConfig();
 
@@ -104,8 +125,8 @@ export default {
       }
     }
 
-    // รายชื่อ tenant สำหรับตัวสลับในแดชบอร์ด
-    const tenants: any[] = await strapi.db.query('api::tenant.tenant')
+    // รายชื่อ tenant สำหรับตัวสลับในแดชบอร์ด (a Super Admin's switcher; anyone else's list is their own workspace)
+    const tenants: any[] = who.own ? [who.own] : await strapi.db.query('api::tenant.tenant')
       .findMany({ select: ['key', 'name'], limit: 100 }).catch(() => []);
 
     ctx.body = {
@@ -135,9 +156,11 @@ export default {
   async report(ctx: any) {
     const strapi = (global as any).strapi;
     const XLSX = require('xlsx');
-    if (ctx.state?.tenantUnknown) return ctx.notFound('unknown tenant'); // as in summary (D9)
-    const tenantId: number | undefined = ctx.state?.tenantId;
-    const tenantKey: string | undefined = ctx.state?.tenantKey;
+    const who = await scopeOf(strapi, ctx);
+    if (who.unknown) return ctx.notFound('unknown tenant'); // as in summary (D9)
+    if (who.refused) { ctx.status = 403; ctx.body = { error: 'ไม่พบหน่วยงานที่มีสิทธิ์เข้าถึง' }; return; }
+    const tenantId: number | undefined = who.tenantId;
+    const tenantKey: string | undefined = who.tenantKey;
     const scope = tenantId ? { tenant: tenantId } : {};
     const control = controlConfig();
 
