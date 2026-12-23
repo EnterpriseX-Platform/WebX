@@ -2,15 +2,15 @@
 //
 // A provider vouches for an address on behalf of one workspace. The engine account behind the address is the person's, whichever
 // workspaces list them, and Studio places the person in the last roster that lists them (governance.ts, resolveEffectiveTenant). So a
-// session that workspace A's provider opened could, once the person was placed somewhere else (A's administrator removed them, an operator
-// listed them on a newer workspace), go on acting there, and be renewed there, with nobody in that workspace's provider ever having
-// vouched for them (third independent read of the sign-in closure, 18 Dec 2026, finding 2).
+// session that workspace A's provider opened is held to A: once the person is placed somewhere else (A's administrator removed them, an
+// operator listed them on a newer workspace) it does not go on acting there or get renewed there, since nobody in that workspace's
+// provider vouched for them.
 //
 // The engine's token and refresh token of such a session are sealed (lib/sealedCookie.ts) together with the workspace's key, so the
 // browser holds neither the token it could use alone nor a note of the workspace it could take off: the cookie opens only for Studio, and
 // opens to both. The request is then refused where the person is placed in another workspace than the one named, and the renewal ends
 // the session there (governance.ts, assertSessionIsForPlacement and providerSessionEnded). A session that is no provider's (a password's,
-// webx-control's, or one a provider opened before sessions were sealed) is a raw token as it always was and carries no workspace.
+// webx-control's, or an unsealed one a provider opened) is a raw token and carries no workspace.
 //
 // A sealed value opens only for the purpose it was made for: the session's, the renewal's, and the password step's of a second factor
 // (lib/mfaPending.ts) are three, so none stands in for another.

@@ -1,7 +1,7 @@
 // Moving a session made by webx-control to another of the person's workspaces (C4 step 6, target flow item 7). webx-control
 // decides: the person must be a member (a super admin need not be), the workspace must sign in through it, and the session
 // must have been made with that workspace's own provider (rule R1); otherwise the person signs in there. A session from the
-// engines' own sign-in has no such move: its workspace is chosen in the browser, as before.
+// engines' own sign-in has no such move: its workspace is chosen in the browser.
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { workspaceEngine } from "@/lib/cms/governance";

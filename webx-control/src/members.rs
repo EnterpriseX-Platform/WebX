@@ -12,9 +12,9 @@
 //!
 //! Rules beyond the plan's list, each with a test:
 //!  - An administrator adds only someone new, or someone whose account is the workspace's alone (no other membership, no sign-in
-//!    identity at another provider, not a super admin). The code review of step 7 showed why: with both the membership and the
-//!    provider in one administrator's hands, they could have their provider vouch for another workspace's person and act as them
-//!    (set up their second factor, lock their codes). The provider is the operator's now, and so is adding someone who belongs elsewhere.
+//!    identity at another provider, not a super admin). The reason: with both the membership and the provider in one
+//!    administrator's hands, they could have their provider vouch for another workspace's person and act as them (set up their
+//!    second factor, lock their codes). The provider is the operator's, and so is adding someone who belongs elsewhere.
 //!  - The last administrator stays: a change that would leave a workspace that has an enabled admin without a custom role with none
 //!    is refused (`last_admin`). Super admins are not counted (they belong to no workspace), and their memberships are an operator's.
 //!  - A change of someone's role or custom role here ends their sessions here (the token names both), and only here: their sessions
@@ -34,7 +34,7 @@ fn e<E: std::fmt::Display>(x: E) -> String {
     x.to_string()
 }
 
-/// The workspace's settings when it signs in through control: its people are kept here then, and not before.
+/// The workspace's settings when it signs in through control: its people are kept here only then.
 fn switched(conn: &Connection, tenant: &str) -> Result<Policy, Refusal> {
     match sessions::policy(conn, tenant)? {
         None => Err(Refusal::new(404, "workspace_not_configured", "this workspace does not sign in through webx-control")),
@@ -250,8 +250,8 @@ pub fn settings(conn: &Connection, tenant: &str) -> Result<Option<Value>, String
 }
 
 /// What a workspace's administrator may change of how it signs in: whether it requires a second factor. The provider, its client and
-/// secret, whether its own second factor counts and making people on the spot are the operator's (C4 step 7 review: an administrator
-/// who picks the provider and adds an existing account takes that account over).
+/// secret, whether its own second factor counts and making people on the spot are the operator's (an administrator who picks the
+/// provider and adds an existing account would take that account over).
 const ADMIN_SETTINGS: [&str; 1] = ["mfaRequired"];
 
 /// A workspace's administrator changes what they may of how it signs in (ADMIN_SETTINGS), with the operator's checks (sessions.rs
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn someone_who_belongs_elsewhere_is_added_by_an_operator_not_by_a_workspaces_administrator() {
-        // C4 step 7 review: holding both the membership and the provider, an administrator could take such a person's account over
+        // holding both the membership and the provider, an administrator could take such a person's account over
         let (c, k, cfg) = setup();
         let (_, ann) = signed_in(&c, &k, &cfg, "ann@example.org", "acme", T0);
         identity::upsert(&c, "pat@example.org", &json!({"memberships": [{"tenantKey": "initech", "role": "admin"}]}), &sessions::stamp(T0)).unwrap();
@@ -543,7 +543,7 @@ mod tests {
         let first = s["mfaRequiredAt"].clone();
         let s = save_settings(&c, &k, Some(&key), &ann, "acme", &json!({"mfaRequired": true}), T0 + 60).unwrap();
         assert_eq!(s["mfaRequiredAt"], first, "the grace period does not start again");
-        // the provider and the rest are the operator's (C4 step 7 review)
+        // the provider and the rest are the operator's
         for (body, why) in [
             (json!({"issuer": "https://evil.example/realms/x"}), "the provider"),
             (json!({"clientId": "other"}), "the client"),

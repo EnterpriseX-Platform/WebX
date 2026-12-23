@@ -25,9 +25,9 @@ export const firstTemplateDialect = (): Dialect | undefined => TEMPLATE_PACKS.fi
  * Only a template whose pack says so has its own dialect. Every other
  * template — the built-in one, and templates that draw the same standard
  * "block.*" components in their own design — stores standard blocks, so it
- * edits as "gov-portal". Without this, an unknown template name was taken as
- * a dialect: the palette came up empty and saving would have prefixed every
- * block with the template name.
+ * edits as "gov-portal". An unknown template name is not taken as a dialect:
+ * that would leave the palette empty and make saving prefix every block with
+ * the template name.
  */
 export function dialectOf(publicTemplate?: string | null): Dialect {
   return publicTemplate && packOf(publicTemplate)?.dialect ? publicTemplate : BUILT_IN_TEMPLATE;
@@ -39,10 +39,10 @@ export function dialectOf(publicTemplate?: string | null): Dialect {
 // "<template>.<type>" copy per template (blockCatalog.ts's GENERIC_TYPES):
 // field-for-field identical (table/faq/notice) or safely unioned (cta-band,
 // where one template's extra `eyebrow` field is harmless as an always-present
-// optional field for the others). This is also the fix for a real bug: a
-// WordPress session with no single home tenant (a shared admin or scheduler
-// account) can't resolve which template's prefix to guess, and a guessed one
-// silently misresolved every block of the other template as unrecognized. A
+// optional field for the others). This also covers a WordPress session with
+// no single home tenant (a shared admin or scheduler account): it can't
+// resolve which template's prefix to guess, and a guessed one would silently
+// misresolve every block of the other template as unrecognized. A
 // block whose fields genuinely diverge per template (different field names
 // or shapes, not just cosmetic) stays template-prefixed; forcing those into
 // one shape would drop a field a template needs or risk a stored-field-name
@@ -56,7 +56,7 @@ export const builderType = (type: string, template: Dialect): string => (GENERIC
 // `template` defaults to "gov-portal" everywhere it's read in VisualBuilder,
 // so both functions below are the identity for every workspace on standard
 // blocks even if called unconditionally — that's the safety property this
-// whole design leans on: nothing about the built-in path can regress.
+// whole design leans on: nothing about the built-in path changes.
 export function toBuilder(blocks: any[], template: Dialect): any[] {
   if (!isTemplateDialect(template) || !Array.isArray(blocks)) return blocks || [];
   return blocks.map(({ type, ...rest }) => ({
@@ -71,7 +71,7 @@ export function toWire(blocks: any[], template: Dialect): any[] {
   return blocks.map(({ __component, ...rest }) => {
     const c = String(__component || "");
     // `type` first in the object so the stored JSON stays diffable against
-    // the template's own content files it was first written from.
+    // the template's own content files.
     return { type: c.startsWith(prefix) ? c.slice(prefix.length) : c, ...rest };
   });
 }

@@ -1,8 +1,8 @@
 // Stripe's inbound webhook — the ONLY place a tenant's plan/subscriptionStatus
-// actually changes after checkout. First route in this codebase reading a
-// raw body before any JSON parsing: stripe.webhooks.constructEvent needs the
-// exact raw bytes to verify the signature, so this must never call
-// req.json() (which would re-serialize and break verification irrecoverably).
+// actually changes after checkout. It reads the raw body before any JSON
+// parsing: stripe.webhooks.constructEvent needs the exact raw bytes to
+// verify the signature, so this must never call req.json() (which would
+// re-serialize and break verification irrecoverably).
 //
 // subscription.status is the single source of truth for tenant.subscriptionStatus
 // — invoice.* events only ever move it in the direction their name implies

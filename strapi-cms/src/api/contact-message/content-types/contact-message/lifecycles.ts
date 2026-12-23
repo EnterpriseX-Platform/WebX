@@ -2,9 +2,8 @@
  * เข้ารหัส PII (name/email/phone) ก่อนบันทึก, ถอดรหัสตอนอ่าน — ฟอร์ม
  * ติดต่อสาธารณะ POST ตรงมาที่ Strapi REST API เลย ไม่ผ่านชั้น governance
  * ของ webx-studio จึงต้องเข้ารหัสที่ระดับ Strapi lifecycle นี้โดยตรง
- * (PDPA: encryption at rest — เดิม field เหล่านี้เก็บเป็น plaintext ทั้งหมด,
- * gap audit). ถอดรหัสอัตโนมัติตอนอ่านทำให้ webx-studio's FormsInbox/
- * EntryEditor เห็น plaintext เหมือนเดิมโดยไม่ต้องแก้โค้ดฝั่งนั้นเลย.
+ * (PDPA: encryption at rest). ถอดรหัสอัตโนมัติตอนอ่านทำให้ webx-studio's
+ * FormsInbox/EntryEditor เห็น plaintext โดยไม่ต้องแก้โค้ดฝั่งนั้นเลย.
  */
 import { encryptFields, decryptFields } from '../../../../utils/pii-crypto';
 

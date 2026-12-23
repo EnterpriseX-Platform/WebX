@@ -6,7 +6,7 @@ import MediaLibrary from "./MediaLibrary";
 import DatasetTable from "./DatasetTable";
 import { AI_ACTIONS, isImageFile, labelize, mediaSrc, useEntryEditor, type EntryEditorProps } from "./entry/useEntryEditor";
 
-// The drawer: the entry editor Studio has always had. What it does (loading, saving, publishing, review, release, translate, delete,
+// The drawer: Studio's own entry editor. What it does (loading, saving, publishing, review, release, translate, delete,
 // the agent's changes, AI, media) is in entry/useEntryEditor.ts, which any other way of drawing an entry shares; this file is how
 // the drawer draws it.
 export default function EntryEditor(props: EntryEditorProps) {

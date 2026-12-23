@@ -235,7 +235,7 @@ export function MessageList({ t, className }: { t: (k: string) => string; classN
 /** The message input — Enter to send (⇧Enter for a newline, IME-composition
  * safe), Send/Stop toggling with `agent.running`, auto-growing height. Reads
  * `draftPrompt`/`autosendPending` off AgentProvider so "Ask the agent" call
- * sites elsewhere (Toolbox's old .vb-ai generator) can prefill + autosend
+ * sites elsewhere (Toolbox's .vb-ai prompt) can prefill + autosend
  * regardless of which surface (docked panel or /agent workspace) is
  * mounted when that happens. */
 export function Composer({ t }: { t: (k: string) => string }) {

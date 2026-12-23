@@ -3,8 +3,8 @@
 // browser (see LocationMap.tsx's ssr:false dynamic import; this module
 // touches `window`/`document` at import time, which throws if evaluated
 // during output:"export"'s build-time Node render).
-// Leaflet (BSD-2-Clause) is used directly. A wrapper library used to sit between this file and it; it was under the Hippocratic
-// License 2.1, which is not an open-source licence, so a public edition cannot depend on it.
+// Leaflet (BSD-2-Clause) is used directly, with no wrapper library between this file and it: the React wrapper for Leaflet is under
+// the Hippocratic License 2.1, which is not an open-source licence, so a public edition cannot depend on it.
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";

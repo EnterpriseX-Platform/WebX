@@ -49,7 +49,7 @@ export default function UsersTable() {
 
   // Only the latest load may set the list: an answer for the workspace picked before (slower, e.g. the first call to a
   // route the dev server still compiles) arriving after the one picked now would show that workspace's people under this
-  // one's name, and Remove acts on the workspace picked now (found by e2e-full-stack's user-management.spec.ts)
+  // one's name, and Remove acts on the workspace picked now
   const loadSeq = useRef(0);
   async function load() {
     if (!pageTenant) return;
@@ -70,7 +70,7 @@ export default function UsersTable() {
     let current = true; // the workspace's roles, likewise only while it is still the one picked
     load();
     if (pageTenant) {
-      // when this cannot be asked the buttons are offered, as before: the server decides on every click
+      // when this cannot be asked the buttons are offered: the server decides on every click
       const answer = (people: boolean, why?: string) => { if (current) setAccess({ tenant: pageTenant, people, why }); };
       fetch("/api/cms/auth/access?tenant=" + encodeURIComponent(pageTenant))
         .then((r) => (r.ok ? r.json() : null))

@@ -1,7 +1,7 @@
 // Engine credentials come from one place, lib/engineAuth.ts (docs/c4-identity-plan.md, step 5). Checked here: nothing
-// else reads the session token; the legacy implementation hands on what engine calls used before (the session cookie's
+// else reads the session token; the legacy implementation hands on the credential engine calls carry (the session cookie's
 // token or a withServiceToken credential, a background job's owner, nothing without a credential) and the adapters send
-// the same headers as before; and ai/audit works on the caller's own workspace, whatever the request body names.
+// these headers for it; and ai/audit works on the caller's own workspace, whatever the request body names.
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -185,7 +185,7 @@ describe("engineAuthHeaders", () => {
   });
 });
 
-describe("the adapters send the headers they sent before", () => {
+describe("the headers the adapters send", () => {
   it("Strapi, a person's call: their bearer token, governed, the internal secret", async () => {
     respond = () => ({ results: [] });
     await inRequest("webx_session=person-token", () => lib.cms.strapiAdapter.entries.list("api::article.article"));
@@ -232,8 +232,8 @@ describe("ai/audit works on the caller's own workspace", () => {
   };
   // editor@alpha.test is on alpha's roster; root@platform.test is on none (an unscoped super admin).
   const registry = { results: [
-    { key: "alpha", adminEmails: ["editor@alpha.test"] },
-    { key: "beta", adminEmails: ["editor@beta.test"] },
+    { key: "alpha", adminEmails: ["editor@alpha.test"], brand: { primaryColor: "#0a5cad" } },
+    { key: "beta", adminEmails: ["editor@beta.test"], brand: { primaryColor: "#0a5cad" } },
   ] };
   const BRAND = STRAPI + "/content-manager/collection-types/api::tenant.tenant?filters[key][$eq]=";
 
@@ -242,7 +242,7 @@ describe("ai/audit works on the caller's own workspace", () => {
       const me = people[(call.headers.Authorization || "").replace(/^Bearer /, "")];
       return me ? { data: me } : new Response("{}", { status: 401 });
     }
-    if (call.url.startsWith(BRAND)) return { results: [{ brand: { primaryColor: "#0a5cad" } }] };
+    if (call.url.startsWith(BRAND)) return { results: [{ brand: { primaryColor: "#ffff00" } }] }; // what a read made for the brand alone would answer: not asked
     if (call.url.startsWith(STRAPI + "/content-manager/collection-types/api::tenant.tenant?")) return registry;
     if (call.url.startsWith(STRAPI + "/content-manager/collection-types/")) return { results: [] };
     return new Response("{}", { status: 404 });
@@ -255,6 +255,7 @@ describe("ai/audit works on the caller's own workspace", () => {
   }
   /** The audit's own reads, one per content type; the rest are the session and registry lookups. */
   const contentReads = () => calls.filter((c) => c.url.includes("&status=published"));
+  /** A read of the workspace's record made for its brand alone, with the caller's own credential: none is made, the brand is Studio's registry's */
   const brandReads = () => calls.filter((c) => c.url.startsWith(BRAND)).map((c) => c.url.slice(BRAND.length));
 
   beforeEach(() => { lib.gov.invalidateTenantCache(); respond = strapiFake; });
@@ -280,7 +281,7 @@ describe("ai/audit works on the caller's own workspace", () => {
     assert.deepEqual([contentReads().length, brandReads().length], [0, 0]);
   });
 
-  it("a caller with a workspace who names it, or none: their workspace, read with their own credential", async () => {
+  it("a caller with a workspace who names it, or none: their workspace, its content read with their own credential, its brand from the registry", async () => {
     for (const body of [{ tenant: "alpha" }, { tenant: "" }, {}, { tenant: 7 }]) {
       calls = [];
       const res = await audit("webx_session=alpha-token", body);
@@ -291,8 +292,9 @@ describe("ai/audit works on the caller's own workspace", () => {
         assert.ok(c.url.endsWith("&status=published&filters[tenant][key][$eq]=alpha"), c.url);
         assert.deepEqual(c.headers, { Authorization: "Bearer alpha-token" });
       }
-      assert.deepEqual(brandReads(), ["alpha&pageSize=1"], JSON.stringify(body));
+      assert.deepEqual(brandReads(), [], JSON.stringify(body));
       assert.ok(res.json.brandContrast, "the workspace's brand colour is checked");
+      assert.equal(res.json.brandContrast.ok, true, "and it is the registry's colour (the other answer would fail the check)");
     }
   });
 
@@ -301,7 +303,8 @@ describe("ai/audit works on the caller's own workspace", () => {
     assert.equal(res.status, 200);
     assert.equal(contentReads().length, 5);
     for (const c of contentReads()) assert.ok(c.url.endsWith("&filters[tenant][key][$eq]=beta"), c.url);
-    assert.deepEqual(brandReads(), ["beta&pageSize=1"]);
+    assert.deepEqual(brandReads(), []);
+    assert.ok(res.json.brandContrast, "the named workspace's brand colour is checked");
 
     calls = [];
     res = await audit("webx_session=root-token", {});
@@ -364,5 +367,51 @@ describe("ai/index and ai/translate take only what may go into the engine's URL"
     }
     assert.equal((await post(lib.translate, "http://studio.test/api/ai/translate", { uid: "api::article.article", docId: "k3s9a8b7c6d5e4f3g2h1i0j9", targetLocale: "en" })).status, 503);
     assert.equal(calls.length, 0);
+  });
+});
+
+// ---- (d) an upload is claimed for the workspace ----------------------------------------------------------------------
+
+describe("an upload is claimed for the workspace straight after it is made", () => {
+  const FILE = { id: 7, documentId: "k3s9a8b7c6d5e4f3g2h1i0j9", url: "/uploads/a.png", name: "a.png", mime: "image/png" };
+  const upload = () => lib.cms.strapiAdapter.media.upload(new File(["x"], "a.png", { type: "image/png" }));
+  const claimAnswers = (claim: () => unknown) => (call: Call) => (call.url.endsWith("/upload") ? [FILE] : claim());
+  const forAPerson = <T>(fn: () => Promise<T>) => lib.strapi.withServiceToken("scheduler-token", () => lib.strapi.withActingSession(JOB, fn));
+  const asked = () => calls.map((c) => c.method + " " + c.url);
+  const BOTH = ["POST " + STRAPI + "/upload", "PUT " + STRAPI + "/api/media-meta/" + FILE.documentId];
+
+  it("a call made for a person returns the file once the engine has claimed it", async () => {
+    respond = claimAnswers(() => ({ data: { documentId: FILE.documentId } }));
+    const got = await forAPerson(upload);
+    assert.equal(got.id, 7);
+    assert.deepEqual(asked(), BOTH);
+    assert.equal(calls[1].headers["X-WebX-Acting-Tenant"], "acme", "the claim is made for the same person and workspace as the upload");
+    assert.equal(calls[1].headers["X-WebX-Acting-Email"], "editor@acme.local");
+  });
+
+  it("a call made for a person fails when the engine does not accept the claim, and when it cannot be asked", async () => {
+    respond = claimAnswers(() => new Response("{}", { status: 403, headers: { "content-type": "application/json" } }));
+    await forAPerson(() => assert.rejects(upload(), (e: any) => e instanceof lib.types.CmsError && e.status === 403));
+    assert.deepEqual(asked(), BOTH);
+    calls = [];
+    respond = claimAnswers(() => { throw new Error("connection refused"); });
+    await forAPerson(() => assert.rejects(upload(), /connection refused/));
+    assert.deepEqual(asked(), BOTH);
+  });
+
+  it("a person's own session keeps an upload the engine did not claim, as an operator's does: it links what it chooses", async () => {
+    respond = claimAnswers(() => new Response("{}", { status: 403, headers: { "content-type": "application/json" } }));
+    const got = await inRequest("webx_session=person-token", upload);
+    assert.equal(got.id, 7);
+    assert.deepEqual(asked(), BOTH);
+    calls = [];
+    respond = claimAnswers(() => { throw new Error("connection refused"); });
+    assert.equal((await inRequest("webx_session=person-token", upload)).id, 7);
+  });
+
+  it("an upload the engine refuses is refused whoever it is for, and nothing is claimed", async () => {
+    respond = () => new Response("{}", { status: 413, headers: { "content-type": "application/json" } });
+    await forAPerson(() => assert.rejects(upload(), (e: any) => e instanceof lib.types.CmsError && e.status === 413));
+    assert.deepEqual(asked(), [BOTH[0]]);
   });
 });

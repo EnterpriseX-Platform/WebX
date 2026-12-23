@@ -34,15 +34,15 @@ Strapi answers them:
 | `GET /api/tenants/resolve?tenant=<key>` | `{data: {key, name, brand, contact, social, footerColumns, ...}}` |
 
 A request that names no tenant gets the first one created. A key that no tenant
-has is a **404**, never another tenant's data (decision D9, since 2026-11-27,
+has is a **404**, never another tenant's data (decision D9,
 `../docs/engine-contract.md` section 2), as in Strapi and the Rust engine; keys
 are matched lower-cased. public-site renders a page asked for such a key (its
 `/acmehub/...` routes, when this registry has no hub) under that key, with no
-brand. The `--strict-tenants` switch that turned this on is gone; it is the
-only behaviour, and the flag is ignored. Point a public-site build at it with `WEBX_CONTROL_URL=http://host:1400`;
+brand. The `--strict-tenants` flag is ignored: this is the
+only behaviour. Point a public-site build at it with `WEBX_CONTROL_URL=http://host:1400`;
 without that variable public-site reads the tenant routes from the content
-engine as before. The browser's own tenant lookup (`useTenantContact`) follows
-public-site's `PUBLIC_CONTROL_URL` when that is set (it is a visitors' route, below), and the CMS address until then.
+engine. The browser's own tenant lookup (`useTenantContact`) follows
+public-site's `PUBLIC_CONTROL_URL` when that is set (it is a visitors' route, below), and the CMS address when it is not.
 
 ## Configuration
 
@@ -59,7 +59,7 @@ Everything else is an environment variable:
 | `WEBX_CONTROL_DATABASE_URL` | `postgres://<user>:<password>@<host>:5432/<database>`: the database is Postgres instead of the `--db` file, in the schema `webx_control` (or the one `?schema=<name>` names). See Database | the SQLite file `--db` names |
 | `WEBX_CONTROL_SERVICE_TOKEN` | the bearer token of `/internal/*`: Studio, Strapi's dashboards, the workers and the migration tools | the internal API is off (503) |
 | `WEBX_CONTROL_ADMIN_TOKEN` | the bearer token of `/admin/*` (tenants, users) | the admin API is off (503) |
-| `WEBX_CONTROL_AUTH_TOKEN` | the **broker credential**, held by Studio alone: the only thing that makes a person's token or session (`/internal/token`, `/internal/sessions`, `/internal/engine-token`). Must differ from every other token here | `/internal/token` takes the service token as it always did; the session routes are off (503) |
+| `WEBX_CONTROL_AUTH_TOKEN` | the **broker credential**, held by Studio alone: the only thing that makes a person's token or session (`/internal/token`, `/internal/sessions`, `/internal/engine-token`). Must differ from every other token here | `/internal/token` takes the service token; the session routes are off (503) |
 | `WEBX_CONTROL_ENGINE_TOKEN` | the engines' **read-only** credential for `/engine/*`: it can read, and any write is refused whatever it carries. Must differ from every other token here | `/engine/*` is off (503) |
 | `WEBX_CONTROL_SIGNING_KEY` | base64 of 32 bytes: the key sign-in tokens are signed with. Set it in production: a key kept in the database is as exposed as the database file | one is made and kept in the database |
 | `WEBX_CONTROL_SIGNING_KEY_PREVIOUS` | during a key rotation: the seed of the key being retired (or the word `database`, for the key stored in the database), still believed for the tokens it made. Only its public half is kept | no previous key |
@@ -90,7 +90,7 @@ differs between the two (it is the same file in `rust-engine`, and CI checks tha
 Strapi, whose nightly `pg_dump` (the `db-backup` service) then covers it too. It makes the schema when it is missing; a role that
 owns an existing schema needs no other right (`CREATE ROLE webx_control LOGIN PASSWORD '...'; CREATE SCHEMA webx_control
 AUTHORIZATION webx_control;`). Run one instance per schema: the captchas and rate limits are kept in memory, and the service uses one
-connection at a time, as it did with its SQLite file.
+connection at a time.
 
 Moving a deployment from its SQLite file to Postgres: stop the service, then
 `WEBX_CONTROL_DATABASE_URL=postgres://... webx-control copy-db --from control.db`, then start it with the variable set. The file is
@@ -181,9 +181,10 @@ registration's `email`, `firstname`, `lastname`, `phone`. AES-256-GCM in Strapi'
 `WEBX_PII_KEY` (base64 of 32 bytes). **Give it the same value as Strapi's `PII_ENCRYPTION_KEY`** and a row moved from Strapi needs no
 re-encryption (checked against values made by Strapi's Node code). Without the key the form routes and the form collections of the
 records API answer 503, so personal data is never stored or read in the clear. Two differences from Strapi, on purpose: what a
-visitor or an editor sends is *always* encrypted (Strapi skipped a value that merely looked encrypted, so a name like
-`AAAA.AAAA.AAAA` was stored in the clear and broke every later read of the list), and a value that cannot be decrypted is a 500
-`PiiError` naming the field, never an empty string. Only an import keeps a value that really decrypts under the key. The reading
+visitor or an editor sends is *always* encrypted, a name like `AAAA.AAAA.AAAA` that merely looks encrypted like any other text (Strapi
+encrypts those too, and keeps a value that really decrypts under its key, so a row sent back as it was stored is not sealed twice), and a
+value that cannot be decrypted is a 500 `PiiError` naming the field, never an empty string. Only an import keeps a value that really
+decrypts under the key. The reading
 side is Studio's records API (`/internal/records/complaint`, `application`, `registration`, `contact-message`; service token): rows
 come back decrypted, a create gets the same reference, stage and username a visitor's post gets, an update re-encrypts what it
 changes, and a filter on a personal-data field is a 400 (it would compare ciphertext).
@@ -192,7 +193,7 @@ changes, and a filter on a personal-data field is a 400 (it would compare cipher
 routes take one file per form, as `files.attachment` (complaint) or `files.resume` (application); a file in any other field is
 ignored. It must be at most **5 MB** (a body past 6 MB is refused outright, 413), a **document or an image** (pdf, png, jpg, gif,
 webp, doc/docx, xls/xlsx, ppt/pptx, odt/ods/odp, rtf, txt, csv) **whose first bytes match its extension** (a program renamed `.pdf`
-is refused; so are html, svg, exe and anything not listed), and not empty: Strapi took anything. The name is cleaned (no path, no
+is refused; so are html, svg, exe and anything not listed), and not empty: Strapi takes anything. The name is cleaned (no path, no
 quotes or control characters, 120 characters at most, Thai kept) and the type it is served as is the one the extension gives, never
 the client's claim. The bytes are **encrypted at rest** with the same key as the form fields (`iv || ciphertext || tag`), because an
 attachment is personal data too. The row keeps `attachment` or `resume` as `{documentId, name, mime, size}`. Only Studio reads the
@@ -201,7 +202,7 @@ file, through the internal API with the service token: `GET /internal/files/<doc
 body is the file; no type check, for a migration) and `DELETE /internal/files/<documentId>` complete it. Deleting a complaint or an
 application through the records API deletes its file.
 
-**Mail** (decision D15; the texts and the cases are the ones Strapi's lifecycles had). A new complaint tells staff (at the workspace's own address,
+**Mail** (decision D15; the texts and the cases are the ones Strapi's lifecycles have). A new complaint tells staff (at the workspace's own address,
 else `WEBX_COMPLAINT_NOTIFY_EMAIL`, when set) and, unless it is anonymous or has no address, acknowledges the citizen; a new application and a
 new registration confirm to their address; a contact message sends nothing. The mail is written to an **outbox first**, so a slow or
 absent mail server never delays or fails a visitor's submission, and sent by a loop in the background every couple of seconds. While it
@@ -238,12 +239,12 @@ addresses, the same variable Strapi's CORS reads.
 
 **Switching over.** Nothing has to be copied. Point public-site at this service with `PUBLIC_CONTROL_URL=https://control.example.go.th`
 (its cookie banner, search reporter, forms with their captcha, site assistant, and the contact lookup then call here; unset, they call
-the CMS as before) and give Strapi and Studio the same
+the CMS) and give Strapi and Studio the same
 `WEBX_CONTROL_URL` and `WEBX_CONTROL_SERVICE_TOKEN` they use for the audit log. Then **Studio's Cookie Consent page lists the
 choices from both places** (`webx-studio/lib/cms/consent-merge.ts`: the control plane's and Strapi's, newest first, scoped to the
 workspace; a page may reach 1000 rows deep) and **Strapi's analytics dashboard and monthly report add this service's counts to
 its own** and read the audit log from here (`strapi-cms/src/utils/control-plane.ts`; an unreachable control plane is logged and
-left out). Old evidence therefore stays where it was and stays visible, and the public site can be switched at any moment. Studio
+left out). Evidence already recorded in Strapi therefore stays where it is and stays visible, and the public site can be switched at any moment. Studio
 cannot edit or delete a choice held here.
 
 **Copying Strapi's choices and search counts** here, for C6 (once Strapi has `WEBX_CONTROL_OWNS=1` its content-manager answers 410 for
@@ -275,7 +276,7 @@ registration, contact-message}}`, without the rows marked as copies of Strapi's,
 to its own, in the dashboard and in the monthly report. Studio's switch is the same
 two variables as the audit log (`WEBX_CONTROL_URL`, `WEBX_CONTROL_SERVICE_TOKEN`).
 
-**Moving the old submissions** is optional (Studio and the dashboards read both places) and is for the day Strapi's copy is retired (C6):
+**Moving the existing submissions** is optional (Studio and the dashboards read both places) and is for the day Strapi's copy is retired (C6):
 
 ```
 STRAPI_URL=... STRAPI_ADMIN_EMAIL=... STRAPI_ADMIN_PASSWORD=... WEBX_CONTROL_URL=... WEBX_CONTROL_SERVICE_TOKEN=... \
@@ -288,11 +289,11 @@ application résumé from Strapi's uploads and stores it here (encrypted), and s
 Strapi hands over the personal data decrypted and this service encrypts it again (a value already ciphertext under the key is kept).
 `--dry-run` writes nothing; `--move` deletes each row from Strapi once it is verified here (without it a migrated row would be listed
 twice by Studio until Strapi's copy is deleted). A copy whose row Strapi keeps is **marked as Strapi's** (`engineCopy: "strapi"`, the
-`engine-copy` route above; a rerun marks a copy made before the mark existed), so Strapi's analytics and export, which count Strapi's
+`engine-copy` route above; a rerun marks a copy that lacks the mark), so Strapi's analytics and export, which count Strapi's
 table, leave it out of this service's numbers and a submission is counted once; `--move` takes the mark off before it deletes Strapi's
 row, and from then on the row is counted here. `node tools/migrate-forms-test.mjs` runs it against the real binary and a fake Strapi.
 
-**Moving WordPress's old submissions** (decision D6: HOOLI's and Umbrella's complaints, job applications and contact
+**Moving WordPress's existing submissions** (decision D6: HOOLI's and Umbrella's complaints, job applications and contact
 messages) is optional too, for the day WordPress's copies are retired:
 
 ```
@@ -395,7 +396,7 @@ STRAPI_URL=... STRAPI_ADMIN_EMAIL=... STRAPI_ADMIN_PASSWORD=... WEBX_CONTROL_URL
 Run it before switching: a shared template (no workspace) that is only in Strapi is invisible once Studio reads here, and so is an
 existing thread (it would show as an empty list of conversations), review (a pending approval would vanish from the board and stop
 holding back its entry's publish) or release (a scheduled one would never run). A review or release gets its workspace's key by the tool asking Strapi for each
-workspace's rows (`/api/tenants/keys`); one no workspace reaches (made before rows were stamped) is reported and left in Strapi, or filed under `--default-tenant`.
+workspace's rows (`/api/tenants/keys`); one no workspace reaches (a row with no workspace stamped on it) is reported and left in Strapi, or filed under `--default-tenant`.
 With `--types <collection>,...` it moves only the types named, among them those it moves only when named: C3's last types
 (`field-policy`, `menu-item`, `tenant`), the visitors' `consent-log` and `search-stat` (Visitors' routes, above) and the agent's
 `agent-schedule` (Job queue, below). A menu item is copied as the public sites show it: its published version, or its draft if it
@@ -404,8 +405,8 @@ publish or discard those first. It reads through Strapi's content-manager, which
 Strapi has `WEBX_CONTROL_OWNS=1` (`strapi-cms/src/middlewares/control-owns.ts`): copy before that. `node tools/migrate-records-test.mjs`
 runs it against the real binary and a fake Strapi.
 
-A field policy names the workspace it is for (`tenantKey`, 15 Dec 2026): a workspace's rows hold its people and only its administrators change them. The rows
-made before name none; they are the platform's, hold every workspace, and only an operator changes them. `node tools/assign-field-policies.mjs` hands them
+A field policy names the workspace it is for (`tenantKey`): a workspace's rows hold its people and only its administrators change them. A row that
+names none is the platform's: it holds every workspace, and only an operator changes it. `node tools/assign-field-policies.mjs` hands such rows
 to the workspaces when the operator decides to (it shows what it would do and writes nothing without `--apply`; `--holder control` when this service keeps
 the policies, which `WEBX_CONTROL_HOLDS` says). Each workspace gets a copy; a workspace's own row for the same role and content type keeps what it has and
 gets the platform's fields added; the platform's rows go once every workspace holds them, never before, and a failed write leaves them where they are.
@@ -413,7 +414,7 @@ Which workspaces there are is read from the tenants table itself, every row of i
 public list leaves it out and stops at 200): Strapi's, or this service's when `WEBX_CONTROL_HOLDS` names `tenant`; with `--holder control` and the tenants still in
 Strapi, give `STRAPI_URL`, `STRAPI_ADMIN_EMAIL` and `STRAPI_ADMIN_PASSWORD` too. The platform's rows go only when the number of workspaces read is the number the
 table says it holds; otherwise (or when only this service's registry could be read, which gives no count) nothing is written and it says why. Each row it
-makes is read back: one the engine kept without its workspace (an engine from before policies named one) would hold every workspace, so the run stops there,
+makes is read back: one the engine kept without its workspace (an engine that does not store a policy's workspace) would hold every workspace, so the run stops there,
 takes that row away again and takes no platform row away.
 `--to a,b` hands over to some workspaces only (the rows stay), `--keep-platform` keeps them. `node --test tools/field-policy-assign.test.mjs` runs it
 against a stand-in Strapi and a stand-in of this service.
@@ -425,7 +426,7 @@ Decisions D10, D11, D20 and D22; the plan is `../docs/c4-identity-plan.md`. webx
 in, and issues the **tokens** that prove them. It stores no passwords: people sign in at their workspace's OIDC provider, Studio completes that exchange
 and hands control what the provider said, and control decides. **Nothing calls any of this yet** (Studio's session switch is step 6),
 and **a workspace has no sessions until an operator sets its `mode` to `both` or `control`**: every workspace is `legacy` until then,
-and with the credentials below unset every route behaves as it did before.
+and with the credentials below unset the routes they open are off (503) and `/internal/token` takes the service token.
 
 ### Credentials
 
@@ -445,11 +446,11 @@ spaces at either end (HTTP drops them from a header, so they cannot be part of o
 
 | Call | Meaning |
 |---|---|
-| `PUT /admin/users/<email>` body `{name?, disabled?, superAdmin?, memberships: [{tenantKey, role, customRole?}]}` | create (201) or replace (200); email is kept lowercase; `role` is one of the four base roles below (no longer free text); `customRole` the key of one of the workspace's custom roles; `superAdmin` marks a user tied to no workspace (Studio's unscoped admin); `disabled` and `superAdmin` are `true` or `false` (text such as `"true"` is refused, never read as false). A change that takes something away or may (disabling, a workspace, a role or custom role changed either way, the super admin flag either way) ends the user's sessions; adding a workspace or changing the name does not |
+| `PUT /admin/users/<email>` body `{name?, disabled?, superAdmin?, memberships: [{tenantKey, role, customRole?}]}` | create (201) or replace (200); email is kept lowercase; `role` is one of the four base roles below (not free text); `customRole` the key of one of the workspace's custom roles; `superAdmin` marks a user tied to no workspace (Studio's unscoped admin); `disabled` and `superAdmin` are `true` or `false` (text such as `"true"` is refused, never read as false). A change that takes something away or may (disabling, a workspace, a role or custom role changed either way, the super admin flag either way) ends the user's sessions; adding a workspace or changing the name does not |
 | `GET /admin/users`, `GET /admin/users/<email>`, `DELETE /admin/users/<email>` | the users; deleting ends their sessions (the audit rows stay) |
-| `PUT /admin/tenants/<key>/identity` body `{mode?, issuer?, clientId?, clientSecret?, allowJit?, jitRole?, requireVerifiedEmail?, mfaRequired?, mfaRequiredAt?, acceptIdpMfa?}` | how a workspace signs in. `mode`: `legacy` (the default: Studio's old way only, and **no session here, a super admin's included**), `both` or `control`; the last two need `issuer` (an `https` URL, matched exactly; `http` only for a provider on this machine) and `clientId`. `clientSecret` is sealed under `WEBX_CONTROL_SECRET_KEY`, never shown again (the view says `hasClientSecret`); left out it is kept, `null` removes it. `allowJit` lets a person with no account yet whom the provider vouches for be made on the spot with `jitRole` (needed with it, never a role that manages people; off by default); an account that exists is never adopted this way, it needs a membership first. The e-mail must be verified unless `requireVerifiedEmail` is false. `mfaRequired` asks everyone for a second factor (step 4), counting the grace period from `mfaRequiredAt` (kept while it stays on; a migration may give it); `acceptIdpMfa` lets a second factor the provider checked count. Every other field left out takes its default. Setting `legacy` again ends every session in the workspace (a rollback); a new provider ends the sessions made with the old one |
+| `PUT /admin/tenants/<key>/identity` body `{mode?, issuer?, clientId?, clientSecret?, allowJit?, jitRole?, requireVerifiedEmail?, mfaRequired?, mfaRequiredAt?, acceptIdpMfa?}` | how a workspace signs in. `mode`: `legacy` (the default: the engine's own sign-in only, and **no session here, a super admin's included**), `both` or `control`; the last two need `issuer` (an `https` URL, matched exactly; `http` only for a provider on this machine) and `clientId`. `clientSecret` is sealed under `WEBX_CONTROL_SECRET_KEY`, never shown again (the view says `hasClientSecret`); left out it is kept, `null` removes it. `allowJit` lets a person with no account yet whom the provider vouches for be made on the spot with `jitRole` (needed with it, never a role that manages people; off by default); an account that exists is never adopted this way, it needs a membership first. The e-mail must be verified unless `requireVerifiedEmail` is false. `mfaRequired` asks everyone for a second factor (step 4), counting the grace period from `mfaRequiredAt` (kept while it stays on; a migration may give it); `acceptIdpMfa` lets a second factor the provider checked count. Every other field left out takes its default. Setting `legacy` again ends every session in the workspace (a rollback); a new provider ends the sessions made with the old one |
 | `GET`, `DELETE /admin/tenants/<key>/identity` | read, or forget the settings: the same as `legacy`, every session in the workspace ends |
-| `PUT /admin/tenants/<key>/forms` body `{refPrefix?, notifyEmail?}` | a registered workspace's own settings for its form inboxes (decision D6): the prefix its reference numbers start with (a capital, then capitals or digits, 2 to 12 characters, e.g. `ABC`, `X1`) and the address a new complaint is reported to. WordPress gave each tenant its own; Strapi used one prefix and one address for all, which is what a workspace without settings gets (`WEBX_REF_PREFIX`, or `REF` when that is unset, and `WEBX_COMPLAINT_NOTIFY_EMAIL`), so a WordPress workspace sets them before its forms move here. `PUT` replaces both (a field left out is unset): 201 when new, 200 after |
+| `PUT /admin/tenants/<key>/forms` body `{refPrefix?, notifyEmail?}` | a registered workspace's own settings for its form inboxes (decision D6): the prefix its reference numbers start with (a capital, then capitals or digits, 2 to 12 characters, e.g. `ABC`, `X1`) and the address a new complaint is reported to. WordPress gives each tenant its own; Strapi uses one prefix and one address for all, which is what a workspace without settings gets (`WEBX_REF_PREFIX`, or `REF` when that is unset, and `WEBX_COMPLAINT_NOTIFY_EMAIL`), so a WordPress workspace sets them before its forms move here. `PUT` replaces both (a field left out is unset): 201 when new, 200 after |
 | `GET`, `DELETE /admin/tenants/<key>/forms` | read, or forget them (back to the deployment's prefix and address); deleting the workspace forgets them too |
 | `GET /admin/identities` | every workspace's sign-in settings (the copy from Strapi reads it to refuse running once any workspace has switched) |
 | `GET /admin/users/<email>/identities`, `PUT` body `{identities: [{issuer, subject}]}` | how a person signs in: the (provider, subject) pairs that are them, one per provider. `PUT` replaces the list, and is the only way a **super admin** gets one: no workspace's provider can vouch for a super admin, so they sign in only through an identity an operator linked. Anything removed or changed ends the user's sessions |
@@ -480,7 +481,7 @@ that person's address, with their session. A `legacy` workspace is refused (409 
 | Call | Meaning |
 |---|---|
 | `GET /internal/tenants/<key>/settings` | how the workspace signs in, as the operator's view shows it (the client secret only as `hasClientSecret`), in any mode: Studio reads the mode here to know where a workspace's people are kept. 404 with no settings (that is `legacy`) |
-| `PUT /internal/tenants/<key>/settings` body `{mfaRequired}` | an administrator requires a second factor of everyone (or stops); the grace period counts from when it was first required. Anything else is the operator's (400): the provider, client and secret, whether the provider's own second factor counts, making people on the spot, the mode, unverified e-mails, `mfaRequiredAt` (the code review of step 7: an administrator who picks the provider and adds an existing account takes it over). 200 with the settings |
+| `PUT /internal/tenants/<key>/settings` body `{mfaRequired}` | an administrator requires a second factor of everyone (or stops); the grace period counts from when it was first required. Anything else is the operator's (400): the provider, client and secret, whether the provider's own second factor counts, making people on the spot, the mode, unverified e-mails, `mfaRequiredAt` (an administrator who picks the provider and adds an existing account would take it over). 200 with the settings |
 | `GET /internal/tenants/<key>/members` | `[{email, name, role, customRole, disabled, superAdmin, mfaEnrolled, mfaOverdue}]`, by e-mail; `mfaOverdue`: the workspace requires a second factor, its grace period is over and they have none |
 | `GET /internal/tenants/<key>/members/<email>` | one of them, or a super admin (who may act in every workspace); 404 for anyone else. Studio asks before each slice of a background job |
 | `PUT /internal/tenants/<key>/members/<email>` body `{role, customRole?, name?}` | add a person (201 when control made them) or change their role there (200). Only someone new, or someone whose account is the workspace's alone (no other membership, no sign-in identity at another provider), is added this way; anyone else, and any super admin, is the operator's (409 `operator_required`). `customRole` left out keeps theirs, `null` takes it away; `name` (at most 200 bytes) is used only for a person made here. A change of role or custom role ends their sessions in this workspace, and only here. Disabling and identities are the operator's (400) |
@@ -546,7 +547,7 @@ yet are reported (run `migrate-users.mjs` first). `node tools/mfa-test.mjs` chec
 
 ### Roles (step 3, decision D22)
 
-A member has one of four **base roles**, fixed in `src/roles.rs` (a role written before this existed, as free text, may do nothing):
+A member has one of four **base roles**, defined in `src/roles.rs` (a role stored as free text may do nothing):
 
 | Base role | read | create | change own | change any | delete own | delete any | publish | upload media | manage people, sign-in, agent |
 |---|---|---|---|---|---|---|---|---|---|
@@ -694,14 +695,14 @@ Every tool has `--dry-run` and can be run again (what is here already is skipped
 3. **The form submissions**, just before the public site posts here (`PUBLIC_CONTROL_URL`, C5), with the form handlers paused:
    `migrate-forms.mjs --move` (Strapi) and `migrate-wp-forms.mjs --move` (WordPress), each run twice (the second finds none left).
    Moved, not copied: people work on a submission (its stage, its notes), and a copy run again never refreshes one, so it is never left
-   in two places that can both change. Moved first, this service holds every old reference before it gives out a new one (references
+   in two places that can both change. Moved first, this service holds every existing reference before it gives out a new one (references
    are random, and unique per form type here).
 4. **Cookie choices and search statistics**, once the public site posts here: `migrate-records.mjs --types consent-log,search-stat`.
    A copy of a row Strapi keeps is marked and counted once (Visitors' routes, above).
 5. **The job queue**: let Strapi's queue drain, set Studio's `WEBX_CONTROL_QUEUE=1`, and copy the schedules at once
    (`migrate-records.mjs --types agent-schedule`). Jobs are not copied.
 6. **Just before `WEBX_CONTROL_OWNS=1`** (C6): run `migrate-records.mjs --types consent-log,search-stat`, `migrate-forms.mjs --move` and
-   `migrate-wp-forms.mjs --move` again, for what pages from before the switch still sent the engines. From then on Strapi's
+   `migrate-wp-forms.mjs --move` again, for what pages from before the switch still send the engines. From then on Strapi's
    content-manager answers 410 for these types, so the tools cannot read them.
 
 The order with the commands, checks and ways back is [docs/migration-runbook.md](../docs/migration-runbook.md); `e2e/migration/rehearse.mjs`

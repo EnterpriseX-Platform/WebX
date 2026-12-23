@@ -91,10 +91,10 @@ export function useEntryEditor(
   // write lands — see the "done.applied" handling in AgentProvider.
   //
   // Only the latest load sets anything: React's StrictMode (next dev) runs
-  // the mount effect twice, and the earlier load's fields showed first, so an
-  // edit typed then was silently put back by the later load ("No changes to
-  // save"; found by e2e-full-stack's studio-roundtrip.spec.ts). The same holds
-  // for a refresh started while another load is still on its way.
+  // the mount effect twice, and the earlier load's fields show first, so an
+  // edit typed then would be silently put back by the later load ("No changes
+  // to save"). The same holds for a refresh started while another load is
+  // still on its way.
   const loadSeq = useRef(0);
   const load = useCallback(async () => {
       const seq = ++loadSeq.current;
@@ -111,9 +111,9 @@ export function useEntryEditor(
         });
         // media + relations (arrays of records). Every schema-declared media
         // key gets its own uploader — even when empty (new entries) — not
-        // just the first one found (see the plan's Part 2 step 1: this used
-        // to hardcode mk[0], which silently hid every media field but the
-        // first, e.g. video.subtitles behind video.thumbnail).
+        // just the first one found (see the plan's Part 2 step 1), so no media
+        // field is hidden behind another, e.g. video.subtitles behind
+        // video.thumbnail.
         const m: { key: string; url: string; mime?: string; name?: string }[] = [];
         const mk = mediaKeys || [];
         for (const k of mk) {
@@ -273,8 +273,8 @@ export function useEntryEditor(
     finally { setUploadingKey(""); }
   }
 
-  // Media library gap (search/tag/reuse/crop/caption) — "reuse" half:
-  // pick a previously-uploaded asset instead of always uploading a fresh
+  // Media library (search/tag/reuse/crop/caption) — "reuse" half:
+  // pick a previously-uploaded asset instead of uploading a fresh
   // file. Same field-state update as upload() above, just from an asset
   // that already exists rather than a freshly-uploaded one.
   function pick(key: string, asset: MediaAsset) {
@@ -310,9 +310,8 @@ export function useEntryEditor(
     try {
       // Publish must reflect what's on screen, not just what was last
       // saved — without this, editing fields and hitting Publish straight
-      // away silently discarded the edits and published the entry's old
-      // saved state (found live: typed a real title/body, published, the
-      // live post still said "Untitled Post" with no content).
+      // away would silently discard the edits and publish the entry's old
+      // saved state.
       const changed = fields.filter((f) => f.value !== f.initial);
       const mediaChanged = media.filter((m) => m.newId);
       if (changed.length > 0 || mediaChanged.length > 0 || dsChanged) {

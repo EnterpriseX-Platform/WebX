@@ -4,7 +4,7 @@
 // get / create / update / remove against webx-control's /internal/records/<collection>.
 //
 // Switched on by the same two variables as the audit log (WEBX_CONTROL_URL and
-// WEBX_CONTROL_SERVICE_TOKEN). Until then these stay in Strapi, as before.
+// WEBX_CONTROL_SERVICE_TOKEN). Until then these stay in Strapi.
 //
 // No "server-only" import: it is plain fetch, so tests can load it.
 import type { CmsAdapter, EntryList, EntryQuery } from "./types";
@@ -13,7 +13,7 @@ import { auditQueryString, type ControlAuditConfig } from "./audit-store";
 import { pathSegment } from "./engineRef";
 
 /** The content types served by the control plane, by uid -> its collection name there.
- * Custom roles are NOT here yet although webx-control can store them: Strapi's own
+ * Custom roles are NOT here although webx-control can store them: Strapi's own
  * enforcement and the WordPress mu-plugin read them from Strapi (strapi-cms/src/utils/
  * custom-role.ts), so moving them first would leave those two enforcing stale roles.
  * They move once that lookup is served from here. */
@@ -28,7 +28,7 @@ export const CONTROL_RECORD_COLLECTIONS: Record<string, string> = {
   "api::release.release": "release",
 };
 
-/** C3's rest (2026-12-01): field policies, the public sites' menu items and the workspaces' own records. Held by the control plane
+/** C3's rest: field policies, the public sites' menu items and the workspaces' own records. Held by the control plane
  * only once the operator names each in WEBX_CONTROL_HOLDS (comma-separated: field-policy, menu-item, tenant), after copying it there
  * (webx-control/tools/migrate-records.mjs): unlike the types above, these are read by others too (Strapi applies the field policies,
  * the public site shows the menus, every workspace check reads the workspace's record), so each moves when its readers are ready. */
@@ -43,7 +43,7 @@ export function controlHolds(env: Record<string, string | undefined> = process.e
   return new Set((env.WEBX_CONTROL_HOLDS || "").split(",").map((s) => s.trim()).filter((s) => Object.values(CONTROL_HOLD_COLLECTIONS).includes(s)));
 }
 
-/** Every type the control plane holds now: the ones that moved before, and those of C3's rest the operator has named. */
+/** Every type the control plane holds: those of CONTROL_RECORD_COLLECTIONS, and those of C3's rest the operator has named. */
 export function heldCollections(env: Record<string, string | undefined> = process.env): Record<string, string> {
   const named = controlHolds(env);
   const out: Record<string, string> = { ...CONTROL_RECORD_COLLECTIONS };
@@ -55,7 +55,7 @@ export function heldCollections(env: Record<string, string | undefined> = proces
  * browsers report. The public site writes them (POST /api/consent-logs and /api/search-stats/log, webx-control's
  * visitors routes), to the control plane once PUBLIC_CONTROL_URL points there and to the engine until then, so the screens
  * show both and nothing is migrated (lib/cms/consent-merge.ts, lib/cms/stat-merge.ts). They are NOT in
- * CONTROL_RECORD_COLLECTIONS: that map switches every read and write of a type, which would hide the engine's old rows. */
+ * CONTROL_RECORD_COLLECTIONS: that map switches every read and write of a type, which would hide the rows the engine holds. */
 export const CONTROL_READ_COLLECTIONS: Record<string, string> = {
   "api::consent-log.consent-log": "consent-log",
   "api::search-stat.search-stat": "search-stat",

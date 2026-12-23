@@ -29,9 +29,8 @@ type BuildStatus = {
 };
 
 // One state for the whole process, on globalThis: `next dev` evaluates this module afresh when it compiles another route,
-// and a fresh copy believed no build was running, so the Status page showed "up to date" during a build and "Rebuild now"
-// started a second `next build` that deleted the running one's .next ("ENOENT ... pages-manifest.json"; found in CI's
-// e2e-full-stack, where the status route compiled after the rebuild route).
+// and a fresh copy would believe no build was running, so the Status page would show "up to date" during a build and "Rebuild now"
+// would start a second `next build` that deletes the running one's .next ("ENOENT ... pages-manifest.json").
 type BuildState = {
   building: boolean;
   pendingRebuild: boolean;
@@ -104,8 +103,7 @@ async function execBuild(): Promise<void> {
   // Next.js's on-disk fetch cache (.next/cache) persists ACROSS separate
   // `next build` invocations, not just within one — without clearing it
   // first, a rebuild can silently serve a previous build's stale fetched
-  // content instead of what was just published (found live: a rebuild ran
-  // successfully but the just-published post was missing from the output).
+  // content instead of what was just published.
   // Static export still needs a per-fetch cache DURING one build (that's
   // why lib/cms.ts never sets cache:"no-store" — see its own comment); this
   // clears the cache BETWEEN builds instead, which achieves freshness
@@ -114,11 +112,11 @@ async function execBuild(): Promise<void> {
   // exec() inherits the parent process's env by default — since this module
   // only ever runs inside webx-studio's OWN `next dev` process, that means
   // NODE_ENV=development and assorted Next-internal PORT/__NEXT_*/NEXT_*
-  // vars leak into the child `next build` too. Not cosmetic: it made the
-  // child load React's development server-rendering bundle during static
-  // export and crash outright (found live — every auto-triggered rebuild
-  // failed on /_error/404 while the identical command succeeded from a
-  // plain terminal, which doesn't carry those vars). Strip them explicitly
+  // vars are inherited by the child `next build` too. Not cosmetic: the
+  // child would load React's development server-rendering bundle during
+  // static export and crash outright (an auto-triggered rebuild would fail
+  // on /_error/404 while the identical command succeeds from a plain
+  // terminal, which doesn't carry those vars). Strip them explicitly
   // rather than setting to undefined, which child_process does not treat
   // as "unset" the same way across Node versions.
   const buildEnv: NodeJS.ProcessEnv = { NODE_ENV: "production" };

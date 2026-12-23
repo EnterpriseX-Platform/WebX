@@ -1,8 +1,7 @@
-// Phase 5 — engine-agnostic release scheduler trigger. Replaces the
-// setInterval that used to live inside strapi-cms's own process
-// (strapi-cms/src/index.ts's former processDueReleases): that could only
-// ever publish Strapi content, and running it alongside this route would
-// double-process the same release row, so it's been removed there.
+// Phase 5 — engine-agnostic release scheduler trigger: it publishes Strapi,
+// WordPress and Rust-engine content alike, and it is the one place due
+// releases are processed (a second trigger running alongside it would
+// double-process the same release row).
 // Secret-protected (not an admin session — this is meant to be called by an
 // external scheduler, e.g. a system cron hitting this on an interval).
 import { NextRequest, NextResponse } from "next/server";
@@ -20,9 +19,9 @@ export async function POST(req: NextRequest) {
     // (including 207 Multi-Status) would pass silently right past it, which
     // would defeat the point. 502 here is a deliberate, if loose, use of
     // the status purely so that -f actually fires; see processDueReleases'
-    // own comment on why a release that failed to publish used to be
-    // silently indistinguishable from one that fully succeeded, both to
-    // admins in the UI and to this scheduler's own health signal.
+    // own comment on why a release that failed to publish must be told apart
+    // from one that fully succeeded, both to admins in the UI and in this
+    // scheduler's own health signal.
     if (result.failed > 0) return NextResponse.json(result, { status: 502 });
     return NextResponse.json(result);
   } catch (e: any) {

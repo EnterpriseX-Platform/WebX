@@ -4,16 +4,16 @@
 // What waits is the engine's session token and refresh token and the e-mail the code is checked for. They are sealed (lib/sealedCookie.ts)
 // in MFA_PENDING_COOKIE, so whoever knows the password and reads the answer holds a value they can neither use as a session (it is not a
 // token the engine knows) nor as a refresh token, nor change (the e-mail the code is checked for is part of what is sealed), nor use
-// after the time it may wait (MFA_PENDING_TTL), nor use twice. Until 15 Dec 2026 it was those tokens and that e-mail as plain JSON.
+// after the time it may wait (MFA_PENDING_TTL), nor use twice.
 //
-// A value that does not open as one Studio's own password step made (the old JSON form, a forged or a changed one, one that waited too
+// A value that does not open as one Studio's own password step made (a plain JSON one, a forged or a changed one, one that waited too
 // long, one already used) is answered like a sign-in that waited too long, and counts against nobody's wrong codes.
 import "server-only";
 import { MFA_PENDING_TTL } from "./config";
 import { isSpent, open, seal, spend, type SealOptions } from "./sealedCookie";
 
 const PURPOSE = "webx-studio/mfa-pending/1";
-const FALLBACK_TTL = 300; // when WEBX_MFA_PENDING_TTL is not a number of seconds the cookie's lifetime is as odd as it was, but the server's own limit holds
+const FALLBACK_TTL = 300; // when WEBX_MFA_PENDING_TTL is not a number of seconds the cookie's lifetime is whatever the setting makes of it, but the server's own limit holds
 
 export type MfaPendingState = { token: string; refresh: string | null; email: string };
 /** a pending sign-in as opened: what was sealed, with the id spendMfaPending takes */

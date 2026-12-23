@@ -1,6 +1,6 @@
 // The Cookie Consent page reads the visitors' cookie choices from two places while the public site moves from the
 // content engine to the control plane (docs/target-architecture.md, track C5): the rows the engine already holds, and
-// the rows webx-control's POST /api/consent-logs has taken since. Old evidence stays where it was, so a deployment can
+// the rows webx-control's POST /api/consent-logs has taken since. Old evidence stays in the engine, so a deployment can
 // switch the public site over at any moment. This merges the two lists, newest first (or by whatever the query sorts on),
 // and pages the result as one. Before Strapi's copies are switched off (WEBX_CONTROL_OWNS=1), its choices are also copied
 // into the control plane (webx-control/tools/migrate-records.mjs --types consent-log), each copy marked as one: the list

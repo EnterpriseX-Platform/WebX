@@ -3,10 +3,10 @@
 # app: backup-db.js has zero npm deps (fs/path/child_process only), so this
 # just needs Node + pg_dump/mysqldump + the one script file, not a full
 # Strapi build. Keeps the backup job's image small and its failure modes
-# independent of the app image. default-mysql-client added alongside
+# independent of the app image. default-mysql-client is installed alongside
 # postgresql-client so this one image covers both DATABASE_CLIENT values —
-# wp-db-backup (gap audit: WordPress's own database previously had zero
-# backup coverage) reuses this exact image rather than building a second one.
+# wp-db-backup (WordPress's own database) reuses this exact image rather than
+# building a second one.
 # Node 24, the same as the Strapi image: Node 20 reached the end of its support on 30 Apr 2026, and the two scripts
 # use only what Node has had for years (fs, path, child_process), so no Node release matters to them.
 # Debian 13 ("trixie") and not the Debian 12 that node:24-slim is: pg_dump refuses a server of a newer version than its own, and

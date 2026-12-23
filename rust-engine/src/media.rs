@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS media(
 CREATE INDEX IF NOT EXISTS media_tenant ON media(tenant, id);
 ";
 
-/// Creates the table, and adds width, height and formats to a table made before they existed.
+/// Creates the table, and adds width, height and formats to a table that lacks them.
 pub fn ensure(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(DDL).map_err(e)?;
     let cols = conn.columns("media").map_err(e)?;
@@ -355,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn an_old_table_without_dimensions_is_upgraded() {
+    fn a_table_without_dimensions_is_upgraded() {
         let c = crate::db::test_db();
         c.execute_batch("CREATE TABLE media(id INTEGER PRIMARY KEY AUTOINCREMENT, document_id TEXT NOT NULL UNIQUE, tenant TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, file TEXT NOT NULL, size INTEGER NOT NULL, caption TEXT, alt TEXT, tags TEXT, created_at TEXT NOT NULL);
             INSERT INTO media(document_id, tenant, name, mime, file, size, created_at) VALUES ('o','acme','n','image/png','f',1,'t');").unwrap();

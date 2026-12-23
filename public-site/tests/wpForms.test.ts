@@ -40,7 +40,7 @@ test("with PUBLIC_CONTROL_URL set, a WordPress tenant's forms and captcha go to 
   assert.ok((c2.init.body as FormData).get("files.attachment"), "a complaint's file is its attachment");
 });
 
-test("without it, WordPress's own routes, as before", async () => {
+test("without it, WordPress's own routes", async () => {
   const f = await import("@/lib/wpForms");
   assert.equal(f.wpFormsBase(false), "https://wp.example/wp-json");
   assert.equal(f.wpCaptchaUrl(false), "https://wp.example/wp-json/webx/v1/captcha");

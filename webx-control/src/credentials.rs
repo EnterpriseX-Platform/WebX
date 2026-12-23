@@ -1,9 +1,9 @@
-//! Each workspace's own engine credential (docs/c4-identity-plan.md, C4 step 10, decision D18). Studio used to call every engine on
-//! one shared service account (the scheduler's Strapi super admin and WordPress administrator): whoever held it held every workspace.
-//! Now each workspace has a service account of its own on its engine, kept here sealed (secrets.rs, under
-//! `engine-credential:<key>:<kind>`), and Studio asks for the workspace's credential when it calls the engine for someone there. The
-//! engines believe a webx-control acting token from a workspace's service account only for that workspace, and without one the account
-//! is an editor of its workspace like any other: a credential that leaks gives its own workspace, never another's.
+//! Each workspace's own engine credential (docs/c4-identity-plan.md, C4 step 10, decision D18). A workspace's service account on its
+//! engine is kept here sealed (secrets.rs, under `engine-credential:<key>:<kind>`), and Studio asks for the workspace's credential
+//! when it calls the engine for someone there. A workspace with none is called on the shared service account (the scheduler's Strapi
+//! super admin and WordPress administrator), which reaches every workspace: whoever holds that holds them all. The engines believe a
+//! webx-control acting token from a workspace's service account only for that workspace, and without one the account is an editor of
+//! its workspace like any other: a credential that leaks gives its own workspace, never another's.
 //!
 //! The account a credential names is the workspace's by its name, which the engines read the workspace from:
 //!   strapi     an admin `svc-<key>@<domain>` (an Editor; no roster lists it, its name places it)
@@ -124,7 +124,7 @@ pub fn put(conn: &Connection, key: Option<&SecretKey>, tenant: &str, body: &Valu
 }
 
 /// The workspace's credential for an engine, opened, for Studio (`who` is written in the audit row with it). None when there is none:
-/// Studio then uses the shared account, as before step 10.
+/// Studio then uses the shared account.
 pub fn read(conn: &Connection, key: Option<&SecretKey>, tenant: &str, kind: &str, who: &str, now: i64) -> Result<Option<Value>, Refusal> {
     let Some(key) = key else { return Err(Refusal::new(503, "secret_key_missing", "WEBX_CONTROL_SECRET_KEY is not set: no credential can be read")) };
     if !identity::valid_tenant(tenant) || !KINDS.contains(&kind) {

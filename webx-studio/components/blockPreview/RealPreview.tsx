@@ -5,11 +5,11 @@
 // unscoped rules (body, a, .btn, :root tokens) that would otherwise clobber
 // each other if loaded into the same document.
 //
-// This is now the PRIMARY editing canvas for gov-portal-template tenants,
+// This is the PRIMARY editing canvas for gov-portal-template tenants,
 // not just a read-only preview toggle — see VisualBuilder.tsx's `gpSupported`
 // branch. Every edit-callback prop below is optional: passing none of them
 // (previewMode on, or a non-gov-portal tenant that never reaches this
-// component) reproduces the old fully read-only render exactly.
+// component) gives a fully read-only render.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import IconSpriteDefs from "./IconSpriteDefs";
@@ -184,8 +184,7 @@ export default function RealPreview({
     // Escape is bridged, not Ctrl+Z/Ctrl+Shift+Z: those would need to first
     // preventDefault the field's own native contentEditable undo to avoid a
     // second, conflicting undo layering underneath the app's block-level one
-    // — a real fix, not a one-line forward, so left as a known gap for now
-    // rather than bolted on here.
+    // — more than a one-line forward.
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
       (doc.activeElement as HTMLElement | null)?.blur?.();

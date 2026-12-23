@@ -77,13 +77,11 @@ describe("clampAgentLevel (lib/cms/governance.ts) — tenant/role policy merge",
   });
 });
 
-// Found live while scoping Stripe billing: assertBookkeepingWriteAllowed's
-// TENANT_UID branch (governance.ts) only ever checked cross-tenant id
-// ownership — a plain PUT of {"plan":"enterprise","seats":999} onto a
-// caller's own tenant row succeeded outright, no field restriction at all.
-// lockedTenantFields is the pure decision extracted from that fix (real
-// enforcement needs a live session/Strapi, out of scope for this file by
-// design — see the header comment).
+// lockedTenantFields is the pure decision behind assertBookkeepingWriteAllowed's
+// TENANT_UID branch (governance.ts): a plain PUT of {"plan":"enterprise","seats":999}
+// onto a caller's own tenant row is refused, because those fields are not the
+// caller's to set. Real enforcement needs a live session/Strapi, out of scope
+// for this file by design — see the header comment.
 describe("lockedTenantFields (lib/cms/governance.ts) — tenant billing-field write guard", () => {
   test("flags plan/subscriptionStatus/seats and every stripe* field", () => {
     assert.deepEqual(lockedTenantFields({ plan: "enterprise" }), ["plan"]);
@@ -121,9 +119,9 @@ describe("buildQuery (lib/cms/strapi.ts) — \"gte\" filter op mapping", () => {
     assert.match(qs, /filters\[action\]\[\$eq\]=agent_run/);
     assert.match(qs, /filters\[at\]\[\$gte\]=/);
   });
-  // Added for the Visual Builder locale switcher — Strapi's own `find`
-  // reads `locale` from the query string (confirmed by reading
-  // @strapi/content-manager's collection-types controller directly).
+  // The Visual Builder's locale switcher: Strapi's own `find` reads `locale`
+  // from the query string (as @strapi/content-manager's collection-types
+  // controller does).
   test("locale appends as a plain ?locale= query param, not a filters[] entry", () => {
     const qs = buildQuery({ locale: "en" });
     assert.equal(qs, "?locale=en");
@@ -295,13 +293,11 @@ describe("availableTools / executeTool (lib/agent/tools.ts) — the actual enfor
     assert.equal(r.ok, false);
     assert.match(r.summary, /too large/);
   });
-  // Found live: the model sees list_content_types return an exact
-  // "api::page.page"-shaped uid, then on the very next call guesses a
-  // shortened form ("page") instead — which used to reach Strapi and 404
-  // with a bare "list failed", giving no signal to self-correct, so the
-  // model just kept guessing different short forms turn after turn. This
+  // A model sees list_content_types return an exact "api::page.page"-shaped
+  // uid and may guess a shortened form ("page") on the very next call. That
   // must reject before any network call, with a message specific enough to
-  // self-correct from.
+  // self-correct from: a 404 from Strapi with a bare "list failed" gives
+  // the model no signal.
   test("a shortened/guessed content-type uid (not the real api::x.x or wp:x shape) is rejected before any network call", async () => {
     const r = await executeTool(ctx({ level: "read" }), "search_content", JSON.stringify({ uid: "page" }));
     assert.equal(r.ok, false);
@@ -314,12 +310,11 @@ describe("availableTools / executeTool (lib/agent/tools.ts) — the actual enfor
   });
 });
 
-// Found live: asked the Agent to translate a Visual Builder page ("Community
-// Programs", api::page.page) to Thai. Page/Landing never had Strapi's i18n
-// plugin enabled (pluginOptions: {} in their schema.json), so ReviewBoard.tsx's
-// applyTranslation — update(uid, id, fields, {locale}) — would have silently
-// overwritten the entry's only copy instead of adding a second language.
-// translate_fields must refuse before that review is even filed.
+// A content type with no Strapi i18n plugin enabled (pluginOptions: {} in its
+// schema.json) has no real per-locale copy: ReviewBoard.tsx's
+// applyTranslation — update(uid, id, fields, {locale}) — would overwrite the
+// entry's only copy instead of adding a second language. translate_fields
+// must refuse before that review is even filed.
 describe("translate_fields (lib/agent/tools.ts) — refuses content types with no real per-locale copy", () => {
   test("rejects a non-localized content type before fetching the entry or calling the translator", async () => {
     const fc = fakeCms(
@@ -469,7 +464,8 @@ describe("page-building tools (lib/agent/tools.ts) — Phase 8 follow-up", () =>
   });
 
   // insert_blocks checks the type it is given as `comp`, then lays `fields` over the block. A field named like the type
-  // replaced it after the check: a richtext block came out as block.embed, and a hero as a block a landing cannot store.
+  // would replace it after the check (a richtext block would come out as block.embed, and a hero as a block a landing cannot
+  // store), so such fields are refused.
   test("insert_blocks and replace_block refuse fields that would change the block's type after it was checked", async () => {
     const renames = [
       { uid: "api::page.page", comp: "block.richtext", fields: { __component: "block.embed", html: "<p>x</p>" } },
@@ -513,8 +509,9 @@ describe("page-building tools (lib/agent/tools.ts) — Phase 8 follow-up", () =>
     }
   });
 
-  // write_draft_fields and create_draft_entry pass a field on as it is, a page's blocks included. Before, the block the
-  // agent may not insert (block.embed: raw HTML, CSS and JS on a public page) went in that way, with no check at all.
+  // write_draft_fields and create_draft_entry pass a field on as it is, a page's blocks included, so a page's blocks are held to
+  // what insert_blocks checks: the block the agent may not insert (block.embed: raw HTML, CSS and JS on a public page) does not go
+  // in through a field either.
   const HERO = { __component: "block.hero", heading: "x" };
   const PAGE_FIELD_TYPES = [
     { uid: "api::page.page", name: "Page", attributes: { title: { type: "string" }, blocks: { type: "dynamiczone" } } },
@@ -637,7 +634,7 @@ describe("page-building tools (lib/agent/tools.ts) — Phase 8 follow-up", () =>
     assert.equal(other.ok, true);
   });
   // Elsewhere `blocks` is whatever the content type makes of it: Strapi's rich text is a list of {type, children}.
-  test("a field named `blocks` on a content type that is no page is the engine's to judge, as before", async () => {
+  test("a field named `blocks` on a content type that is no page is the engine's to judge", async () => {
     for (const value of ["text", [{ __component: "block.embed", html: "<p>x</p>" }], [{ type: "paragraph", children: [{ type: "text", text: "x" }] }]]) {
       const r = await executeTool(ctx({ level: "suggest" }), "write_draft_fields", JSON.stringify({ uid: "api::article.article", id: "1", fields: { blocks: value } }));
       assert.equal(r.ok, true, JSON.stringify(value));

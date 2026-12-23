@@ -1,7 +1,8 @@
 // What the WordPress adapter decrypts on the way out (lib/cms/wordpress.ts, PII_FIELDS): the personal data
 // wordpress/mu-plugins/pii-crypto.php encrypts on submit, a contact message's e-mail and phone included. Only a value of the exact
-// shape webx_pii_encrypt() writes is decrypted: WordPress's own test was looser and stored some plain values as sent (a phone
-// number like 02.123.4567), which must be read as they are rather than fail the list. Own file: the key is read on import.
+// shape webx_pii_encrypt() writes is decrypted: WordPress's own test (webx_pii_looks_encrypted) is looser, and takes some plain values
+// (a phone number like 02.123.4567) for encrypted ones and stores them as sent, so they must be read as they are rather than fail the
+// list. Own file: the key is read on import.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createCipheriv, randomBytes } from "node:crypto";

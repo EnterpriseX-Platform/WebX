@@ -17,8 +17,8 @@ export default function ContentAudit() {
   const [aiUsed, setAiUsed] = useState(false);
   const [err, setErr] = useState("");
   const [filter, setFilter] = useState("");
-  // no fixed-workspace fallback — silently audited a DIFFERENT real tenant's
-  // content for any session whose own tenant hasn't resolved yet.
+  // no fixed-workspace fallback — a session whose own tenant hasn't resolved
+  // yet gets an empty key, never a DIFFERENT real tenant's content.
   const tenant = currentKey && currentKey !== "workspace" ? currentKey : "";
 
   async function run() {

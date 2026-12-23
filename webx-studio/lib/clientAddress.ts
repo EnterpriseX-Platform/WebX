@@ -2,7 +2,7 @@
 //
 // X-Forwarded-For is a list. Each reverse proxy of ours that handles the request adds the address it received it from, so the
 // entry that can be believed is the one the outermost proxy added: `proxies` places from the right. Everything to its left was
-// written by the caller, who can put anything there; the first entry (which this once used) lets a caller choose their own address
+// written by the caller, who can put anything there; the first entry lets a caller choose their own address
 // and so make the sign-in limit apply to nobody. With no proxies, too few entries (the request did not pass through all of them)
 // or an entry that is not an address, all such requests share one bucket: there is no socket address to fall back on in
 // middleware. An IPv6 address counts as its /64, the smallest block one customer is given, so rotating the rest of it buys nothing.

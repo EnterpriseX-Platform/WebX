@@ -5,6 +5,7 @@ import { errors } from '@strapi/utils';
 import {
   ensureThaiLocale, ensurePublicPermissions, backfillTenant, grantLocalesToEditorRoles, seedScheduler,
   ensureEditorPublishPermissions, ensurePageBuilderEditorPermissions, ensureBlockTypeFieldPermissions, ensureBreakingNewsPermissions,
+  removePlatformTypeAccessFromPersonRoles,
 } from './setup';
 import { adminTenantFor, resolveCustomRolePerms } from './utils/custom-role';
 import { allTenantRows } from './utils/tenants';
@@ -13,13 +14,21 @@ import { acting as actingWiring, actingConfig, validTenantKey, verifyActingToken
 import { actingAccess, contentActionOf, policyRoleName } from './utils/acting-rules';
 import { isServiceAccount, workspaceOfServiceAccount } from './utils/service-accounts';
 import { controlHolds } from './utils/control-holds';
+import { assertFileLinks, filesMadeHere, signedInWithFullAccessToken } from './utils/media-links';
+import { personsOwnAccount } from './utils/media-caller';
+import { assertRelationLinks } from './utils/relation-links';
+import { readLinks } from './utils/link-values';
+import { pinRelationReads } from './utils/relation-routes';
+import { holdAdminRoutes } from './utils/admin-routes';
 import { cachedPolicies, forbiddenFor, readAll, readControlPolicies, type PolicySlot } from './utils/field-policy';
 import { publishedOnly } from './utils/published-only';
+import { PLATFORM_READ_REFUSED, PLATFORM_WRITE_REFUSED, READ_ACTIONS, ownRows } from './utils/platform-types';
+import { noteMissingKey } from './utils/mfa';
 
 /** content type ที่ผูกกับ tenant (ต้อง scope) — exported so
  * api/internal/controllers/internal.ts's tenantOf() can validate its own
  * caller-supplied `uid` against the same set, rather than accepting any
- * content-type uid at all (found in a full-codebase audit, 2026-09-12). */
+ * content-type uid at all. */
 export const SCOPED = new Set([
   'api::home-page.home-page',
   'api::article.article', 'api::service.service', 'api::faq.faq', 'api::job.job',
@@ -35,22 +44,20 @@ export const SCOPED = new Set([
   'api::dataset.dataset',
   'api::search-stat.search-stat',
   // block-type, icon, release, review: each carries a `tenant` relation
-  // (same shape as everything else above) but was missing from this set —
-  // found in a full-codebase audit (2026-09-12). Since this middleware
-  // return-nexts immediately for anything not in SCOPED, block-type/icon
-  // had ZERO tenant filter/stamp/ownership-check despite Editor/Author
-  // already holding full content-manager CRUD on both (seed.ts) — any
-  // tenant's editor could read/write/delete another tenant's custom block
-  // definitions and icon library. release/review share the same schema gap
-  // but aren't currently granted to non-super-admin roles, so were latent
-  // rather than confirmed-exploitable. Root cause: this Set is hand-
-  // enumerated rather than derived from "has a `tenant` relation" — a
-  // schema-driven SCOPED (or a boot-time assertion that fails loudly on any
-  // tenant-relation content type missing here) would prevent this class of
-  // bug recurring a fifth time.
+  // (same shape as everything else above), so each belongs in this set.
+  // This middleware return-nexts immediately for anything not in SCOPED, so
+  // a type missing here has ZERO tenant filter/stamp/ownership-check: with
+  // Editor/Author holding full content-manager CRUD on block-type and icon
+  // (seed.ts), any tenant's editor could read/write/delete another tenant's
+  // custom block definitions and icon library. release/review are not
+  // granted to non-super-admin roles, but carry the same relation. This Set
+  // is hand-enumerated rather than derived from "has a `tenant` relation",
+  // which is why the boot-time check below
+  // (warnIfTenantRelationMissingFromScoped) warns on any tenant-relation
+  // content type missing here.
   'api::block-type.block-type', 'api::icon.icon', 'api::release.release', 'api::review.review',
-  // Deliberately NOT 'plugin::upload.file' here (media library gap:
-  // search/tag/reuse/crop/caption): confirmed live that NEITHER path this
+  // Deliberately NOT 'plugin::upload.file' here (the media library:
+  // search/tag/reuse/crop/caption): NEITHER path this
   // middleware could otherwise ride on actually reaches it — the upload
   // plugin's own /upload/* routes call strapi.db.query(FILE_MODEL_UID)
   // directly (never strapi.documents(uid), per its dist source), and
@@ -61,7 +68,8 @@ export const SCOPED = new Set([
   // middleware does for everything else, just explicitly.
 ]);
 const READS = new Set(['findMany', 'findFirst', 'findOne', 'count']);
-const GUARDED = new Set(['update', 'delete', 'publish', 'unpublish']);
+// the actions on the entry a call names (its document number): it is the writer's workspace's, or no workspace's. A clone is made of the entry it copies.
+const GUARDED = new Set(['update', 'delete', 'publish', 'unpublish', 'clone']);
 const WRITE_ACTIONS = new Set(['create', 'update', 'delete', 'publish', 'unpublish']);
 
 /**
@@ -79,14 +87,13 @@ async function seedDemoContent(strapi: Core.Strapi) {
 }
 
 /** Boot-time backstop for exactly the bug class SCOPED's own comment above
- * describes (block-type/icon/release/review were all missing a `tenant`
- * relation from this hand-enumerated set until a full-codebase audit,
- * 2026-09-12) — a loud, impossible-to-miss warning in server logs on every
- * boot if it ever happens a fifth time, rather than relying on someone
- * noticing during a security review. Diagnostic only: logs, never throws
+ * describes (a content type with a `tenant` relation that is missing from
+ * this hand-enumerated set) — a loud, impossible-to-miss warning in server
+ * logs on every boot if there is one, rather than relying on someone
+ * noticing it by reading the code. Diagnostic only: logs, never throws
  * or blocks boot, since a content type CAN legitimately carry a `tenant`
  * relation without needing this middleware's scoping (e.g. a type that's
- * already handled by its own purpose-built API, the way media-meta handles
+ * handled by its own purpose-built API, the way media-meta handles
  * uploads) — a human still has to look and decide, this just makes sure
  * they're prompted to. */
 function warnIfTenantRelationMissingFromScoped(strapi: any) {
@@ -150,6 +157,35 @@ export async function isUnplacedAdmin(strapi: any, reqCtx: any): Promise<boolean
   if (!user || !Array.isArray(user.roles)) return false;
   return !(await isSuperAdmin(strapi, user));
 }
+/** A person's own engine session: an admin account (what a session of the admin panel carries, and what Studio's calls with a person's own token
+ * do) that is neither a service account nor a Super Admin. The platform's own record types (utils/platform-types.ts) are held to it below. The
+ * shared account, a Super Admin, a service account, an API token, a visitor and the engine's own work are not such a session. */
+async function isPersonsSession(strapi: any, reqCtx: any): Promise<boolean> {
+  const user = reqCtx?.state?.user;
+  if (!user || !Array.isArray(user.roles) || isServiceAccount(user.email)) return false;
+  return !(await isSuperAdmin(strapi, user));
+}
+
+/** What a person's own session does with a content type of this engine that is outside the scoped set (utils/platform-types.ts): it changes
+ * none of them; it reads the rows of its own workspace of a type that has a workspace and is not withheld, and nothing else; a type that has
+ * no answer there is refused altogether. Strapi's own types (`admin::`, `plugin::`) are held by their own permissions and are not this. The
+ * workspace is the one whose roster lists the account, whatever the request names. */
+async function holdPlatformType(strapi: any, reqCtx: any, context: any): Promise<void> {
+  if (!String(context.uid).startsWith('api::')) return;
+  if (!READ_ACTIONS.has(context.action)) throw new errors.ForbiddenError(PLATFORM_WRITE_REFUSED);
+  const place = await adminTenantFor(strapi, reqCtx.state.user.email);
+  if (!place) throw new errors.ForbiddenError('This account belongs to no workspace.');
+  const own = ownRows(context.uid, place.key);
+  if (!own) throw new errors.ForbiddenError(PLATFORM_READ_REFUSED);
+  const [field] = Object.keys(own);
+  context.params = context.params || {};
+  if (context.action === 'findOne' && context.params.documentId) {
+    const row = await strapi.db.query(context.uid).findOne({ where: { documentId: context.params.documentId }, select: [field] });
+    if (row && row[field] !== place.key) throw new errors.ForbiddenError(PLATFORM_READ_REFUSED);
+  }
+  context.params.filters = context.params.filters ? { $and: [context.params.filters, own] } : own;
+}
+
 /** `signed`: the call is made for someone on webx-control's token (C4 step 8), who is policed as the Strapi role their base role stands
  * for (utils/acting-rules.ts), and as a super admin only if webx-control says they are one. */
 async function stripPolicyFields(strapi: any, user: any, uid: string, data: any, signed: ActingClaims | undefined, tenantKey: string | null) {
@@ -183,6 +219,45 @@ async function effectiveTenant(strapi: any) {
   return null;
 }
 
+/** Who a request acts for and in which workspace: the person a service account acts for (their workspace), else the workspace the account
+ * is listed in, and none for a Super Admin, who acts on every workspace. An admin account that is no Super Admin and that no workspace
+ * lists is refused. With no workspace the rest of the hook applies none (no filter, no stamp, no ownership check), which is how a Super
+ * Admin reads every workspace, and how such an account would too, were it not refused. The hook asks it for every document; the routes
+ * of Strapi's admin panel that list entries below the hook ask it through placeOfRequest. */
+async function placeRequest(strapi: any, reqCtx: any): Promise<{ acting: Acting | null; eff: any }> {
+  const acting = await actingIdentity(strapi, reqCtx);
+  const eff = acting ? acting.tenant : await effectiveTenant(strapi);
+  if (!acting && !eff && (await isUnplacedAdmin(strapi, reqCtx))) {
+    throw new errors.ForbiddenError('This account belongs to no workspace.');
+  }
+  return { acting, eff };
+}
+
+/** The data of a write, without the number of an entry or of a document in it: Strapi numbers a new entry and its document itself, and a
+ * write changes the entry it is made on and no other, so a request chooses neither. */
+function withoutNumbers(data: any): any {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return data || {};
+  const { id: _entry, documentId: _document, ...rest } = data;
+  return rest;
+}
+
+/** Whether the person who writes may link what they choose, in a workspace that does not hold it: a Super Admin (whom webx-control says is
+ * one, when a service account acts for someone), and a request that signed in with a full-access API token. */
+async function mayLinkAnything(strapi: any, reqCtx: any, acting: Acting | null): Promise<boolean> {
+  if (acting?.signed) return acting.signed.superAdmin === true;
+  const adminUser = acting ? acting.user : reqCtx?.state?.user;
+  return signedInWithFullAccessToken(reqCtx) || (Boolean(adminUser) && (await isSuperAdmin(strapi, adminUser)));
+}
+
+/** The workspace the request being served acts in, as the hook above places it for a document (none for a Super Admin who no workspace
+ * lists), and whether it links what it chooses. A request the engine can place in no workspace and that is no Super Admin's is refused,
+ * here as there. */
+export async function placeOfRequest(strapi: any): Promise<{ workspace: { key: string; id?: number; unknown?: boolean } | null; linksAnything: boolean }> {
+  const reqCtx = strapi.requestContext?.get?.();
+  const { acting, eff } = await placeRequest(strapi, reqCtx);
+  return { workspace: eff ?? null, linksAnything: eff ? await mayLinkAnything(strapi, reqCtx, acting) : true };
+}
+
 function requestHeader(reqCtx: any, name: string): string {
   const v = reqCtx?.get ? reqCtx.get(name) : reqCtx?.request?.header?.[name];
   return typeof v === 'string' ? v : '';
@@ -195,8 +270,8 @@ let tenantKeys: { at: number; map: Map<string, { key: string; id: number }> } = 
 export async function tenantByKey(strapi: any, key: string) {
   const now = Date.now();
   if (now - tenantKeys.at > 30_000 || !tenantKeys.map.has(key)) {
-    // every workspace, as the map of who belongs to whom reads them: the first thousand were all this read, so a token that names the
-    // 1001st workspace was refused as naming one the engine does not have (utils/tenants.ts)
+    // every workspace, as the map of who belongs to whom reads them (utils/tenants.ts), so a token that names the 1001st workspace names
+    // one the engine has
     const list = await allTenantRows(strapi, ['id', 'key']);
     tenantKeys = { at: now, map: new Map(list.map((t: any) => [t.key, { key: t.key, id: t.id }])) };
   }
@@ -210,17 +285,17 @@ export async function tenantByKey(strapi: any, key: string) {
  *
  * C4 step 8: X-WebX-Acting carries webx-control's signed 60-second token (utils/webx-token.ts), and the person, their workspace,
  * their base role and their custom role are taken from it: their workspace's people are webx-control's then, not this roster's.
- * The old unsigned headers (X-WebX-Acting-Email, X-WebX-Acting-Tenant) are believed only for a workspace that does not sign in
- * through webx-control (whose people are still the roster's, which they are checked against, as before): in one that does, whoever
+ * The unsigned headers (X-WebX-Acting-Email, X-WebX-Acting-Tenant) are believed only for a workspace that does not sign in
+ * through webx-control (whose people are the roster's, which they are checked against): in one that does, whoever
  * holds a service account's credential could otherwise name anyone. WEBX_LEGACY_ACTING=1 believes them everywhere (a rollback); with
- * WEBX_CONTROL_URL and WEBX_CONTROL_ENGINE_TOKEN unset, step 8 is off and the old headers are all there is.
+ * WEBX_CONTROL_URL and WEBX_CONTROL_ENGINE_TOKEN unset, step 8 is off and the unsigned headers are all there is.
  */
 async function actingIdentity(strapi: any, reqCtx: any): Promise<Acting | null> {
   const token = requestHeader(reqCtx, 'x-webx-acting');
   const email = requestHeader(reqCtx, 'x-webx-acting-email').toLowerCase();
   const tenantKey = requestHeader(reqCtx, 'x-webx-acting-tenant');
   // C4 step 10: a workspace's own service account acts only for someone in that workspace, on webx-control's token: on its own it
-  // may do nothing (a credential that leaks gives nothing), and the old unsigned headers are not for it
+  // may do nothing (a credential that leaks gives nothing), and the unsigned headers are not for it
   const ownWorkspace = workspaceOfServiceAccount(reqCtx?.state?.user?.email);
   if (ownWorkspace && !token) {
     throw new errors.ForbiddenError("A workspace's service account acts only for someone, on webx-control's token (X-WebX-Acting).");
@@ -234,21 +309,22 @@ async function actingIdentity(strapi: any, reqCtx: any): Promise<Acting | null> 
     if (v.ok === false) throw new errors.ForbiddenError(`The acting token is not good: ${(v as { why: string }).why}.`);
     const c = (v as { claims: ActingClaims }).claims;
     if (ownWorkspace && ownWorkspace !== c.tenantKey) throw new errors.ForbiddenError('This service account acts only in its own workspace.');
-    // the old headers, sent beside it for a Strapi from before step 8, have to say the same
+    // the unsigned headers, sent beside it for an engine that does not check tokens, have to say the same
     if ((email && email !== c.email) || (tenantKey && tenantKey !== c.tenantKey)) throw new errors.ForbiddenError('The acting headers do not match the token.');
     const tenant = await tenantByKey(strapi, c.tenantKey);
     if (!tenant) throw new errors.ForbiddenError('The token names a workspace this Strapi does not have.');
-    // their own engine account, if they have one: what "their own" entries are (createdBy), and who is recorded as having written
-    const user = await strapi.db.query('admin::user').findOne({ where: { email: c.email }, populate: ['roles'] });
+    // their own engine account, if they have one: what "their own" entries are (createdBy), and who is recorded as having written. An
+    // address on a token is theirs only where the account that has it is (utils/media-caller.ts, personsOwnAccount)
+    const user = await personsOwnAccount(strapi, c);
     return {
       email: c.email,
       tenant: { ...tenant, customRoleAssignments: c.customRole ? { [c.email]: c.customRole } : {} },
-      user: user && user.isActive !== false ? user : null,
+      user,
       signed: c,
     };
   }
   // C4 step 11: once the engines' own sign-in is retired (WEBX_LEGACY_SIGN_IN=off) every workspace signs in through webx-control,
-  // and the old unsigned headers are believed nowhere (WEBX_LEGACY_ACTING no longer brings them back)
+  // and the unsigned headers are believed nowhere (WEBX_LEGACY_ACTING does not change that)
   if (process.env.WEBX_LEGACY_SIGN_IN === 'off') {
     throw new errors.ForbiddenError("The old acting headers are retired: who is acting is believed only from webx-control's signed token (X-WebX-Acting).");
   }
@@ -295,13 +371,13 @@ async function cleanupOldRecords(strapi: any) {
   } catch (e) { /* noop */ }
 }
 
-// Scheduled-release publishing used to live here (processDueReleases, a
-// setInterval below) — moved to webx-studio/lib/cms/governance.ts (Phase 5)
+// Scheduled-release publishing does not run here (no timer in this process):
+// it lives in webx-studio/lib/cms/governance.ts (processDueReleases, Phase 5)
 // so it can publish through whichever CmsAdapter a release's items actually
 // belong to; this process's own document-service API can only ever reach
-// Strapi content, so a WordPress-backed release item could never publish.
-// Triggered externally now via POST /api/internal/releases/process-due on
-// webx-studio, not by a timer in this process — see that route for why.
+// Strapi content, so a WordPress-backed release item could never publish
+// from here. It is triggered externally via POST
+// /api/internal/releases/process-due on webx-studio — see that route for why.
 
 export default {
   /**
@@ -309,6 +385,9 @@ export default {
    * ครอบคลุมทั้ง public API และหลังบ้าน (content-manager) ของ editor ที่สังกัด tenant
    */
   register({ strapi }: { strapi: Core.Strapi }) {
+    // The routes of Strapi's admin package that carry a policy of the engine (utils/admin-routes.ts): the server reads the list after this
+    holdAdminRoutes((strapi as any).admin);
+
     // Visitors read published content only, whatever they ask for (utils/published-only.ts)
     (strapi.documents as any).use(async (context: any, next: any) => {
       context.params = publishedOnly(context.action, context.params, (strapi as any).requestContext?.get?.());
@@ -323,19 +402,14 @@ export default {
         if (workspaceOfServiceAccount(reqCtx?.state?.user?.email)) {
           throw new errors.ForbiddenError("A workspace's service account reaches only the workspace's content.");
         }
+        // the platform's own records: a person's own session does not change them and reads its own workspace's rows of some
+        if (await isPersonsSession(strapi, reqCtx)) await holdPlatformType(strapi, reqCtx, context);
         return next();
       }
       const action = context.action;
-      const acting = await actingIdentity(strapi, reqCtx);
+      const { acting, eff } = await placeRequest(strapi, reqCtx);
       const adminEmail = acting ? acting.email : reqCtx?.state?.user?.email;
       const adminUser = acting ? acting.user : reqCtx?.state?.user;
-      const eff = acting ? acting.tenant : await effectiveTenant(strapi);
-      // An admin account that is no Super Admin and that no workspace lists is refused. With no workspace the rest of this hook applies
-      // none (no filter, no stamp, no ownership check), which is how a Super Admin reads every workspace, and how such an account would
-      // too: one on the roster of a workspace this engine's map did not reach (it read the first 500 only until 18 Dec 2026), or on none.
-      if (!acting && !eff && (await isUnplacedAdmin(strapi, reqCtx))) {
-        throw new errors.ForbiddenError('This account belongs to no workspace.');
-      }
       context.params = context.params || {};
 
       // Custom-role action gate — deny before anything else runs. Super
@@ -369,18 +443,17 @@ export default {
         }
         // Single-document reads (findOne, by documentId) need an explicit
         // ownership check BEFORE falling through to the generic filter
-        // merge below — found live writing this session's cross-tenant
-        // e2e test (2026-09-12): content-manager's own findOne controller
-        // correctly returns an EMPTY `data` for another tenant's document
-        // once the filter below is merged in (confirmed: never leaks the
-        // real title/body/PII fields), but still answers HTTP 200 instead
-        // of 403/404, and its separate `meta.availableLocales` computation
-        // does NOT go through the same filtered query — it leaks a
-        // document's existence, timestamps, and a handful of schema fields
-        // (confirmed harmless for the PII-bearing types, none of which have
-        // draftAndPublish enabled, but real for any draftAndPublish type).
-        // Throwing here closes both: no meta computation ever runs, and the
-        // caller gets a real 403 instead of a misleadingly-empty 200.
+        // merge below: content-manager's own findOne controller returns an
+        // EMPTY `data` for another tenant's document once the filter below
+        // is merged in (none of the real title/body/PII fields are in it),
+        // but still answers HTTP 200 instead of 403/404, and its separate
+        // `meta.availableLocales` computation does NOT go through the same
+        // filtered query — it exposes a document's existence, timestamps,
+        // and a handful of schema fields (harmless for the PII-bearing
+        // types, none of which have draftAndPublish enabled, but real for
+        // any draftAndPublish type). Throwing here covers both: no meta
+        // computation ever runs, and the caller gets a real 403 instead of
+        // a misleadingly-empty 200.
         if (context.params.documentId && READS.has(action)) {
           const docId = context.params.documentId;
           const existing = await strapi.db.query(context.uid).findOne({ where: { documentId: docId }, populate: { tenant: true } });
@@ -392,9 +465,12 @@ export default {
         if (READS.has(action)) {
           const tf: any = ownOnly ? { $and: [{ tenant: { key: eff.key } }, { createdBy: { id: ownId } }] } : { tenant: { key: eff.key } };
           context.params.filters = context.params.filters ? { $and: [context.params.filters, tf] } : tf;
-        } else if (action === 'create') {
-          context.params.data = { ...(context.params.data || {}), tenant: eff.id };
-        } else if (GUARDED.has(action)) {
+        } else if (action === 'create' || action === 'clone') {
+          // a clone is a new entry in the workspace of the person who makes it, whatever the data they send says about its workspace; and
+          // a new entry, a clone included, is numbered by Strapi, not by the request
+          context.params.data = { ...withoutNumbers(context.params.data), tenant: eff.id };
+        }
+        if (GUARDED.has(action)) {
           // กันไม่ให้แก้/ลบ/เผยแพร่ ข้อมูลของ tenant อื่น
           const docId = context.params.documentId;
           if (docId) {
@@ -404,7 +480,7 @@ export default {
               throw new errors.ForbiddenError('ไม่มีสิทธิ์ดำเนินการกับข้อมูลของหน่วยงานอื่น (cross-tenant)');
             }
           }
-          if (action === 'update') context.params.data = { ...(context.params.data || {}), tenant: eff.id };
+          if (action === 'update') context.params.data = { ...withoutNumbers(context.params.data), tenant: eff.id };
         }
       }
 
@@ -434,13 +510,37 @@ export default {
         }
       }
 
+      // What a write links is read once, in the one form the rules below understand, and that form is what is written (utils/link-values.ts);
+      // then the files an entry links are its workspace's, or the writer's own (utils/media-links.ts), and the entries are its workspace's
+      // (utils/relation-links.ts). Asked after the field policies, which drop what a role may not write, so that only a link that is
+      // going to be made is looked at. A Super Admin, who acts on every workspace, links what they choose, and so does a request that
+      // signed in with a full-access API token. The entry that a new one is not made on has no links of its own to let alone.
+      if (eff && context.params.data && (action === 'create' || action === 'update' || action === 'clone')) {
+        const links = readLinks(strapi, context.uid, context.params.data);
+        context.params.data = links.data;
+        const linksAnything = () => mayLinkAnything(strapi, reqCtx, acting);
+        const onDocument = action === 'create' ? undefined : context.params.documentId;
+        await assertFileLinks(strapi, context.uid, links.files, onDocument, {
+          tenantKey: eff.key,
+          person: Boolean(acting) || (Boolean(adminUser) && Array.isArray(adminUser.roles)),
+          account: adminUser,
+          isSuperAdmin: linksAnything,
+          madeHere: filesMadeHere(reqCtx),
+        });
+        await assertRelationLinks(strapi, context.uid, links.entries, onDocument, {
+          tenantKey: eff.key,
+          holdsWorkspace: (uid: string) => SCOPED.has(uid),
+          isSuperAdmin: linksAnything,
+        });
+      }
+
       const result = await next();
 
       // Audit Log — บันทึกการเขียนของผู้ดูแลหลังบ้าน (รวม super admin)
       // ข้ามการเขียนตรงนี้ถ้าเรียกผ่าน WebX (webx-studio/lib/cms/governance.ts เขียน
       // audit row ของตัวเองแล้ว หลัง action สำเร็จ) — กันไม่ให้บันทึกซ้ำสอง row ต่อ
       // การกระทำเดียว การเขียนตรงจาก Strapi admin panel (ไม่มี header นี้) ยังถูก
-      // บันทึกที่นี่ตามเดิม เป็น backstop ครอบคลุมเส้นทางที่ข้าม WebX
+      // บันทึกที่นี่ เป็น backstop ครอบคลุมเส้นทางที่ข้าม WebX
       // ...แต่ header X-WebX-Governed อย่างเดียวไม่นับ: ใครมี login ของ Strapi ก็ส่งเองได้ แล้วการเขียนของตัวเองจะไม่เหลือ
       // audit เลย — ต้องมี X-Internal-Secret ที่ตรงกับ WEBX_INTERNAL_SECRET มาด้วย (ดู utils/governed-audit.ts)
       const governedByWebx = auditedByWebx(
@@ -468,7 +568,11 @@ export default {
    * links or publishes content belongs here.
    */
   async bootstrap({ strapi }: { strapi: Core.Strapi }) {
+    // the second-factor gate takes no code while it has no key: say so in the log at every start
+    noteMissingKey(strapi.log);
     warnIfTenantRelationMissingFromScoped(strapi);
+    // the admin panel's relation routes read below the hook: held to the caller's workspace (utils/relation-routes.ts, policies/relation-scope.ts)
+    pinRelationReads(strapi, SCOPED);
     try {
       await ensureThaiLocale(strapi);
       try {
@@ -484,6 +588,7 @@ export default {
       await ensurePageBuilderEditorPermissions(strapi);
       await ensureBlockTypeFieldPermissions(strapi);
       await ensureBreakingNewsPermissions(strapi);
+      await removePlatformTypeAccessFromPersonRoles(strapi);
       await ensurePublicPermissions(strapi);
     } catch (err) {
       strapi.log.error('[bootstrap] seed/setup failed: ' + (err as Error).stack);

@@ -348,7 +348,7 @@ async function requestReply(
         if (deps.clock.now() - o.t0 + d.delayMs >= limits.maxWallMs) return { stop: "retry_later" };
         cp.counters.retries++;
         deps.emit({ type: "retry", attempt, delayMs: d.delayMs, reason: d.reason });
-        // Regenerating the same oversized reply times out again (found live); ask for a smaller one.
+        // Regenerating the same oversized reply times out again; ask for a smaller one.
         if (d.reason === "timeout" && !askedShorter) {
           askedShorter = true;
           cp.history.push({ kind: "user", text: TOO_SLOW_NOTE });

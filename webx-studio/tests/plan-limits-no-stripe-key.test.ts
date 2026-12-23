@@ -1,7 +1,7 @@
-// Billing with the plan limits on and no Stripe key: not configured, as it was before WEBX_PLAN_LIMITS existed. billingConfigured()
+// Billing with the plan limits on and no Stripe key: not configured. billingConfigured()
 // (lib/stripe.ts) asks for the key as well as for the switch, and this is the half that tests/plan-limits-switch.test.ts cannot reach:
 // lib/config.ts fixes STRIPE_SECRET_KEY when it first loads, and that file loads it with a key. A file of its own runs in a process of
-// its own, where the key was never set. The environment is "on" (tests/setup/register.mjs).
+// its own, where the key is never set. The environment is "on" (tests/setup/register.mjs).
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -44,7 +44,7 @@ describe("billing with the plan limits on and no Stripe key", () => {
     process.env.WEBX_PLAN_LIMITS = "on";
   });
 
-  it("answers the webhook as before, with the limits on: billing is not configured, the body is not read and nothing is touched", async () => {
+  it("answers the webhook with the limits on: billing is not configured, the body is not read and nothing is touched", async () => {
     process.env.WEBX_PLAN_LIMITS = "on";
     calls = [];
     const req = new lib.NextRequest("http://studio.test/api/webhooks/stripe", { method: "POST", headers: { "stripe-signature": "t=1,v1=00" }, body: "{}" });

@@ -1,10 +1,10 @@
 // The dashboard's routes (src/api/analytics: summary and the monthly report): which workspace they count.
 //
-// They are admin-only (a Bearer admin session), and took the workspace from the request: ?tenant=, X-Tenant or the Host, which the tenant
-// middleware reads for every /api/ request. So an Author of one workspace who named another read its counts of published content,
-// submissions and cookie choices, its top article titles, its polls and votes, its last ten audit rows with its administrators' addresses,
-// its analytics settings, and the keys and names of the workspaces (independent read of the fourth round, 18 Dec 2026, P1). Anyone who is
-// no Super Admin now counts the one workspace the engine places them in, whatever the request names.
+// They are admin-only (a Bearer admin session). Anyone who is no Super Admin counts the one workspace the engine places them in, whatever
+// the request names (?tenant=, X-Tenant or the Host, which the tenant middleware reads for every /api/ request): an Author of one
+// workspace sees its counts of published content, submissions and cookie choices, its top article titles, its polls and votes, its last
+// ten audit rows with its administrators' addresses and its analytics settings, and the list of workspaces that comes with them holds
+// that workspace alone.
 import { test, beforeEach, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import analytics from '../src/api/analytics/controllers/analytics';
@@ -55,7 +55,7 @@ beforeEach(() => { invalidateAdminTenants(); invalidateTenantCache(); });
 
 /** The request as the engine sees it at the controller: the real tenant middleware first decides what the request is for (the workspace it
  * names by ?tenant= or X-Tenant, else the one its Host belongs to, else the default workspace, the lowest number or WEBX_DEFAULT_TENANT,
- * and none at all when no workspace is active) and leaves it in `ctx.state`, which is all the controller used to read. */
+ * and none at all when no workspace is active) and leaves it in `ctx.state`, which is all the controller reads. */
 async function through(f: ReturnType<typeof world>, ctx: any, route: 'summary' | 'report') {
   ctx.path = `/api/analytics/${route}`;
   await tenantMiddleware({}, { strapi: f.strapi })(ctx, async () => {});
@@ -104,7 +104,7 @@ test('a person two workspaces list counts the newest, as everywhere else in the 
   });
 });
 
-test('an account no workspace lists counts nothing, and one taken off the roster in the last half minute is no longer served', async () => {
+test('an account no workspace lists counts nothing, and one taken off the roster in the last half minute is not served', async () => {
   const f = world();
   await asGlobal(f.strapi, async () => {
     const stranger = adminCtx(EDITOR, 'stranger@x.test', naming('acme'));
@@ -280,7 +280,7 @@ test("and counts nothing for another workspace's token, whoever the token is for
   }
 });
 
-test("a token that is not good places nobody: another key's, an expired one, one for another audience, and old headers that say something else", async () => {
+test("a token that is not good places nobody: another key's, an expired one, one for another audience, and unsigned headers that say something else", async () => {
   const good = actingHeaders('acme', 'editor');
   const cases: [string, Record<string, string>][] = [
     ['signed by a key webx-control did not publish', { ...good, 'x-webx-acting': actingToken('acme', 'editor', {}, 'other') }],

@@ -15,14 +15,15 @@
  */
 import { defaultTenant } from '../utils/default-tenant';
 import { allActiveTenants } from '../utils/tenants';
+import { NO_SUCH_WORKSPACE, requestedTenant } from '../utils/tenant-param';
+import { underApi } from '../utils/routed-path';
 
 let cache: { at: number; list: any[] } = { at: 0, list: [] };
 
 /** Called from the tenant content-type's lifecycles (create/update/delete)
  * so a brand-new or just-edited tenant is visible immediately instead of
- * waiting out the 30s window below — see WebX-handoff-2026-09-11.md #1 for
- * the bug this fixes (a fresh signup's first request could resolve against
- * a stale, unrelated tenant's cached row). */
+ * waiting out the 30s window below (otherwise a fresh signup's first
+ * request could resolve against a stale, unrelated tenant's cached row). */
 export function invalidateTenantCache(): void {
   cache = { at: 0, list: [] };
 }
@@ -31,7 +32,7 @@ async function loadTenants(strapi: any): Promise<any[]> {
   const now = Date.now();
   if (now - cache.at < 30000 && cache.list.length) return cache.list;
   try {
-    // every active workspace: with the first 500 only, a site past them was "unknown" (no rows at all, D9)
+    // every active workspace, read to the end: a site past the 500th would otherwise be "unknown" (no rows at all, D9)
     const list = await allActiveTenants(strapi, ['key', 'domains']);
     cache = { at: now, list };
     return list;
@@ -60,11 +61,13 @@ export async function defaultTenantKey(strapi: any): Promise<string> {
 
 export default (_config: any, { strapi }: { strapi: any }) => {
   return async (ctx: any, next: any) => {
-    const path = ctx.path || '';
-    if (!path.startsWith('/api/')) return next();
+    if (!underApi(ctx.path)) return next();
     const host = String(ctx.request.header.host || '').toLowerCase().split(':')[0];
-    const key = String((ctx.query && ctx.query.tenant) || ctx.request.header['x-tenant'] || '').toLowerCase();
-    const { tenant, unknown } = pickTenant(await loadTenants(strapi), key, host);
+    // a workspace is named by one string (utils/tenant-param.ts): a parameter that arrives as an array or an object names a workspace nobody has
+    const asked = requestedTenant(ctx.query, ctx.request.header['x-tenant']);
+    const { tenant, unknown } = asked.malformed
+      ? { tenant: null, unknown: NO_SUCH_WORKSPACE }
+      : pickTenant(await loadTenants(strapi), asked.key, host);
     if (tenant) {
       ctx.state.tenantKey = tenant.key;
       ctx.state.tenantId = tenant.id;

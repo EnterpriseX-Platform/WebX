@@ -1,6 +1,6 @@
 // Field policies hold the people of the workspace they are for, and the platform's hold every workspace (src/utils/field-policy.ts). The
-// hook in src/index.ts strips what they hide or lock from every write, as Studio does first; it used to read one list of every workspace's
-// rows (and the first 500 of it) and hold everyone to all of them, which let one workspace's administrators set what applied to another.
+// hook in src/index.ts strips what they hide or lock from every write, as Studio does first; it reads a list for each workspace, so what
+// one workspace's administrators set applies to that workspace and to no other.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cachedPolicies, controlPoliciesUrl, forbiddenFor, forbiddenFields, policiesFor, readAll, readControlPolicies, type PolicySlot } from '../src/utils/field-policy';
@@ -126,7 +126,7 @@ test('a read that fails keeps the last list and says so; at the very start none 
 });
 
 test("a webx-control that refuses a workspace's key is said, not taken for a workspace with no policy", async () => {
-  // what webx-control answered until it was fixed: 400 for a key outside 2 to 32 characters of a-z, 0-9 and -
+  // stands for a webx-control that answers 400 for a key outside 2 to 32 characters of a-z, 0-9 and -
   const strict = async (url: string, init: any) => {
     const key = decodeURIComponent(url.split('tenant=')[1] ?? '');
     return key && !/^[a-z0-9-]{2,32}$/.test(key) ? answer(400)() : answer(200, { data: [{ role: 'Editor' }] })();

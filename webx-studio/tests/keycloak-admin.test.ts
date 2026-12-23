@@ -1,6 +1,6 @@
 // The Keycloak user list SSO deprovisioning acts on (lib/keycloakAdmin.ts). Whoever is missing from it is deactivated, so
 // it is either the whole list or an error, never "what we got": an empty answer, a failed request and a realm bigger
-// than one page used to deactivate people who were still enabled.
+// than one page must not deactivate people who are still enabled.
 import { describe, it, before, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 
@@ -13,7 +13,7 @@ function realmOf(n: number): User[] {
 
 // A realm that is not one plain segment is never looked up. The realm is read out of a workspace's own issuer address, which its
 // administrator writes, and goes into the admin API's address as one segment, on the master realm's admin token. "." and ".." come
-// through encodeURIComponent as they are and fetch folds them into the path around them, so the request went to somewhere else on
+// through encodeURIComponent as they are and fetch folds them into the path around them, so the request would go to somewhere else on
 // Keycloak than the realm's user list.
 describe("a realm that is not one plain segment", () => {
   let list: (token: string, realm: string) => Promise<Set<string>>;
@@ -65,7 +65,7 @@ describe("a realm that is not one plain segment", () => {
     });
   });
 
-  it("still asks about an ordinary realm, at the same address as before", async () => {
+  it("asks about an ordinary realm, at its own address in the admin API", async () => {
     for (const [realm, segment] of [["acme", "acme"], ["acme.v2", "acme.v2"], ["tenant realm", "tenant%20realm"], ["Acme_Corp-1", "Acme_Corp-1"], ["a'b", "a'b"]]) {
       asked = [];
       assert.deepEqual([...(await list("tok", realm))], ["ada@acme.test"]);
@@ -73,7 +73,7 @@ describe("a realm that is not one plain segment", () => {
     }
   });
 
-  it("realmFromIssuerUrl reads an ordinary realm out of an issuer address, as before", () => {
+  it("realmFromIssuerUrl reads an ordinary realm out of an issuer address", () => {
     assert.equal(realmFrom("https://sso.acme.test/realms/acme"), "acme");
     assert.equal(realmFrom("https://sso.acme.test/realms/acme/"), "acme");
     assert.equal(realmFrom("https://sso.acme.test/auth/realms/acme/protocol/openid-connect"), "acme");

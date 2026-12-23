@@ -1,7 +1,7 @@
 # Sign-on rules: "Require single sign-on" and "Create accounts at first sign-in"
 
 Status: built, and off. Both switches start off, and nothing is switched on for any workspace by building them. A workspace
-that never touches them signs people in exactly as it did. One thing is not a switch and does change for every workspace: who may
+that never touches them signs people in as it does without these rules. One thing is not a switch and does change for every workspace: who may
 add people, remove people, change the provider and change a custom role (section 3, item 9; section 7 says what that means for a
 workspace that exists).
 
@@ -9,7 +9,7 @@ Two settings a workspace's administrator can choose, beside the workspace's sing
 
 | Switch | On | Off |
 |---|---|---|
-| **Require single sign-on** (`requireSso`) | The workspace's people cannot sign in with a password; single sign-on keeps working. | Passwords work, as they always did. This is the default. |
+| **Require single sign-on** (`requireSso`) | The workspace's people cannot sign in with a password; single sign-on keeps working. | Passwords work. This is the default. |
 | **Create accounts at first sign-in** (`autoCreate`) | Someone the provider vouches for and the workspace does not know yet is made a member, with the lowest role (Strapi's Author). | That person is turned away. |
 
 They apply to a workspace on the Strapi engine that signs in through Studio's own single sign-on. A workspace that signs in
@@ -24,8 +24,8 @@ optional true or false. One place for how a workspace signs in, and no second so
   only way to change the two settings is the rules API of section 6, which checks who is asking.
 - `sso` is a JSON field: the two switches need no schema change, no migration of live data and no new secret store. (The one
   thing the rules add to the engine's content model is the proof that the provider works, kept per person: section 3, item 1.)
-- Absent means "nothing chosen", which behaves as before (section 4): a workspace whose record has never been written to is
-  unchanged.
+- Absent means "nothing chosen" (section 4): a workspace whose record has never been written to signs people in as it does
+  without these rules.
 
 The rules themselves (what each setting means, who may change it, what a sign-in does) are in `lib/cms/signOnRules.ts`. It reads
 no database and calls no engine, so the code that enforces them and the tests ask the same functions.
@@ -43,10 +43,10 @@ does not apply then (way out 1, section 5).
 - **The second step of a password sign-in** (the code from an authenticator app) is refused the same way, and the half-made sign-in
   is dropped (`app/api/auth/mfa/verify-login/route.ts`). A sign-in begun before the requirement was turned on does not finish.
 - **A session a password opened is not renewed** (`app/api/auth/refresh/route.ts`): it ends with the access token it has, within
-  about half an hour of the requirement being turned on. A session single sign-on opened is renewed as before. The two are told apart
+  about half an hour of the requirement being turned on. A session single sign-on opened is renewed. The two are told apart
   by the account: single sign-on's accounts have a password nobody knows (the machine's), so an account with a single sign-on
   credential row that names it can only have been opened by the provider. (A row left from an account that was deleted in the
-  engine's own admin and made again with a password names another account, and does not count.) When that cannot be decided the session is renewed as before: the
+  engine's own admin and made again with a password names another account, and does not count.) When that cannot be decided the session is renewed: the
   engine does not say who the session is, the records of single sign-on cannot be read, or the whole question takes more than four
   seconds. The question is asked only where some workspace requires single sign-on: on an install where none does, a renewal is
   what it was, with no extra question to the engine about the session (the workspace list it looks at is the one every request
@@ -80,10 +80,9 @@ does not apply then (way out 1, section 5).
    (a workspace that moved to another provider), and a person in two workspaces has a proof for each: one is made by signing in
    through that workspace's provider and says nothing about another's. A sign-in that began before the provider was changed
    records the settings it used, not the new ones. The time is written again at most once an hour (a sign-in within the hour of
-   one that said the same writes nothing). For a workspace whose people use single sign-on today the proof is written by their first
-   sign-in after this ships; nothing is written before then, nothing is migrated, and the workspace's own record is not written
+   one that said the same writes nothing). The proof is written by the person's own sign-in; nothing is migrated, and the workspace's own record is not written
    to at sign-in.
-   The one new field (`provedWith`, optional, private, JSON) is on the record the engine keeps per person. **Deploy the engine's
+   The field `provedWith` (optional, private, JSON) is on the record the engine keeps per person. **Deploy the engine's
    content model before Studio**: an engine without the field may refuse or ignore the write (Studio swallows that, so nobody is
    refused a sign-in for it), and until it has the field nobody can turn the requirement on. A record that names another engine
    account than the person's own (theirs was deleted in the engine's own admin and made again) is not theirs: it proves nothing,
@@ -122,11 +121,11 @@ does not apply then (way out 1, section 5).
    workspace**, whether or not it chose either switch (403 otherwise: "Only a workspace administrator can add people.", "...
    remove people.", "... change the provider.", "... change roles."). An administrator is who may change the rules (section 6): a member with Strapi's Editor role or above
    and no custom role, or an operator (the engine's Super Admin). A person made on the spot with the lowest role (an Author), or
-   given a custom role, is not one. Without this the lowest role would be only a name: Studio used to leave these to any
-   member of a workspace that had chosen neither switch (section 7 says what the change means for a workspace that exists). A
+   given a custom role, is not one. Without this the lowest role would be only a name (section 7 says what it means for a member
+   who is not an administrator). A
    custom role is for them too because it is what says who counts as an administrator (a member who holds one is not): reading the
    roles stays for every member.
-   Where webx-control keeps a workspace's people, the same is asked of the signed-in session there as before (an administrator
+   Where webx-control keeps a workspace's people, the same is asked of the signed-in session there (an administrator
    without a custom role, or a super admin), and the provider is an operator's. The Users screen shows Add and Remove (and a
    person's role, where webx-control keeps them), the Roles screen its New, Edit and Delete buttons (a role can still be opened to
    read it), and the single sign-on screen its Save button, only to those who may use them:
@@ -146,12 +145,12 @@ does not apply then (way out 1, section 5).
 
 ## 4. Create accounts at first sign-in: what happens
 
-Single sign-on has always made an account for anyone the provider vouched for, as an Editor, and put them on the workspace's
-roster. A workspace that never chose keeps exactly that, so the switch has three states:
+Single sign-on makes an account for anyone the provider vouches for, as an Editor, and puts them on the workspace's
+roster. A workspace that never chose gets exactly that, so the switch has three states:
 
 | State | Someone the provider vouches for, new to the workspace |
 |---|---|
-| Never chosen (the screen shows it as on, and says it is the old way) | Made an **Editor**, put on the roster. As it always was. |
+| Never chosen (the screen shows it as on, and says nothing has been chosen yet) | Made an **Editor**, put on the roster. |
 | On | Made with the **lowest role, Strapi's Author**, put on the roster. |
 | Off | **Turned away** ("There is no account for you in this workspace. Ask one of its administrators to add you."). No account, no credential row and no roster entry is made. Someone another workspace's sign-in made is not this workspace's member either. |
 
@@ -237,6 +236,45 @@ and where they are placed (a person no roster lists, or a session another worksp
 is sent on), and for the routes that decide by a workspace it names the person's own, whatever `?tenant=` the request brings or
 leaves out, unless they are an operator.
 
+Those routes are under `/api/`, which the engine's second-factor gate (`MFA_ENABLED`, on by default) leaves open, and they ask the engine's
+own `/admin/users/me` whose token the request carries, a call to a path the gate does guard. So with the gate on they ask the request for what
+the gate asks of the admin panel: the internal secret (`STRAPI_INTERNAL_SECRET`), which only Studio's server sends, or the gate's cookie of a
+person who has passed it. At the engine's own door, a request with a token alone, or with a cookie that is forged, foreign or has run out, or a
+secret that is not the engine's, is refused (403) before the route reads anything, and the call to `/admin/users/me` carries exactly what the
+request brought, the secret as it was sent or that one cookie and nothing else; the engine never puts the secret it holds into a call for a
+request that did not bring it. The gate is as strong as the code it asks for (`MFA_SECRET`), which a deployment sets to its own: left empty, or set to the sample key that TOTP
+documentation publishes (`JBSWY3DPEHPK3PXP`, in any spelling), the gate has no key, takes no code, and says so in the engine's log. Studio's
+server sends the secret on the four routes its proxy passes on (`api/analytics/summary`, `api/analytics/report`, `api/console/context` and
+`api/console/branding`), on the plan's count of a workspace's items and on the media library's calls, and on no other path of the proxy. With the
+gate off they ask for the token alone.
+
+A request names its workspace as one string: `?tenant=acme`, or the header `X-Tenant`. One that names it in any other form (a list, an
+object) is for a workspace nobody has, the same as a key nobody has. A request Studio makes for a person signed in through webx-control,
+with the acting headers, is for that person's workspace and no other: the engine holds it there whatever `?tenant=`, `X-Tenant` or the Host
+say, refuses one that names another, and lists that workspace only (the dashboard's workspaces, the console's context and accounts). The
+engine checks the token against the keys `webx-control` publishes (the two variables of `DEPLOY.md`, C4 step 8) and refuses a request whose
+token it cannot check or does not accept. The query Studio's proxy passes on for the routes that are for a person's own workspace is built
+from that workspace and the few parameters the route takes, and a request with more than 50 parameters is refused; the proxy has no route
+for uploading, since a file goes up through the media library, which says whose it is: the engine places the file, as it makes it, in the
+workspace of the person it is uploaded for, whom webx-control's signed token names, and refuses an upload that names a person on a token it
+cannot check (nothing is made). The routes of Strapi's own media library (the upload plugin) that read, change or remove a file or a folder
+that is already there are for Super Admins, and Studio does not use them. A file is
+linked to an entry in the entry, never when it is uploaded (an upload that names an entry, with `ref`, `refId` or `field`, is refused), and
+a media field of a write names the files the entry's workspace holds, or the ones the person writing uploaded themselves that no workspace
+has claimed yet, or, for a visitor's form, the file that same request made: a write that names any other file is refused as a whole, with
+the same answer for a file another workspace holds, one someone else uploaded and a number that is no file, and a Super Admin, or a
+request made with a full-access API token, links what they choose. A link an entry has already stays as it is when the entry is saved
+again. A relation is held the same way: a write links the entries its workspace holds and those of a type no workspace holds, and the
+relation picker of Strapi's admin panel offers those and no others, a relation to a workspace offering its own (a Super Admin is offered,
+and links, whatever they choose); the i18n plugin's two reads of an entry (the fields it has in common between its languages, and what a
+fill from another language takes) find an entry of the person's own workspace only, as the picker does. A link is written as a number (or, for an entry, the number of its document), alone, in a list, in `set`
+or in `connect`, with a position where the relation has one, and in no other form: a number written another way, a record keyed by
+position, a component or a dynamic zone's item that does not say what it is, and any `__pivot` or `__type` are refused as a whole. One
+write names at most a thousand files and a thousand entries. A write does not choose the number of the entry or the document it is made
+on: the engine numbers a new entry and a clone, an update changes the entry it is addressed to, and an `id` or a `documentId` in the data
+of the write is not used. A write does not name who made an entry either: the engine records that, and a key that is the name of the column
+that holds it (`created_by_id`, `updated_by_id`) is refused.
+
 Add asks its questions in one order whoever the address belongs to: who may add, the requirement, the seats, a password and the role
 the request brings, and then the address, the roster question and the engine's accounts together, so that an address a roster lists
 and an account no roster lists meet the same answer at every step. An address whose engine account is an operator's or the
@@ -258,9 +296,9 @@ takes turns per workspace: each writes the roster as it is then and reads it bac
 same moment (an organisation's first morning with single sign-on), or an administrator adding or removing someone meanwhile, do
 not drop one another.
 
-The old behaviour is kept for a workspace that never chose because "off means turned away, as today" is true only for a
-workspace that signs in through webx-control (its `allow_jit` is off by default); the Studio's own single sign-on has always
-made accounts. Making the default "off" for workspaces that never chose would be a change of behaviour for every workspace with
+A workspace that never chose gets the Editor rule because "off means turned away" is true only for a
+workspace that signs in through webx-control (its `allow_jit` is off by default); the Studio's own single sign-on makes
+accounts. Making the default "off" for workspaces that never chose would be a change of behaviour for every workspace with
 single sign-on, and is left for a decision.
 
 ## 5. Ways out
@@ -309,8 +347,7 @@ Every change writes one row to the Audit log: `sso_require_enable`, `sso_require
 
 - **People with a password only cannot move to single sign-on.** An account made with a password (from before single sign-on, or
   added before the requirement was turned on) cannot be taken over by the provider's sign-in: it would make a second engine
-  account for the same e-mail address, and the engine refuses it. This is how single sign-on has always been, and it is not
-  changed here. With the requirement on those people are refused at the password and cannot get in through the provider either,
+  account for the same e-mail address, and the engine refuses it. With the requirement on those people are refused at the password and cannot get in through the provider either,
   until it is turned off or their old account is replaced. The screen counts them (`peopleWithoutSso`) and says so before the requirement is turned on. The person who
   turns it on is never one of them. Letting the provider take over an existing account is a separate decision.
 - **The count of people with a password only** (`peopleWithoutSso`) asks the engine about each person on the roster, eight at a
@@ -345,7 +382,7 @@ Every change writes one row to the Audit log: `sso_require_enable`, `sso_require
   can take the last administrator out of those who count, and two removals in the same instant each see the other person still
   there. Either leaves the operator's way out (section 5) as the way back.
 - **A person on the rosters of two workspaces with different providers** has one engine account, which the deprovisioning job
-  switches on or off by each workspace's provider in turn, as it always did. The last-administrator check goes by the account as it
+  switches on or off by each workspace's provider in turn. The last-administrator check goes by the account as it
   is when it asks.
 - **When the records cannot be read the card may say "sign in first"**, because it asks without raising an error (it is a view);
   turning the requirement on in the same state says that the records cannot be read just now.
@@ -357,31 +394,27 @@ Every change writes one row to the Audit log: `sso_require_enable`, `sso_require
   instance. The provider's own save re-reads the record, as above.
 - **The last-administrator count follows the engine's accounts as they are**: an account the deprovisioning job has not yet
   switched off, though the provider no longer lists the person, still counts until the job runs.
-- **A lookup of an account by address** reads the engine's first twenty matches for the address, as it always did; an address
+- **A lookup of an account by address** reads the engine's first twenty matches for the address; an address
   that is part of twenty or more others would not be found, and is then answered as the engine answers it (400), not as the
   sentences above.
 - **Records left behind**: a single sign-on record whose account was deleted in the engine's own admin counts for nothing (the
   account has to exist, and the record has to name it), but stays until someone removes it; the multi-factor enrolment of a
   deleted account stays too. The re-making of a machine password goes by the account number the record names, without asking the
   engine whose that account is.
-- **Who may add and remove people, change the provider and change a custom role changed for every workspace** (section 3, item 9). A workspace that
-  had chosen neither switch used to leave these to any member, an Author included. Now only its administrators and an
-  operator can, from the first request after Studio is updated: nothing is migrated and there is no setting to turn on. What an
-  existing workspace notices: a member who is not an administrator (an Author, or anyone with a custom role) and who added or
-  removed people, set the provider or changed a role for the others is told "Only a workspace administrator can ...", and the
-  screens no longer offer them the buttons; an administrator or an operator does it instead. A workspace with no administrator at all (everyone an
-  Author) needs an operator to add one. What is already in place does not change: the people, the provider and the roles stay as
-  they were.
+- **Who may add and remove people, change the provider and change a custom role is the same in every workspace** (section 3, item 9). Only a
+  workspace's administrators and an operator can: there is no setting to turn on and nothing is migrated. A member who is not an
+  administrator (an Author, or anyone with a custom role) who adds or removes people, sets the provider or changes a role for the
+  others is told "Only a workspace administrator can ...", and the screens do not offer them the buttons; an administrator or an
+  operator does it instead. A workspace with no administrator at all (everyone an Author) needs an operator to add one.
 - **A provider makes people who are new, and does not join one who already exists** (section 4). A workspace with single sign-on
   refuses, until it lists them, a person who already has a single sign-on account or whose address another workspace lists,
-  whatever it chose, from the first request after Studio is updated: nothing is migrated and there is no setting to turn on. What
-  an existing workspace notices: a person who signs in to its provider for the first time and already has an account (made by
-  another workspace's sign-in, or by an earlier sign-in of its own that stopped before the roster was written) is told "There is no
-  account for you in this workspace", and an operator lists them there. What is already in place does not change: everyone on a
-  roster signs in as before (a person two workspaces list, through the provider of the workspace they land in: section 4), and so does everyone who is new to the engine and to every roster.
-  Public sign-up and Add refuse an address another workspace lists too, from the same request on: that person's account is made by
-  the workspace that lists them. So does a role change in a workspace webx-control keeps, for a person webx-control made on the
-  spot whom Strapi does not list.
+  whatever it chose: there is no setting to turn on and nothing is migrated. A person who signs in to its provider for the first
+  time and already has an account (made by another workspace's sign-in, or by an earlier sign-in of its own that stopped before
+  the roster was written) is told "There is no account for you in this workspace", and an operator lists them there. Everyone on a
+  roster signs in (a person two workspaces list, through the provider of the workspace they land in: section 4), and so does
+  everyone who is new to the engine and to every roster. Public sign-up and Add refuse an address another workspace lists too: that
+  person's account is made by the workspace that lists them. So does a role change in a workspace webx-control keeps, for a person
+  webx-control made on the spot whom Strapi does not list.
 - **What is not closed** by the questions above. None of it is a way to sign in as somebody else.
   - Each of them reads the workspace list afresh (public sign-up, the first sign-in of someone new, an Add of an address this
     workspace does not list). Public sign-up is limited to ten in ten minutes per address, and so are the sign-ins the provider's
@@ -424,20 +457,32 @@ Every change writes one row to the Audit log: `sso_require_enable`, `sso_require
     time.
   - A Studio that goes out before the engine is updated refuses, for a person whose workspace stands past the first five hundred, what
     it cannot confirm with the engine (403, or 503 when the engine cannot be asked); that is Studio's only. An engine that has not
-    been updated reads five hundred workspaces for its own admin panel and its console API as before, so an account that is not a
+    been updated reads five hundred workspaces for its own admin panel and its console API, so an account that is not a
     Super Admin's, whose workspace is past them, reads unscoped there until the engine is updated: update the engine first. Nor does
     such an engine apply to its console API and its dashboard what section 4 says of them (the workspace an account acts in, who
     changes the branding): Studio's engine proxy applies it to what goes through it, and the engine to what reaches it any other way,
-    so both are needed, the engine first. A Studio that goes out first opens nothing that was shut; what the engine decides itself, it
-    decides as before.
+    so both are needed, the engine first. A Studio that goes out first opens nothing that was shut.
   - **Deploy every engine replica first, then Studio.** While the two versions serve together (a rolling update, or more than one
-    engine or Studio): an engine replica that has not been updated decides for what reaches it directly as before, so the narrowing
+    engine or Studio): an engine replica that has not been updated decides for what reaches it directly by the rules of its own version, so the narrowing
     of the dashboard and the console to the person's own workspace, and the rule on who changes the branding and the roster, hold on
-    the updated replicas only; a Studio that has not been updated behaves as it did, and what an updated engine decides for itself
+    the updated replicas only; a Studio that has not been updated behaves by the rules of its own version, and what an updated engine decides for itself
     holds whichever Studio is in front of it; and where Studio asks the engine where it places a person (past the five hundredth
     workspace, or where webx-control keeps the workspaces' records), an updated and an old replica can answer differently, so some
     people are refused (403) now and then until the last replica is updated. A person is never let through on that: the refusal is
     what a difference between the two does.
+  - **A Studio that goes out before its engine** (or an engine rolled back under an updated Studio) fails every upload made for a person
+    signed in through webx-control: Studio claims the file straight after it is made, and an engine that is not updated refuses the claim.
+    Update the engine first.
+  - **The platform's own record types** (the workspaces' records, field policies, custom roles, the audit log, page templates and
+    versions, the search index, the agent's threads, jobs and schedules, second-factor enrolments, single sign-on credentials, the
+    payment provider's ledger and the A/B counters) are held apart from a person's own panel session by the engine
+    (`strapi-cms/src/utils/platform-types.ts`), and Studio reads and writes the ones it keeps on its shared account. This is the opposite
+    order to the two items above, so roll the engine and Studio out together: an engine updated in front of a Studio that is not
+    answers 403 to the owner's read of a page's A/B counters, and the AI search index then writes and finds nothing, until Studio
+    follows; a Studio updated in front of an engine that is not behaves as it did. The engine takes those types off Strapi's Editor
+    and Author roles at every start, and **a role made by hand in the engine's panel keeps what it was given: take the platform's
+    types off the roles you made**, or the panel's home-page list of recently updated entries answers 403 for a role that still holds a
+    read on one the engine withholds.
   - The binding of a provider's session to its workspace is Studio's: the engine's own admin panel honours the engine's session as
     ever. A Studio with no `STRAPI_INTERNAL_SECRET` seals under a key its process made up, so a restart (or a second instance) ends
     the sessions it sealed; every install has the secret.
@@ -445,16 +490,22 @@ Every change writes one row to the Audit log: `sso_require_enable`, `sso_require
     two of them (that the caller is one of the workspace's administrators, and Add's refusals of an address another workspace
     lists, one the engine already has an account for and a service account's), not the seats, the requirement or the last administrator: an installation that
     reaches the engine from browsers has nothing of Studio's in front of that door. The engine is meant to be on a private network.
+- **The engine's second-factor page counts tries by the client's address.** The page at `/api/mfa`, the gate of the engine's own admin
+  panel, takes ten tries in ten minutes from one address, and nothing the request says about itself changes that count: not an
+  e-mail it names, and not a service account's address. The address is the one the engine sees for the request: the address the
+  connection came from, unless the engine's proxy setting makes it read the client's address from a proxy's `X-Forwarded-For`.
+  **Behind a reverse proxy every client has the proxy's address unless the proxy passes the client's address on and the engine is set
+  to read it; clients that share an address share one budget of ten tries in ten minutes.**
 - **The rules' audit rows are best effort**, like every audit row in Studio: a failure to write one is swallowed, so a change can
   stand without its row if the engine fails at that moment.
 - **The provider's e-mail address is taken as it comes.** Studio's own single sign-on does not check that the provider marks the
   address verified (the webx-control sign-in does); a provider that lets people claim an address would let them sign in as
-  whoever has it on the roster. As before; adding the check is a change of behaviour for every workspace.
-- **People single sign-on makes are not counted against the plan's seats**, as before.
+  whoever has it on the roster. Adding the check is a change of behaviour for every workspace.
+- **People single sign-on makes are not counted against the plan's seats.**
 - **The refusal of a password names the workspace** (`tenant` in the answer, so the sign-in page can offer that workspace's single
   sign-on), to anyone who asks with an address that is on its roster, whatever they type as the password. It shows that the address
   is a member of that workspace, as the refusal for a workspace that signs in through webx-control already does.
-- **Single sign-on is for the Strapi engine only**, as before.
+- **Single sign-on is for the Strapi engine only.**
 - **The rules API is not gated by plan.** The screen offers the switches where its edition has them; who may use them by plan is
   a separate decision.
 - **The sign-in page's Thai** is where that page is translated; Studio's own page shows the English message as it shows all its

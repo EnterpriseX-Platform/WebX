@@ -6,7 +6,7 @@
    วิธีใช้: <link rel="stylesheet" href="/assets/design-system.css"> แล้วใช้ var(--...)
    ============================================================================ */
 
-/* fonts โหลดผ่าน <link preconnect>+stylesheet ใน <head> (perf: เลิก @import) */
+/* fonts โหลดผ่าน <link preconnect>+stylesheet ใน <head> (perf: ไม่ใช้ @import) */
 /* production: ควร self-host ฟอนต์ + preload เพื่อคะแนน Lighthouse */
 
 /* ============================ TOKENS: LIGHT ============================ */

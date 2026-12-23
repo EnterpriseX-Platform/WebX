@@ -4,7 +4,7 @@ import { handle } from "@/lib/cms/route-helpers";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-// Media library gap (search/tag/reuse/crop/caption) — edit caption/
+// Media library (search/tag/reuse/crop/caption) — edit caption/
 // alt/tags or delete one asset, both engines via governed.media.*.
 export async function PUT(req: NextRequest, { params }: Ctx) {
   const { id } = await params;

@@ -1,13 +1,10 @@
-// Field policies (api::field-policy.field-policy: which fields of a content type are hidden or locked for a role) were one list for every
-// workspace. The type had no workspace on it, Studio wrote it on the scheduler's credential, and it checked only that the caller was an
-// administrator, which on a workspace's roster is everyone without a custom role: so any member of any workspace, an Author included,
-// could create, change and delete the policies that every other workspace's people were held to (found in the AI translate check,
-// 15 Dec 2026). A policy now names its workspace (`tenantKey`): a workspace's people read its rows, which hold its people only, and its
-// administrators (an Editor or above with no custom role: the one definition, assertAdministrator) change them; a row that names none is
-// the platform's, which holds every workspace, which every member reads, and which only an operator changes. An engine from before the
-// key is held to the same: nothing is widened. Called here as members of two made-up workspaces, in this process, against an engine faked by tables of rows
-// (tests/helpers/fake-engine.ts) and, for the second half, against a control plane that holds the rows instead; nothing here reaches a
-// network or a key.
+// Field policies (api::field-policy.field-policy: which fields of a content type are hidden or locked for a role) are kept by workspace.
+// A policy names its workspace (`tenantKey`): a workspace's people read its rows, which hold its people only, and its administrators (an
+// Editor or above with no custom role: the one definition, assertAdministrator) change them; a row that names none is the platform's,
+// which holds every workspace, which every member reads, and which only an operator changes. An engine that does not have the key is
+// held to the same: nothing is widened. Called here as members of two made-up workspaces, in this process, against an engine faked by
+// tables of rows (tests/helpers/fake-engine.ts) and, for the second half, against a control plane that holds the rows instead; nothing
+// here reaches a network or a key.
 import { describe, it, before, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -41,7 +38,7 @@ const CONTENT_TYPES = {
   }],
 };
 
-/** Three policies: acme's, globex's, and one of the platform's (made before policies had a workspace, so with no key), each for one role. */
+/** Three policies: acme's, globex's, and one of the platform's (it names no workspace, so it has no key), each for one role. */
 const seed = () => [
   { documentId: "fp-acme-editor", role: "Editor", contentType: ARTICLE, hidden: ["seo"], readonly: [], tenantKey: "acme" },
   { documentId: "fp-globex-editor", role: "Editor", contentType: ARTICLE, hidden: [], readonly: ["title"], tenantKey: "globex" },
@@ -73,7 +70,7 @@ async function saves(who: string): Promise<boolean> {
   const before = snapshot();
   const r = await api.post(who, FP, { role: "Author", contentType: ARTICLE, hidden: ["offered"] });
   world.tables[FP] = before;
-  governance().invalidateFieldPolicyCache?.(); // an older Studio has no such cache to clear
+  governance().invalidateFieldPolicyCache?.(); // clears the cached policy rows
   return r.status === 200;
 }
 
@@ -177,7 +174,7 @@ describe("a workspace's administrators write their own policies and no one else'
     assert.equal(world.tables[FP].find((r) => r.hidden?.[0] === "q")?.tenantKey, "globex");
   });
 
-  it("an account on no roster writes none, and someone acting under a custom role may not, as before", async () => {
+  it("an account on no roster writes none, and someone acting under a custom role may not", async () => {
     const before = snapshot();
     assert.equal((await api.post("dan", FP, { role: "Editor", contentType: ARTICLE, hidden: ["z"] })).status, 403);
     assert.equal((await api.put("dan", FP, "fp-acme-editor", { hidden: ["z"] })).status, 403);
@@ -194,10 +191,10 @@ describe("a workspace's administrators write their own policies and no one else'
   });
 
   it("an Author writes none: not a new row, not a change or a removal of the workspace's own, not the lock on their own role", async () => {
-    // acme holds its Author role with a row of its own, and abe is an Author of acme: until 15 Dec 2026 she was an administrator of the
-    // workspace as far as this type went, and could have lifted it
+    // acme holds its Author role with a row of its own, and abe is an Author of acme: she is no administrator of the workspace as far as
+    // this type goes, and cannot lift it
     world.tables[FP].push({ documentId: "fp-acme-author", role: "Author", contentType: ARTICLE, hidden: [], readonly: ["title"], tenantKey: "acme" });
-    governance().invalidateFieldPolicyCache?.(); // an older Studio has no such cache to clear
+    governance().invalidateFieldPolicyCache?.(); // clears the cached policy rows
     assert.deepEqual(kept(await made("abe", FIELDS)), ["internal", "seo"], "the locks on her role hold her: `slug` by the platform's row, `title` by acme's");
     const before = snapshot();
     // the same sentence for every row, hers or not: who writes is asked before whose the row is
@@ -268,13 +265,13 @@ describe("what no list a caller can ask for reaches: a row that is not theirs to
   });
 });
 
-describe("an engine that does not have the workspace on a policy yet (Studio went out before it): nothing is widened, nothing is lost", () => {
-  /** An engine from before `tenantKey`: it kept no key on any row, so every row it holds is the platform's, and it takes the key off a
-   * row it is sent (or, in the other model, refuses it). */
+describe("an engine that does not have the workspace on a policy: nothing is widened, nothing is lost", () => {
+  /** An engine without `tenantKey` on the type: it keeps no key on any row, so every row it holds is the platform's, and it takes the key
+   * off a row it is sent (or, in the other model, refuses it). */
   const oldEngine = (how: "drop" | "reject") => {
     world.lacks = { uid: FP, key: "tenantKey", how };
     world.tables[FP] = world.tables[FP].map(({ tenantKey: _key, ...rest }) => rest);
-    governance().invalidateFieldPolicyCache?.(); // an older Studio has no such cache to clear
+    governance().invalidateFieldPolicyCache?.(); // clears the cached policy rows
   };
 
   it("what a workspace's administrator makes is taken away again, and they are told to update the engine first", async () => {
@@ -291,7 +288,7 @@ describe("an engine that does not have the workspace on a policy yet (Studio wen
     assert.deepEqual(world.tables[FP], before);
   });
 
-  it("the same for an operator who names a workspace; the platform's own row, which names none, is made as ever", async () => {
+  it("the same for an operator who names a workspace; the platform's own row, which names none, is made", async () => {
     oldEngine("drop");
     const before = snapshot();
     const named = await api.post("root", FP, { role: "Author", contentType: ARTICLE, hidden: ["g"], tenantKey: "globex" });
@@ -321,7 +318,7 @@ describe("an engine that does not have the workspace on a policy yet (Studio wen
 
   it("every row it holds is the platform's: it holds every workspace's people, and no workspace's administrator changes one", async () => {
     oldEngine("drop");
-    // acme's Editor row hid `seo` and globex's locked `title`: both, as before the key, hold both workspaces' Editors
+    // acme's Editor row hides `seo` and globex's locks `title`: with no key on any row, both hold both workspaces' Editors
     assert.deepEqual(kept(await made("ann", FIELDS)), ["internal", "slug"]);
     assert.deepEqual(kept(await made("nan", FIELDS)), ["internal", "slug"]);
     const before = snapshot();
@@ -344,7 +341,7 @@ describe("a policy holds the people of the workspace it is for, and the platform
     // abe is an Author of acme: the platform's Author policy locks `slug`, and acme's Editor policy is not hers
     assert.deepEqual(kept(await made("abe", FIELDS)), ["internal", "seo", "title"]);
     world.tables[FP].push({ documentId: "fp-platform-editor", role: "Editor", contentType: ARTICLE, hidden: ["internal"], readonly: [] });
-    governance().invalidateFieldPolicyCache?.(); // an older Studio has no such cache to clear
+    governance().invalidateFieldPolicyCache?.(); // clears the cached policy rows
     assert.deepEqual(kept(await made("ann", FIELDS)), ["slug", "title"], "acme's Editor: `seo` by its own row, `internal` by the platform's");
     assert.deepEqual(kept(await made("nan", FIELDS)), ["seo", "slug"], "globex's Editor: `title` by its own row, `internal` by the platform's");
   });
@@ -366,7 +363,7 @@ describe("a policy holds the people of the workspace it is for, and the platform
   });
 
   it("a screen that cannot read the policies is told so, and not shown an empty list that would have its administrator make every one again", async () => {
-    governance().invalidateFieldPolicyCache?.(); // an older Studio has no such cache to clear
+    governance().invalidateFieldPolicyCache?.(); // clears the cached policy rows
     onFetch(STRAPI + "/content-manager/collection-types/" + FP, () => new Response(JSON.stringify({ error: { message: "down" } }), { status: 500, headers: { "content-type": "application/json" } }));
     const shown = await api.list("ann", FP);
     assert.ok(shown.status >= 500, "answered " + shown.status + " " + show(shown.json).slice(0, 120));
@@ -375,7 +372,7 @@ describe("a policy holds the people of the workspace it is for, and the platform
   it("every row is read, however many there are (the engine gives a page of 100 at most)", async () => {
     world.maxPageSize = 100;
     world.tables[FP] = Array.from({ length: 130 }, (_, i) => ({ documentId: "fp-many-" + i, role: "Editor", contentType: ARTICLE, hidden: ["field" + i], readonly: [], tenantKey: "acme" }));
-    governance().invalidateFieldPolicyCache?.(); // an older Studio has no such cache to clear
+    governance().invalidateFieldPolicyCache?.(); // clears the cached policy rows
     const r = await api.post("ann", ARTICLE, { title: "T", field5: "a", field105: "b", field129: "c" });
     assert.equal(r.status, 200);
     const stored = world.tables[ARTICLE][0];
@@ -517,7 +514,7 @@ describe("where webx-control holds the policies instead of the engine (WEBX_CONT
   });
 });
 
-describe("a workspace whose people webx-control keeps (it signs in through webx-control): its own rule says who writes, as before", () => {
+describe("a workspace whose people webx-control keeps (it signs in through webx-control): its own rule says who writes", () => {
   beforeEach(() => {
     // acme's sign-in settings are asked first: the fake control plane answers the first address that fits
     onFetch(CONTROL + "/internal/tenants/acme/settings", () => new Response(JSON.stringify({ data: { mode: "both" } }), { status: 200, headers: { "content-type": "application/json" } }));

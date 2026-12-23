@@ -1,7 +1,7 @@
 // What a list that can have rows chosen tells the selection door, and what the door hands back. The door is "@edition/BulkActions": the
 // screen says which rows it is showing and draws its own table, and whether that table gets a column of boxes, and what the person can
 // then do with the rows they chose, is the edition's business. The edition that has no selection hands back BULK_OFF, so the table is
-// the one the screen has always drawn.
+// the screen's own, with no column added.
 import type { ReactNode } from "react";
 
 /** One row of the list the screen is showing. The id is the one every call about the entry uses (its documentId). */

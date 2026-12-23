@@ -13,10 +13,10 @@
 //!   sid  the session this token belongs to (null for a token made without one)
 //!   tid  the one workspace the token acts in (null: no workspace chosen); role the user's base role there (roles.rs; null if
 //!        none); crole the custom role there (null: none), which can only take away from what the base role allows
-//!   sa   the user is a super admin (tied to no workspace); `superAdmin` says the same, for what read the first version
+//!   sa   the user is a super admin (tied to no workspace); `superAdmin` says the same, for a verifier of version 1
 //!   mfa  control considers the session multi-factor; amr what the sign-in used. `amr` is informational: decide on `mfa`
 //!   scope "full", or "enroll": the session may only set up a second factor (C4 step 4); a verifier refuses everything else
-//!   tenants [{key, role}] (kept from the first version), iat nbf exp jti
+//!   tenants [{key, role}] (kept from the first version; control's own check of a token reads it too), iat nbf exp jti
 //! A job's acting token also has `purpose: "job"` and `job`.
 //!
 //! A verifier takes the key named by `kid` from the set it fetched (the current key and, while a rotation settles,
@@ -65,7 +65,7 @@ fn lacks_column(conn: &Connection, table: &str, column: &str) -> Result<bool, St
     Ok(!cols.is_empty() && !cols.iter().any(|c| c == column))
 }
 
-/// A database made before `super_admin` or `custom_role` existed gets the column (idempotent).
+/// A `users` table without `super_admin`, or a `memberships` table without `custom_role`, gets the column (idempotent).
 pub fn migrate(conn: &Connection) -> Result<(), String> {
     if lacks_column(conn, "users", "super_admin")? {
         conn.execute_batch("ALTER TABLE users ADD COLUMN super_admin INTEGER NOT NULL DEFAULT 0").map_err(e)?;
@@ -195,7 +195,7 @@ impl Keys {
 
 pub struct Membership {
     pub tenant_key: String,
-    /// one of roles::BASE_ROLES (a row from before the catalogue may hold free text, which may do nothing)
+    /// one of roles::BASE_ROLES (a stored row may hold free text, which may do nothing)
     pub role: String,
     /// the workspace's own role that narrows the base role (`custom-role` records, by `roleKey`)
     pub custom_role: Option<String>,
@@ -374,7 +374,7 @@ pub fn issue_token(keys: &Keys, user: &User, grant: &Grant, now_secs: i64) -> Re
     Ok((format!("{signing_input}.{}", B64.encode(sig.to_bytes())), exp))
 }
 
-/// A token for `email` (what `/internal/token` has always done): enabled users only, for the workspace named or, without one,
+/// A token for `email` (what `/internal/token` does): enabled users only, for the workspace named or, without one,
 /// carrying all of theirs. It belongs to no session, so it cannot be ended on its own.
 pub fn issue(conn: &Connection, keys: &Keys, email: &str, tenant: Option<&str>, ttl_secs: i64, now_secs: i64) -> Result<(String, i64), String> {
     let u = get(conn, email)?.ok_or("unknown user")?;
@@ -500,7 +500,7 @@ mod tests {
             ("a@b.co", json!({"memberships": [{"tenantKey": "X", "role": "editor"}]})),
             ("a@b.co", json!({"memberships": [{"tenantKey": "acme", "role": ""}]})),
             ("a@b.co", json!({"memberships": [{"tenantKey": "acme", "role": "editor"}, {"tenantKey": "acme", "role": "viewer"}]})),
-            // roles are the catalogue's (roles.rs), no longer free text
+            // roles are the catalogue's (roles.rs), not free text
             ("a@b.co", json!({"memberships": [{"tenantKey": "acme", "role": "Lead Editor"}]})),
             ("a@b.co", json!({"memberships": [{"tenantKey": "acme", "role": "super_admin"}]})),
             ("a@b.co", json!({"memberships": [{"tenantKey": "acme", "role": "editor", "customRole": "Has Spaces"}]})),
@@ -529,9 +529,9 @@ mod tests {
     }
 
     #[test]
-    fn an_old_database_gets_the_new_columns_and_keeps_its_rows() {
+    fn a_database_without_the_columns_gets_them_and_keeps_its_rows() {
         let c = crate::db::test_db();
-        // the tables as the first version made them
+        // the tables without `super_admin` and `custom_role`
         c.execute_batch("CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, name TEXT, disabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
                          CREATE TABLE memberships(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, tenant_key TEXT NOT NULL, role TEXT NOT NULL, PRIMARY KEY(user_id, tenant_key));
                          INSERT INTO users(email, created_at, updated_at) VALUES ('old@example.org', 'x', 'x');
@@ -540,7 +540,7 @@ mod tests {
         migrate(&c).unwrap();
         migrate(&c).unwrap();
         let u = get(&c, "old@example.org").unwrap().unwrap();
-        // a free-text role from before the catalogue is read as it is: it may do nothing (roles::allowed), and the next write must name a base role
+        // a free-text role is read as it is: it may do nothing (roles::allowed), and the next write must name a base role
         assert_eq!((u.super_admin, u.role_in("acme"), u.custom_role_in("acme")), (false, Some("Lead Editor"), None));
         assert!(roles::allowed("Lead Editor").is_empty());
     }
@@ -726,7 +726,7 @@ mod tests {
     }
 
     #[test]
-    fn an_older_database_gets_the_column() {
+    fn a_database_without_the_column_gets_it() {
         let c = crate::db::test_db();
         c.execute_batch("CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, name TEXT, disabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL); INSERT INTO users(email, created_at, updated_at) VALUES ('old@example.org','x','x');").unwrap();
         migrate(&c).unwrap();

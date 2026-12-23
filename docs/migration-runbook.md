@@ -36,11 +36,13 @@ What does not move: the assistant's finished jobs (history; they stay readable i
 These are the live run's alone; the rehearsal stands them in or shortens them.
 
 - **A Strapi that changes no content when it starts** (WebX `158a39a`, 2026-12-11, or later), with `WEBX_SEED_DEMO` not set
-  ([DEPLOY.md](../DEPLOY.md#demo-content-webx_seed_demo)). The phases below restart Strapi several times, and before that change it
-  ran its demo seed on every start, which filled whatever it found empty: it put demo tags on real articles, brought back polls,
-  pop-ups, menus and pages that had been removed, and after phase 9 would have put a made-up complaint and job application back into
-  Strapi. Deploy that change first, then restart Strapi twice and check that its log says `demo content left out` each time and that
+  ([DEPLOY.md](../DEPLOY.md#demo-content-webx_seed_demo)). The phases below restart Strapi several times, and a Strapi that runs
+  its demo seed on every start fills whatever it finds empty: it puts demo tags on real articles, brings back polls,
+  pop-ups, menus and pages that were removed, and after phase 9 puts a made-up complaint and job application back into
+  Strapi. Deploy that version first, then restart Strapi twice and check that its log says `demo content left out` each time and that
   the public sites build the same before and after (`node rust-engine/tools/build-diff.mjs <before> <after>`).
+- **A Studio that gives a person signed in through webx-control the search statistics and the datasets** behind the chart blocks
+  (WebX `d5d0f0f`, or later), before phase 7.
 - **Backups** of Strapi's database (`db-backup`), WordPress's (`wp-db-backup`), the upload volumes, and, once it exists, webx-control's
   (its SQLite file on `control-data`, or its Postgres schema). Take them again right before phases 9 and 11: those are the two that
   cannot be undone by turning a switch off (phase 9 deletes the moved submissions from the engines, phase 11 the old sign-in; their
@@ -117,8 +119,8 @@ For `field-policy`, then `menu-item`, then `tenant`:
    then on Strapi needs webx-control to answer.
 3. After `menu-item`: build the public sites with `WEBX_CONTROL_HOLDS=menu-item`; the build must be the same as before.
 4. Back: take the type out of `WEBX_CONTROL_HOLDS`. Changes made while it was held stay in webx-control only.
-5. `field-policy` only: a policy names the workspace it is for (15 Dec 2026), and the rows made before name none, so they are the platform's: they hold
-   every workspace and only an operator changes them, which is why nothing a workspace was held to stops applying when this ships. Studio writes the
+5. `field-policy` only: a policy names the workspace it is for, and a row that names none is the platform's: it holds every workspace and only an
+   operator changes it, so every policy that exists goes on applying through the move. Studio writes the
    key, so the Strapi image (which adds `tenantKey`) and webx-control go out before Studio: a Studio that is first makes no policy for a workspace (it
    takes the row away again and says why) rather than make one the engine would keep without its workspace. A workspace's administrators write its own
    rows and an operator any row; an Author writes none. Hand the platform's rows to the workspaces when the operator decides to, with
@@ -161,7 +163,7 @@ Only while every workspace still signs in the old way.
    who keeps managing each workspace and who no longer does (only an `admin` without a custom role manages people, roles and SSO in
    webx-control). A workspace with members and no such admin is refused until one is named with `--promote <key>:<email>`.
    WordPress's roles become administrator -> admin, editor -> editor, author and contributor -> author, subscriber -> viewer.
-   **Tell the WordPress workspaces' authors:** WordPress let an author publish their own posts; in webx-control an author
+   **Tell the WordPress workspaces' authors:** in WordPress an author publishes their own posts; in webx-control an author
    cannot publish, an editor or admin does. Someone on a WordPress workspace's roster with no WordPress account is reported and
    not made a member of it; WordPress's service users are skipped.
 2. Then for real, then once more.
@@ -239,21 +241,7 @@ After the soak: every workspace on `control` for 30 days.
 4. Thirty days later: `node webx-control/tools/retire-legacy.mjs purge-mfa --apply` (a dry run without `--apply` first).
 5. Back: a restore from the backups.
 
-## 3. What the rehearsal found
-
-All fixed. The first three would have broken something on the live sites.
-
-- **The demo articles' addresses changed on every Strapi restart:** the start-up seed published two articles again each time (`ec560fd`;
-  section 1 says to deploy it before anything else).
-- **The public sites would have lost their menus** once webx-control held them: every menu item was copied as a draft (`086c9c2`).
-- **People signed in through webx-control were refused the search statistics and the datasets** behind the chart blocks (`d5d0f0f`:
-  Studio has to run that change or a later one before phase 7).
-- **Phase 11 refuses while any workspace still signs in the old way**, one with no people of its own too (a hub template's workspace). Phase 7 says to move
-  every one.
-- **Strapi's sign-in limit stops the tools** when they all sign in as the scheduler's account, and would lock Studio out with them.
-  Section 1 says to use an account of the operator's own.
-
-## 4. What the rehearsal does not show
+## 3. What the rehearsal does not show
 
 - A real organisation provider (a stand-in issues the tokens), real mail (notices wait in the outbox), HTTPS, Postgres (its own test:
   `webx-control/tools/copy-db-test.mjs`), a live site's volume of rows, and the soaks.

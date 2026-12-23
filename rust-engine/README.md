@@ -73,8 +73,8 @@ drafts were saved in:
 WEBX_ENGINE_DATABASE_URL=postgres://... target/release/webx-read-engine copy-db --from snapshot/engine.db
 ```
 
-Run one engine per schema: it holds one connection at a time, as it did with
-its SQLite file.
+Run one engine per schema: it holds one connection at a time, as with its
+SQLite file.
 
 ### Write API (R3)
 
@@ -116,9 +116,9 @@ has one entry for every language: writing, publishing or deleting it in one
 language does it in all, as Strapi does.
 
 `publish` answers 400 when a field listed in the type's `required` (in the schema
-map) is missing; the exporter does not write that list yet, it comes with the
-content model (R1). `/api` serves only published entries, so a draft is never
-public. After a publish the caller triggers the site rebuild, as for Strapi.
+map, which the exporter writes from `content-model/`) is missing. `/api` serves
+only published entries, so a draft is never public. After a publish the caller
+triggers the site rebuild, as for Strapi.
 Without `--db` the engine stays read-only and `/write` answers 405.
 `tools/write-test.mjs` checks all of this on the real binary, including
 isolation between tenants and a restart, and `tools/conformance.mjs` runs
@@ -145,7 +145,7 @@ never carry a path. Metadata is in the store's `media` table.
 An asset is `{id, documentId, url, thumbnailUrl, mime, name, size, width, height, formats, caption, alt, tags}`
 with a relative `url` (`/uploads/<tenant>/...`). `width` and `height` (pixels)
 are read from the header of a PNG, GIF, JPEG or WebP upload, `null` for any other
-file; a database made before this gets the columns added at start.
+file; a database that lacks the columns gets them added at start.
 
 A JPEG, PNG or WebP upload gets Strapi's resized formats, made as Strapi makes
 them: `thumbnail` fits inside 245 x 156, and `large`, `medium` and `small` fit
@@ -167,9 +167,10 @@ An attribute with `"unique": true` in `content-model/` (the exporter writes a
 and update: another draft of the same type, tenant and locale with the same
 non-null value gives 400 `ValidationError` ("This attribute must be unique",
 `details.errors[].path`), as Strapi does. Strapi's rule is global across tenants;
-here it is per tenant, which is what the engine's isolation implies. An export made before
-this change has no `unique` list: export again. The Studio conformance suite
-(`webx-studio`) has no case for it yet; `tools/write-test.mjs` covers it.
+here it is per tenant, which is what the engine's isolation implies. An export
+that carries neither the `unique` list nor `fields[name].unique` gives the engine
+no unique rule to enforce: export again. The Studio conformance suite (`webx-studio`) has no
+case for it; `tools/write-test.mjs` covers it.
 
 ### Moving a Strapi workspace here (R5)
 
@@ -298,11 +299,11 @@ identical; the engine build read the same 192 paths; build 596 files, 0
 differences (506 byte-identical, 90 differing only in Next's row order); per
 tenant `acme` 437, `initech` 289, `acmehub` 368 files, 0 differences.
 
-Database mode (`build-test.mjs --store db`, 2026-11-23, second run): contract 193/193
-identical; the same 193 paths read; build 584 files, 0 differences. One earlier
-run differed in 56 JavaScript chunk file names (same size and code, only
-webpack module ids differ): Next bundling variance between two builds, not
-engine data; it did not repeat. If CI shows it, rerun before suspecting the engine.
+Database mode (`build-test.mjs --store db`, 2026-11-23): contract 193/193
+identical; the same 193 paths read; build 584 files, 0 differences. Two builds
+can differ in JavaScript chunk file names (same size and code, only webpack
+module ids differ): that is Next bundling variance, not engine data. If CI
+shows it, rerun before suspecting the engine.
 
 ## Not covered (yet)
 

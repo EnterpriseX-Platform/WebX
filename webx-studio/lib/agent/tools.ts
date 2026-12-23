@@ -6,9 +6,9 @@
 //
 // Covers both content-entry tools (read/search/schema/audit/write-draft/
 // translate/submit) and page-building tools (get_page_blocks/insert_blocks/
-// replace_block/remove_block/list_block_types — added once
-// lib/blockCatalog.ts existed to share VisualBuilder.tsx's own block-type
-// catalog without a second copy).
+// replace_block/remove_block/list_block_types — they share
+// VisualBuilder.tsx's own block-type catalog through lib/blockCatalog.ts,
+// so there is no second copy).
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { governed, isStudioRecordType, listGovernableContentTypes, getContentTypeSchema } from "@/lib/cms/governance";
@@ -164,16 +164,15 @@ function assertPageBlockFields(ctx: AgentRunContext, uid: string, fields: Record
     });
   }
 }
-/** translate_fields's CAND list only ever matched Page/Landing's own
- * `title` — everything else a Visual Builder page actually says lives
- * inside `blocks[]`, so "translate this page" translated almost nothing.
- * Walks each block's own field list from blockCatalog.ts (metaOf) — the
- * SAME registry buildBlock() above uses, not a second copy — and returns
- * translatable string values keyed "blocks.<index>.<field>". Deliberately
- * shallow: only the top-level fields metaOf lists, not nested item arrays
- * (e.g. feature-grid's items[].title) — a real gap, left for later rather
- * than silently claimed as complete. `code` fields (block.embed's raw
- * html) are never translated — that's script content, not copy. */
+/** What a Visual Builder page actually says lives inside `blocks[]`, not in
+ * translate_fields's flat CAND list (whose only Page/Landing match is
+ * `title`). Walks each block's own field list from blockCatalog.ts (metaOf)
+ * — the SAME registry buildBlock() above uses, not a second copy — and
+ * returns translatable string values keyed "blocks.<index>.<field>".
+ * Deliberately shallow: only the top-level fields metaOf lists, not nested
+ * item arrays (e.g. feature-grid's items[].title) — a known limit, not
+ * claimed as complete. `code` fields (block.embed's raw html) are never
+ * translated — that's script content, not copy. */
 export function extractBlockTranslatable(blocks: any[]): Record<string, string> {
   const out: Record<string, string> = {};
   blocks.forEach((b, i) => {
@@ -246,15 +245,13 @@ function shouldPropose(ctx: AgentRunContext): boolean {
 
 // Strapi's real uids are always "api::<singular>.<singular>"; WordPress's
 // are always "wp:<slug>". Cheap, no network call — but it catches a real
-// failure mode found live: the model sees list_content_types return
+// failure mode: the model sees list_content_types return
 // {"uid":"api::page.page", ...} and then, on the very next call, guesses a
 // SHORTENED form ("page") for search_content instead of copying the exact
 // string. Without this check that reaches Strapi and 404s with a bare "list
 // failed" — no signal for what went wrong — and the model just keeps
-// guessing different short forms turn after turn (observed: 8 guesses in a
-// row — "page", "pages", "site_page", "web_page", "gov_page",
-// "content_page" — before the run gave up, having never once retried
-// list_content_types' own exact string it already had). This message is
+// guessing different short forms turn after turn, never retrying
+// list_content_types' own exact string it already has. This message is
 // specific enough that the model corrects on the very next turn instead.
 const CONTENT_TYPE_UID_RE = /^(api::[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*|wp:[a-z][a-z0-9-]*)$/;
 function assertContentTypeAllowed(ctx: AgentRunContext, uid: string) {
@@ -268,7 +265,7 @@ function assertContentTypeAllowed(ctx: AgentRunContext, uid: string) {
     throw new CmsError(`The agent is not allowed to work with ${uid} in this workspace.`, 403);
   }
   // Studio's own records (page versions, the search index, the A/B counters, the payment ledger, the workspace registry, ...) are no
-  // content. With no list of allowed types (the default) any uid a model named got as far as governed.*, which scopes or refuses each
+  // content. With no list of allowed types (the default) any uid a model names would reach governed.*, which scopes or refuses each
   // of them too; this is the one place that says the agent does not take them from a model's words at all (tests/agent-path-scope.test.ts).
   // The agent's own page snapshot and review filing name their types themselves (cmsOf(ctx).create below) and do not come through here.
   if (isStudioRecordType(uid)) {
@@ -414,10 +411,10 @@ const TOOLS: ToolDef[] = [
       assertContentTypeAllowed(ctx, args.uid);
       // Applying a translation review calls update(uid, id, fields, {locale})
       // (ReviewBoard.tsx's applyTranslation) — on a content type with no real
-      // per-locale copy (Strapi's i18n plugin off, e.g. Page/Landing, which
-      // Visual Builder pages use) that just overwrites the SAME single entry
-      // instead of writing a second-language version. Refuse up front rather
-      // than let a human "Apply" a translation that destroys the original.
+      // per-locale copy (Strapi's i18n plugin off for it) that just
+      // overwrites the SAME single entry instead of writing a second-language
+      // version. Refuse up front rather than let a human "Apply" a
+      // translation that destroys the original.
       const schema = await cmsOf(ctx).contentTypeSchema(args.uid);
       if (!schema?.localized) {
         throw new CmsError(`"${args.uid}" has no separate per-locale copy (i18n isn't enabled for it), so a translation would overwrite the only copy instead of adding a second language. Create a new, separate entry with the translated content instead.`, 422);
@@ -658,8 +655,8 @@ export function capResult(s: string): string {
 }
 
 // Strapi's validation message says what was wrong; it doesn't say where the
-// model can find what's right (bug 4: the model moved on to another content
-// type instead of fixing the fields).
+// model can find what's right, so the model may move on to another content
+// type instead of fixing the fields.
 const SCHEMA_HINT_TOOLS = new Set(["create_draft_entry", "write_draft_fields"]);
 function withSchemaHint(name: string, args: Record<string, any>, e: CmsError): string {
   const status = e.status ?? 0;

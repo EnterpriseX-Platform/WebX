@@ -1,9 +1,9 @@
 // Administrators only, in every workspace: what a workspace pays for (the plan, cancelling and resuming, the payment method, the invoices),
-// how its agent is set, whether it requires a second factor, and whose jobs and schedules a person sees and controls. The same notion of "administrator" as adding people,
-// removing them and the provider (lib/cms/signOnRules.ts mayChangeSignOnRules, which governance.ts asks for each): a person with no custom
-// role and at least the engine's Editor role, an operator, and, where webx-control keeps the people, whoever webx-control says manages the
-// workspace (D22). Until 15 Dec 2026 any member of a workspace that signs in the old way could change its plan and its agent, and saw every
-// job and schedule in it.
+// how its agent is set, whether it requires a second factor, and whose jobs and schedules a person sees and controls. The same notion of
+// "administrator" as adding people, removing them and the provider (lib/cms/signOnRules.ts mayChangeSignOnRules, which governance.ts asks
+// for each): a person with no custom role and at least the engine's Editor role, an operator, and, where webx-control keeps the people,
+// whoever webx-control says manages the workspace (D22). A member who is not an administrator changes none of that, and sees and controls
+// only their own jobs and schedules.
 //
 // Called as made-up people of made-up workspaces, as the route handlers themselves are called, in this process, against an engine faked by
 // tables of rows (tests/helpers/fake-engine.ts), a control plane faked beside it and Stripe's client with its calls replaced by ones that
@@ -246,7 +246,7 @@ describe("billing: what a workspace pays for is its administrators'", () => {
     assert.equal(stripeDid("subscriptions.update")[0].args[0], "sub_globex");
   });
 
-  it("does not turn an operator on no roster away at the door: they get what they always got, and no workspace's customer is touched", async () => {
+  it("does not turn an operator on no roster away at the door: they are answered as a caller with no workspace is, and no workspace's customer is touched", async () => {
     const cancel = await billing.cancel("root");
     assert.equal(cancel.status, 400, "past the administrators' check, to what it said before: no subscription of theirs to cancel");
     assert.match(cancel.json.error, /No active subscription/);
@@ -276,7 +276,7 @@ describe("billing: what a workspace pays for is its administrators'", () => {
     }
   });
 
-  it("answers as before while billing is not configured, whoever asks: the check comes after the switch, not before it", async () => {
+  it("answers a member and an administrator alike while billing is not configured: the check comes after the switch, not before it", async () => {
     const was = process.env.WEBX_PLAN_LIMITS;
     process.env.WEBX_PLAN_LIMITS = "off";
     try {
@@ -490,7 +490,7 @@ describe("the agent's settings are its workspace administrators'", () => {
       assert.deepEqual(audited("agent_policy_update"), []);
     });
 
-    it("takes nobody for an administrator meanwhile, the way the jobs have always been read: no link to the settings, and a person's own jobs", async () => {
+    it("takes nobody for an administrator meanwhile, as the jobs are read: no link to the settings, and a person's own jobs", async () => {
       assert.equal((await agent.status("hank")).json.admin, false);
       assert.deepEqual(idsOf(await jobs.list("hank")), ["job-hank"]);
     });
@@ -566,7 +566,7 @@ describe("the second-factor requirement is a workspace administrator's", () => {
     assert.deepEqual(tenantWrites(), []);
   });
 
-  describe("in a workspace whose people webx-control keeps (left as it was)", () => {
+  describe("in a workspace whose people webx-control keeps", () => {
     it("is webx-control's word on the session; an engine sign-in's never, an operator's on the roster included", async () => {
       for (const who of ["iris", "ivo"]) assert.equal((await security.get(who)).json.isAdmin, true, who);
       for (const who of ["ike", "ian", "ida", "opsi"]) {
@@ -685,7 +685,7 @@ describe("jobs and schedules: each member has their own, an administrator everyo
     assert.equal(row(SCHEDULE, "sch-abe")?.enabled, false);
     assert.equal((await schedules.del("abe", "sch-abe")).status, 200);
     assert.equal(row(SCHEDULE, "sch-abe"), undefined);
-    // an administrator turns another's off and deletes it, as before, and no other workspace's
+    // an administrator turns another's off and deletes it, and no other workspace's
     const off = await schedules.put("ann", "sch-bea", { enabled: false });
     assert.equal(off.status, 200, JSON.stringify(off.json));
     assert.equal(row(SCHEDULE, "sch-bea")?.enabled, false);

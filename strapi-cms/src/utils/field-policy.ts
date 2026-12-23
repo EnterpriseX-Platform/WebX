@@ -2,10 +2,9 @@
  * for that role there. The hook in src/index.ts strips them from every write a person makes (the engine's backstop to Studio, which
  * strips them first, lib/cms/governance.ts).
  *
- * A row also names the WORKSPACE it is for (`tenantKey`, 15 Dec 2026). Before that the whole table was one list that held every
- * workspace's people and that any workspace's administrators could write through Studio's generic routes, so one workspace could set
- * what applied to another. Now a row holds the people of its own workspace only; a row that names none is the platform's, made before
- * the key was there or by an operator, and holds every workspace. Studio reads the same rule (fieldPolicyIsFor). */
+ * A row also names the WORKSPACE it is for (`tenantKey`). A row holds the people of its own workspace only, so what one workspace's
+ * administrators set does not apply to another; a row that names none is the platform's, made by an operator or without a key, and
+ * holds every workspace. Studio reads the same rule (fieldPolicyIsFor). */
 
 export type PolicyRow = { role?: unknown; contentType?: unknown; hidden?: unknown; readonly?: unknown; tenantKey?: unknown };
 
@@ -39,8 +38,8 @@ export function forbiddenFor(rows: PolicyRow[], tenantKey: string | null | undef
   return forbiddenFields(policiesFor(rows, tenantKey), uid, roleNames);
 }
 
-/** The rows of a table read a page at a time to the end (`read` gives the page from an offset). The first 500 were all that was read
- * before, so with more rows the newest never held anyone. A table this long (20,000 rows) is not read further. */
+/** The rows of a table read a page at a time to the end (`read` gives the page from an offset), so that with more than 500 rows the
+ * newest still hold people. A table of 20,000 rows is not read further. */
 export async function readAll<T>(read: (offset: number, limit: number) => Promise<T[]>, page = 500, most = 40): Promise<T[]> {
   const rows: T[] = [];
   for (let i = 0; i < most; i++) {

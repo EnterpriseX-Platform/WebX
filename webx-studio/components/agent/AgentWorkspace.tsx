@@ -136,7 +136,7 @@ export default function AgentWorkspace({ view = "chat", jobId, startJob }: { vie
   const policy = agent.policy;
   const showEmpty = policy && policy.level === "off";
   // A button to the settings and a link to the plans are left out for anyone who is not one of the workspace's administrators: nobody
-  // else may change what they open (the server decides again at every action; an answer that is not known draws them, as before)
+  // else may change what they open (the server decides again at every action; an answer that is not known draws them)
   const admin = policy?.admin !== false;
   const openSettings = admin ? () => setTab("settings") : undefined;
 

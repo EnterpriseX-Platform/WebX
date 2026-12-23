@@ -1,8 +1,8 @@
 import { mediaUrl } from "@/lib/cms";
 
-// Simplified from the original's auto-playing dot-carousel (see the Phase 4
-// plan) to a horizontally-scrollable static row — same content, same CSS
-// classes, no ported carousel JS.
+// A horizontally-scrollable static row, not the original's auto-playing
+// dot-carousel (see the Phase 4 plan) — same content, same CSS classes, no
+// carousel JS.
 export default function Highlights({ items }: { items: any[] }) {
   if (!items?.length) return null;
   return (

@@ -4,10 +4,11 @@
 //! same key (WEBX_PII_KEY here, PII_ENCRYPTION_KEY there) a row moved from Strapi needs no re-encryption.
 //!
 //! Two differences from Strapi, both on purpose:
-//!  - What a visitor or an editor sends is ALWAYS encrypted. Strapi skips a value that merely looks encrypted (three
-//!    base64 parts), so a name such as "AAAA.AAAA.AAAA" was stored as plain text and then made every read of the list fail
-//!    when it was decrypted. Only an import (a migration) keeps a value that really decrypts under this key.
-//!  - A value that cannot be decrypted is an error naming the field, never an empty string (as Strapi's own comment demands).
+//!  - What a visitor or an editor sends is ALWAYS encrypted, a value that merely looks encrypted (three base64 parts, such as
+//!    "AAAA.AAAA.AAAA") like any other text. Strapi encrypts those too, and keeps a value that really decrypts under its key so a
+//!    row sent back as it was stored is not sealed twice; here only an import (a migration) keeps such a value.
+//!  - A value that cannot be decrypted is an error naming the field, never an empty string (as Strapi's own comment demands; its
+//!    error does not name the field).
 use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
@@ -113,8 +114,8 @@ pub fn seal(p: &Pii, collection: &str, doc: &mut Map<String, Value>, keep_valid:
     Ok(())
 }
 
-/// Decrypt the personal-data fields of a stored row in place. A value that is not ciphertext at all (a row from before
-/// encryption existed, which an import leaves alone) is returned as it is; one that looks like ciphertext and does not
+/// Decrypt the personal-data fields of a stored row in place. A value that is not ciphertext at all (a plain-text row, which an
+/// import leaves alone) is returned as it is; one that looks like ciphertext and does not
 /// decrypt is an error naming the field.
 pub fn open(p: &Pii, collection: &str, row: &mut Value) -> Result<(), String> {
     let Some(obj) = row.as_object_mut() else { return Ok(()) };
@@ -222,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_leaves_old_plain_rows_and_other_fields_alone_and_names_a_field_it_cannot_read() {
+    fn opening_leaves_plain_rows_and_other_fields_alone_and_names_a_field_it_cannot_read() {
         let p = pii();
         let mut old = json!({"name": "Somchai", "email": "s@x.th", "subject": "hello"});
         open(&p, "complaint", &mut old).unwrap();

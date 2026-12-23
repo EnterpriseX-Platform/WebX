@@ -1,5 +1,5 @@
 //! Sending the outbox's mail (docs/target-architecture.md, track C5, decision D15). SMTP through the lettre crate, with
-//! rustls for TLS, configured by one URL so a deployment can name its mail server the way Strapi's nodemailer was set up:
+//! rustls for TLS, configured by one URL so a deployment can name its mail server the way Strapi's nodemailer is set up:
 //!
 //!   WEBX_SMTP_URL   smtps://user:pass@smtp.example.go.th:465        TLS from the first byte
 //!                   smtp://user:pass@smtp.example.go.th:587?tls=required   STARTTLS, refusing to send without it

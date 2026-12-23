@@ -1,8 +1,7 @@
-// Regression tests for the loop failures found dogfooding the agent with Kimi
-// K3 that M2 closes: bug 1 (guessing content-type uids turn after turn) and
-// bug 4 (a Strapi validation error the model couldn't recover from), plus the
-// reconnaissance loop behind the 18-type run. Bugs 2, 3, 5 and 6 are covered
-// in agent-engine.test.ts.
+// Tests for the agent loop's handling of content-type uids guessed turn after
+// turn, a Strapi validation error the model couldn't recover from, and the
+// reconnaissance loop behind the 18-type run (M2). The tool data, tool-call
+// limit, turn limit and reasoning cases are in agent-engine.test.ts.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
@@ -50,7 +49,7 @@ function toolCtx(overrides: Partial<AgentRunContext> = {}): AgentRunContext {
   };
 }
 
-describe("bug 1 — guessing content-type uids", () => {
+describe("guessing content-type uids", () => {
   const PAGE = { uid: "api::page.page", name: "Page", attributes: { title: { type: "string", required: true } } };
   const guesses = ["page", "pages", "site_page", "web_page", "gov_page", "content_page"];
 
@@ -95,7 +94,7 @@ describe("bug 1 — guessing content-type uids", () => {
   });
 });
 
-describe("bug 4 — Strapi validation errors", () => {
+describe("Strapi validation errors", () => {
   const ARTICLE = {
     uid: "api::article.article",
     name: "Article",

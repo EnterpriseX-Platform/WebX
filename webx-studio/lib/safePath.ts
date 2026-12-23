@@ -2,7 +2,7 @@
 // routes (lib/identity.ts safeNext), the /auth/resume page and the sign-in page: one rule, in the server and the browser.
 // Checked on the path as the URL parser resolves it, which is what a redirect is built from: "/.//evil.example",
 // "/%2e//evil.example" and "/a/..//evil.example" all resolve to the path "//evil.example", which a redirect would read as
-// another host (found in the C4 step 6 review, 2026-12-01).
+// another host.
 export function sameSitePath(next: string | null | undefined, origin: string): string | null {
   if (typeof next !== "string" || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return null;
   try {

@@ -1,10 +1,9 @@
 /* Extraction worker for index-wp-documents.mjs, spawned as a child process
  * (see that file's own comment for why): `pdf-parse` gives wrong/garbled
  * results ("bad XRef entry" on a perfectly valid PDF) when loaded via
- * createRequire() from an ESM (.mjs) file — confirmed live, reproducibly,
- * isolated down to exactly that ESM-vs-CJS module-loading difference (not
- * the file content, not fetch(), not process pooling — every one of those
- * was ruled out first). Loading it from a genuine plain CommonJS file, as
+ * createRequire() from an ESM (.mjs) file — the cause is exactly that
+ * ESM-vs-CJS module-loading difference (not the file content, not fetch(),
+ * not process pooling). Loading it from a genuine plain CommonJS file, as
  * this one is, works correctly every time. Takes a file path + a lowercase
  * extension hint as argv, prints the extracted text to stdout.
  *

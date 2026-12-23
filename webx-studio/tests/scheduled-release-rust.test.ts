@@ -237,8 +237,8 @@ describe("scheduling a release on a Rust workspace", () => {
 
   it("answers webx-control's refusal in its own words when the broker that raised it came from another copy of the module", async () => {
     // Next compiles routes apart, so the one broker a process keeps (identity.ts, on globalThis) may have been made by another route's
-    // copy of identity-core.ts: its BrokerError is a different class, which `instanceof` does not know (found by the end-to-end test,
-    // where an author's refused request came back as a 500 "Unexpected error")
+    // copy of identity-core.ts: its BrokerError is a different class, which `instanceof` does not know. It is taken for webx-control's by
+    // its name, a status and a reason, so an author's refused request is answered with the refusal, not with a 500 "Unexpected error"
     class BrokerErrorOfAnotherCopy extends Error {
       constructor(public status: number, public reason: string, message: string) { super(message); this.name = "BrokerError"; }
     }
@@ -403,7 +403,7 @@ describe("a release that falls due on a Rust workspace", () => {
   });
 
   it("fails an item that names something no content type, by itself: the rest of the release and the releases after it are still published", async () => {
-    // items are a plain JSON field a member can fill with anything; a number here used to throw out of the whole tick
+    // items are a plain JSON field a member can fill with anything; a number here must not throw out of the whole tick
     due({ items: [{ contentType: 5, documentRef: "x" }, ITEM] });
     rows.set("rel2", release({ id: 6, documentId: "rel2", state: "scheduled", scheduledAt: PAST }));
     grants.set("globex/rel2", { ownerEmail: "ann@globex.local", scheduledAt: PAST });
@@ -478,7 +478,7 @@ describe("the acting token a release's engine calls carry", () => {
     }));
     assert.deepEqual(auth, { credential: "write-token", acting: { email: "ann@globex.local", tenantKey: "globex", jobId: "release:relX", token: "token-for-relX" } });
     assert.deepEqual(tokens, [{ purpose: "release", releaseId: "relX", tenantKey: "globex" }], "once, and as a release");
-    // a job's call is asked for as before
+    // a job's call is asked for as a job's (its purpose, its id and its owner)
     const job = { ...acting, jobId: "job-9", releaseId: undefined };
     tokenAnswer = (body) => { tokens.push(body); return jsonRes({ data: { token: "token-for-job", expiresAt: now() + 60 } }); };
     await lib.strapi.withServiceToken("write-token", () => lib.strapi.withActingSession(job, () => lib.auth.engineAuth("rust")));

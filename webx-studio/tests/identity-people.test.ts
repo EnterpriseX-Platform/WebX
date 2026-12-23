@@ -33,7 +33,7 @@ const tenants: any[] = [
   { id: 3, documentId: "t-globex", key: "globex", name: "GLOBEX", engine: "strapi", plan: "pro", adminEmails: ["nan@globex.local"] },
 ];
 const customRoles = [{ id: 7, documentId: "cr-reviewer", tenantKey: "acme", roleKey: "reviewer", name: "Reviewer", permissions: {} }];
-/** background jobs, for the test of whose they are (administrators only, 15 Dec 2026); a list of them is filtered by what the query names */
+/** background jobs, for the test of whose they are (administrators only); a list of them is filtered by what the query names */
 const agentJobs: any[] = [];
 /** what Studio asked of Stripe's client, which has no network here: its calls are replaced by ones that write themselves down */
 const stripeCalls: { fn: string; args: any[] }[] = [];
@@ -384,7 +384,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     assert.equal((await removeUser(lea, "kim@acme.local")).status, 404, "not a member any more");
   });
 
-  it("in a legacy workspace an e-mail on no roster cannot carry another account's id to its deletion (found in step 7)", async () => {
+  it("in a legacy workspace an e-mail on no roster cannot carry another account's id to its deletion", async () => {
     // nan's password session in globex (legacy: Strapi keeps its people); root is on no roster
     const legacy = new Jar();
     legacy.kept.set("webx_session", { value: "legacy-nan", path: "/" });
@@ -395,7 +395,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     assert.ok(!strapiWrites.slice(before).some((w) => w.method === "DELETE"), "nothing was deleted");
   });
 
-  it("the generic content route cannot rewrite a workspace's roster, assignments, SSO or agent policy (found in step 7); a form saved back unchanged passes", async () => {
+  it("the generic content route cannot rewrite a workspace's roster, assignments, SSO or agent policy; a form saved back unchanged passes", async () => {
     const legacy = new Jar();
     legacy.kept.set("webx_session", { value: "legacy-nan", path: "/" });
     const update = (data: unknown) => call(legacy, "PUT", "/x", () => lib.helpers.handle(() => lib.gov.governed.update("api::tenant.tenant", "t-globex", data)));
@@ -422,7 +422,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     assert.equal(r.json.issuerUrl, idp.issuer);
     assert.equal(r.json.hasSecret, true);
     assert.ok(!("clientSecret" in r.json));
-    // C4 step 7 review: an administrator who picks the provider and adds an existing account can act as that person
+    // the provider is not an administrator's to pick: one who picked it and added an existing account could act as that person
     for (const body of [{ enabled: true, issuerUrl: "https://evil.example/realms/x" }, { enabled: true, acceptIdpMfa: true }, { enabled: true, allowJit: true, jitRole: "editor" }, { enabled: false }]) {
       assert.equal((await call(lea, "PUT", "/api/cms/sso?tenant=acme", lib.sso.PUT, body)).status, 409, JSON.stringify(body));
     }
@@ -430,10 +430,10 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     assert.deepEqual([s.issuer, s.acceptIdpMfa, s.allowJit], [idp.issuer, false, false]);
   });
 
-  it("an engine account on no roster is nobody's, and a session the engine turns down reads nothing (found in the step 7 review)", async () => {
+  it("an engine account on no roster is nobody's, and a session the engine turns down reads nothing", async () => {
     const ops = new Jar();
     ops.kept.set("webx_session", { value: "legacy-ops", path: "/" });
-    // before: taken for an operator, it was offered the engine's Super Admin role for any workspace
+    // it is not taken for an operator: the engine's Super Admin role is not offered to it for any workspace
     const roles = await call(ops, "GET", "/api/cms/auth/roles?tenant=initech", lib.roles.GET);
     assert.equal(roles.status, 403, JSON.stringify(roles.json));
     const bad = new Jar();
@@ -443,7 +443,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     assert.equal((await read(ops)).status, 403);
   });
 
-  it("a workspace's row is created and removed by an operator: deleting your own put you on no roster (found in the step 7 review)", async () => {
+  it("a workspace's row is created and removed by an operator only: an administrator may neither delete their own workspace nor make one", async () => {
     const legacy = new Jar();
     legacy.kept.set("webx_session", { value: "legacy-nan", path: "/" });
     const del = await call(legacy, "DELETE", "/x", () => lib.helpers.handle(() => lib.gov.governed.remove("api::tenant.tenant", "t-globex")));
@@ -453,7 +453,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     assert.ok(tenants.some((t) => t.key === "globex"));
   });
 
-  it("someone who already belongs elsewhere is an operator's to add, in Strapi as in webx-control (found in the step 7 review)", async () => {
+  it("someone who already belongs elsewhere is an operator's to add, in Strapi as in webx-control", async () => {
     await admin("PUT", "/admin/users/zed@else.local", { memberships: [{ tenantKey: "initech", role: "editor" }] });
     for (const email of ["bob@initech.local", "scheduler@webx.local", "root@webx.local", "ops@webx.local", "zed@else.local"]) {
       const r = await addUser(lea, { firstname: "X", lastname: "", email, roleId: "author" });
@@ -463,7 +463,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     }
   });
 
-  it("an operator's or the scheduler's address is an operator's to add in a workspace on any engine: a Rust one has no accounts of its own and still asks (fourth independent read, 18 Dec 2026)", async () => {
+  it("an operator's or the scheduler's address is an operator's to add in a workspace on any engine: a Rust one has no accounts of its own and still asks", async () => {
     // the roster is Strapi's whichever engine the workspace is on, and so are these accounts: listing the address would narrow them to acme
     const was = acme().engine;
     acme().engine = "rust";
@@ -497,7 +497,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     }
   });
 
-  it("nor by an Add of that member again: the address of an operator's account is asked about for a person webx-control has already too (fifth round, 18 Dec 2026, N3)", async () => {
+  it("nor by an Add of that member again: the address of an operator's account is asked about for a person webx-control has already too", async () => {
     assert.ok([200, 201].includes((await admin("PUT", "/admin/users/root@webx.local", { memberships: [{ tenantKey: "acme", role: "author", customRole: null }] })).status));
     try {
       const state = () => JSON.stringify({ accounts, roster: acme().adminEmails, assignments: acme().customRoleAssignments });
@@ -512,7 +512,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     }
   });
 
-  it("an Add whose roster cannot be read when Strapi is brought in step writes nothing from the copy it had; trying again keeps who was listed meanwhile (fifth round, N4)", async () => {
+  it("an Add whose roster cannot be read when Strapi is brought in step writes nothing from the copy it had; trying again keeps who was listed meanwhile", async () => {
     const address = "nina@acme.local";
     // between webx-control's write and the roster's read, someone else lists a person on acme's roster, and the list cannot be read any more
     atLookup = { email: address, nth: 2, seen: 0, then: () => { acme().adminEmails.push("late@acme.local"); } };
@@ -534,7 +534,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     }
   });
 
-  it("a removal whose roster cannot be read when Strapi is brought in step writes nothing from the copy it had either, and trying again finishes it (fifth round, N4)", async () => {
+  it("a removal whose roster cannot be read when Strapi is brought in step writes nothing from the copy it had either, and trying again finishes it", async () => {
     const address = "otto@acme.local";
     assert.equal((await addUser(lea, { firstname: "Otto", lastname: "O", email: address, roleId: "author" })).status, 200);
     try {
@@ -616,13 +616,13 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     }
   });
 
-  it("a role change is for a member: it never adds anyone, past the seat limit or otherwise (found in the step 7 review)", async () => {
+  it("a role change is for a member: it never adds anyone, past the seat limit or otherwise", async () => {
     const r = await setRole(lea, "nobody@acme.local", { role: "editor" });
     assert.equal(r.status, 404);
     assert.equal(await member("nobody@acme.local"), null);
   });
 
-  it("a removal whose Strapi half failed is finished by trying again (found in the step 7 review)", async () => {
+  it("a removal whose Strapi half failed is finished by trying again", async () => {
     assert.equal((await addUser(lea, { firstname: "Rex", lastname: "", email: "rex@acme.local", roleId: "author" })).status, 200);
     failTenantWrites = 1;
     const first = await removeUser(lea, "rex@acme.local");
@@ -636,7 +636,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     assert.equal((await removeUser(lea, "rex@acme.local")).status, 404, "and now there is nothing left to take out");
   });
 
-  it("a password session never manages a workspace whose people webx-control keeps, the assistant's policy included (found in the step 7 review)", async () => {
+  it("a password session never manages a workspace whose people webx-control keeps, the assistant's policy included", async () => {
     const legacy = new Jar();
     legacy.kept.set("webx_session", { value: "legacy-ann", path: "/" });
     const me = await call(legacy, "GET", "/x", () => lib.helpers.handle(() => lib.gov.governed.auth.me()));
@@ -646,7 +646,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     assert.equal(acme().features.agent.level, "read");
   });
 
-  it("what the workspace pays for, how its agent is set and whose jobs a person sees are an administrator's by webx-control's word, as adding people is (15 Dec 2026): an editor and an admin with a custom role have their own jobs and change nothing", async () => {
+  it("what the workspace pays for, how its agent is set and whose jobs a person sees are an administrator's by webx-control's word, as adding people is: an editor and an admin with a custom role have their own jobs and change nothing", async () => {
     for (const [jar, who] of [[lea, "lea"], [ann, "ann"], [cat, "cat"]] as const) if (!jar.get("webx_cs")) await signIn(jar, "acme", `${who}@acme.local`);
     const legacy = new Jar();
     legacy.kept.set("webx_session", { value: "legacy-ann", path: "/" });
@@ -716,7 +716,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     }
   });
 
-  it("the password way in stays closed to whoever's second factor webx-control keeps, or who is past the deadline without one (found in the step 7 review)", async () => {
+  it("the password way in stays closed to whoever's second factor webx-control keeps, or who is past the deadline without one", async () => {
     const login = (email: string) => call(new Jar(), "POST", "/api/auth/login", lib.login2.POST, { email, password: "their-password" });
     assert.equal((await login("lea@acme.local")).status, 200, "no factor, no requirement: the password way stays, as \"both\" means");
     // lea sets up a factor through her webx-control session
@@ -801,7 +801,7 @@ describe("C4 step 7: a workspace whose people webx-control keeps", { skip: HAVE_
     assert.deepEqual(await run(), { ok: false, reason: "owner_revoked" }, "nor someone webx-control no longer has");
     await admin("PUT", "/admin/users/ann@acme.local", { memberships: [{ tenantKey: "acme", role: "editor" }] });
     assert.equal((await run()).ok, true);
-    // R7 (found in the step 7 review): an owner past the workspace's deadline without a second factor waits
+    // R7: an owner past the workspace's deadline without a second factor waits
     await admin("PUT", "/admin/tenants/acme/identity", { mode: "both", issuer: idp.issuer, clientId: idp.clientId, mfaRequired: true, mfaRequiredAt: "2026-01-01T00:00:00.000Z" });
     assert.deepEqual(await run(), { ok: false, reason: "owner_revoked" });
     await admin("PUT", "/admin/tenants/acme/identity", { mode: "both", issuer: idp.issuer, clientId: idp.clientId });

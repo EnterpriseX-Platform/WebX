@@ -1,7 +1,8 @@
 // The plan-limits switch (WEBX_PLAN_LIMITS, lib/plans.ts). Off: no limit anywhere, no plan names, no Plans & Billing screen, and billing
-// and the Stripe webhook answer as they do with no Stripe key. On: today's numbers and today's behaviour. Auto: on where there is a
-// Stripe key. And the guards that keep it so: the variable and the table of limits are read in one place, a screen of the browser
-// never reads the server's environment, and nothing but the places named below compares a workspace's plan with a plan's name.
+// and the Stripe webhook answer as they do with no Stripe key. On: each plan's own limits (TODAY below) and the whole plan behaviour.
+// Auto: on where there is a Stripe key. And the guards that keep it so: the variable and the table of limits are read in one place, a
+// screen of the browser never reads the server's environment, and nothing but the places named below compares a workspace's plan with a
+// plan's name.
 //
 // The environment this file runs in is "on" (tests/setup/register.mjs); the cases of the switch pass their own environment.
 import { describe, it, before, after, afterEach } from "node:test";
@@ -27,7 +28,7 @@ if (typeof (globalThis as any).AsyncLocalStorage !== "function") (globalThis as 
 const ROOT = path.resolve(__dirname, "..");
 const PLANS: (string | undefined)[] = ["free", "pro", "enterprise", "unheard-of", "", undefined];
 
-// What every plan allowed before the switch existed. A change to a number here is a change of what a plan includes or costs, which
+// What every plan allows. A change to a number here is a change of what a plan includes or costs, which
 // is not this file's to make: it fails, and the person who means it changes it in lib/plans.ts and here, together.
 const TODAY: Record<string, PlanLimits> = {
   free: { items: 50, seats: 1, agentRuns: 0, agentConcurrentJobs: 0, agentQueuedJobs: 0, agentSchedules: 0, agentJobTokenBudget: 0, agentJobMaxMinutes: 0, agentMonthlyJobTokens: 0 },
@@ -62,7 +63,7 @@ describe("what WEBX_PLAN_LIMITS says", () => {
     assert.equal(planLimitsOn({ WEBX_PLAN_LIMITS: "auto" }), false);
     assert.equal(planLimitsOn({ WEBX_PLAN_LIMITS: "auto", STRIPE_SECRET_KEY: "" }), false);
     assert.equal(planLimitsOn({ WEBX_PLAN_LIMITS: "auto", STRIPE_SECRET_KEY: "sk_test_x" }), true);
-    // a build whose default is "on" needs neither the setting nor a key: this is what keeps a deployment of it as it was
+    // a build whose default is "on" needs neither the setting nor a key: its limits are on in a deployment that sets neither
     assert.equal(planLimitsOn({}, "on"), true);
     assert.equal(planLimitsOn({ STRIPE_SECRET_KEY: "" }, "on"), true);
     // the Community default: no limits without a key, limits with one, and a setting beats the default either way
@@ -158,7 +159,7 @@ describe("with the plan limits off", () => {
 });
 
 describe("with the plan limits on", () => {
-  it("holds the numbers each plan has always had", () => {
+  it("holds the numbers of each plan", () => {
     assert.deepEqual(Object.keys(PLAN_LIMITS).sort(), ["enterprise", "free", "pro"]);
     for (const [plan, limits] of Object.entries(TODAY)) {
       assert.deepEqual({ ...limitsFor(plan, true) }, limits, plan);
@@ -169,7 +170,7 @@ describe("with the plan limits on", () => {
     for (const plan of ["unheard-of", "", undefined]) assert.deepEqual({ ...limitsFor(plan, true) }, TODAY.free, String(plan) + " is the free plan");
   });
 
-  it("limits seats and tokens where it always did", () => {
+  it("limits seats and tokens by the plan's numbers", () => {
     assert.equal(seatLimitExceeded("free", 1, true), true);
     assert.equal(seatLimitExceeded("pro", 4, true), false);
     assert.equal(seatLimitExceeded("pro", 5, true), true);
@@ -185,7 +186,7 @@ describe("with the plan limits on", () => {
     for (const plan of ["pro", "enterprise", "Workspace"]) assert.equal(planIncludesAssistant(plan, true), true, plan);
   });
 
-  it("tells the job runners the caps each plan has always had", () => {
+  it("tells the job runners the cap of each plan", () => {
     assert.deepEqual(["free", "pro", "enterprise", "unheard-of", undefined].map((p) => agentJobCap(p, true)), [0, 2, 8, 0, 0]);
   });
 
@@ -194,7 +195,7 @@ describe("with the plan limits on", () => {
     assert.ok(NAV.some((n) => n.id === "billing"));
   });
 
-  it("compares an estimate with the plan's job budget as before", () => {
+  it("compares an estimate with the plan's job budget", () => {
     assert.equal(overBudget({ estimatedTokens: 500_001, tokenBudget: 500_000 }), true);
     assert.equal(overBudget({ estimatedTokens: 500_000, tokenBudget: 500_000 }), false);
     assert.equal(overBudget({ estimatedTokens: null, tokenBudget: 500_000 }), false);
@@ -267,7 +268,7 @@ describe("billing and the Stripe webhook", () => {
     assert.equal(bare.bodyUsed, false);
   });
 
-  it("is the route it was with the switch on: a request with no signature or a wrong one is refused as before", async () => {
+  it("with the switch on the route does its own checking: a request with no signature or a wrong one is refused (400)", async () => {
     process.env.WEBX_PLAN_LIMITS = "on";
     calls = [];
     const none = await lib.route.POST(request(null));

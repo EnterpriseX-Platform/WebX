@@ -12,18 +12,17 @@ import net from "node:net";
 
 export type OidcTenantConfig = { issuerUrl: string; clientId: string; clientSecret: string };
 
-// SSRF guard — governance.ts's saveTenantSsoConfig only ever validated
-// issuerUrl with `new URL(...)`, no scheme/host allowlist and no private-IP
-// blocking, before feeding it into this module's server-side discover()
-// fetch. A workspace admin is a real, low-privilege actor in this self-serve
-// SaaS (not an operator), so an admin who can edit their own tenant's SSO
-// settings could point this at an internal service (a cloud metadata
-// endpoint, another container on the same docker network, localhost) and
-// have Strapi/webx-studio's own server fetch it on their behalf. Found in a
-// full-codebase audit (2026-09-12).
+// SSRF guard — an issuerUrl is checked against private and internal address
+// ranges before it goes into this module's server-side discover() fetch, here
+// and at save time in governance.ts's saveTenantSsoConfig. A workspace admin
+// is a real, low-privilege actor in this self-serve SaaS (not an operator),
+// so an admin who can edit their own tenant's SSO settings could otherwise
+// point this at an internal service (a cloud metadata endpoint, another
+// container on the same docker network, localhost) and have
+// Strapi/webx-studio's own server fetch it on their behalf.
 //
 // Checked here (inside discover(), the one function both the login-start and
-// callback paths funnel through) rather than only at save time in
+// callback paths funnel through) as well as at save time in
 // governance.ts: save-time validation alone is a TOCTOU gap an admin could
 // route around by pointing DNS at a public IP when saving, then repointing
 // it at an internal one before the next real login attempt. This still
@@ -32,8 +31,7 @@ export type OidcTenantConfig = { issuerUrl: string; clientId: string; clientSecr
 // independent DNS resolution afterward still leaves a race window between
 // the two lookups) — closing that fully would mean replacing openid-client's
 // networking with a custom dispatcher that pins the resolved IP for the
-// actual connection, which is a much bigger change than this finding's
-// severity warrants for a same-pass fix. What this DOES fully close is the
+// actual connection. What this DOES fully close is the
 // realistic, simple case: an admin directly configuring an internal URL.
 const BLOCKED_V4 = [
   { base: [0, 0, 0, 0], bits: 8 }, // 0.0.0.0/8
@@ -96,7 +94,7 @@ export async function assertIssuerHostIsPublic(issuerUrl: string): Promise<void>
 
 /** An issuer that is a discovery document's own address ("/.well-known/" in it): openid-client fetches such a URL as given and
  * then does not compare the `issuer` the document declares with it, so the document could claim another workspace's provider and
- * have a code meant for that provider exchanged at its own token endpoint (an OIDC mix-up, found in the C4 step 6 review). An
+ * have a code meant for that provider exchanged at its own token endpoint (an OIDC mix-up). An
  * issuer is the provider's own identifier; discovery is found under it. */
 export function issuerIsDiscoveryAddress(issuerUrl: string): boolean {
   try { return new URL(issuerUrl).pathname.includes("/.well-known/"); } catch { return true; }

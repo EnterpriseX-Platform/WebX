@@ -1,13 +1,13 @@
 // A workspace's administrator adds a person and names the role by an id. The route that takes it (POST /api/cms/auth/users) is called here
 // as that administrator, in this process, against an engine faked by a store that remembers what it was asked to make. Made-up names only.
 //
-// What the fake engine does with a role id is measured, not guessed. On 15 Dec 2026, on a scratch Strapi 5.48.0 with a database of its own
-// and the scheduler's Super Admin account (the one Studio makes engine calls with, so the engine itself does not stop a call that gives
-// the Super Admin role), POST /admin/users with roles: [<text>] made an account holding the Super Admin role, which then signed in as
-// Super Admin, for each of "01", "001", " 1", "1 ", "+1", "1.0" and "1e0"; and answered 500, making nothing, for "0x1", "1abc",
-// Arabic-Indic digits and the role's name. The database reads a role id that is text as a number when it looks like one (SQLite's
-// conversion of text to an integer column), so a guard that compared the id as text, "01" against "1", let it by. The first test below is
-// there so the others cannot pass for want of a fake that is kinder than the engine: it asks the fake directly and gets a Super Admin.
+// What the fake engine does with a role id is measured, not guessed. Measured against a scratch Strapi 5.48.0 with a database of its own and
+// the scheduler's Super Admin account (the one Studio makes engine calls with, so the engine itself does not stop a call that gives the
+// Super Admin role): POST /admin/users with roles: [<text>] makes an account holding the Super Admin role, which then signs in as Super
+// Admin, for each of "01", "001", " 1", "1 ", "+1", "1.0" and "1e0"; and answers 500, making nothing, for "0x1", "1abc", Arabic-Indic
+// digits and the role's name. The database reads a role id that is text as a number when it looks like one (SQLite's conversion of text to
+// an integer column), so a guard that compares the id as text, "01" against "1", lets it by. The first test below is there so the others
+// cannot pass for want of a fake that is kinder than the engine: it asks the fake directly and gets a Super Admin.
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";

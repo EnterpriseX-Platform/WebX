@@ -1,13 +1,12 @@
 // RAG search: embed query → top-k from the pluggable vector store → grounded,
 // cited answer. Backend (in-app cosine vs pgvector) is config-driven.
 //
-// Tenant scoping: unlike every /api/cms/** route, this one used to trust a
-// client-supplied `tenant` body field outright and hand it straight to
-// vectorQuery() — since api::doc-embedding.doc-embedding isn't in Strapi's
-// SCOPED set either, that meant any authenticated editor of ANY tenant could
-// read another tenant's indexed content by just naming it. Fixed by deriving
-// the tenant from the caller's own session (resolveMyTenant()) the same way
-// every governed.* call does, same as the earlier /api/cms/content-usage fix.
+// Tenant scoping: the tenant is derived from the caller's own session
+// (resolveMyTenant()) the same way every governed.* call does, never taken
+// from a client-supplied `tenant` body field and handed straight to
+// vectorQuery() — api::doc-embedding.doc-embedding isn't in Strapi's SCOPED
+// set, so a tenant named in the body would let any authenticated editor of
+// ANY tenant read another tenant's indexed content.
 import { NextRequest, NextResponse } from "next/server";
 import { engineAuth } from "@/lib/engineAuth";
 import { embed, generate, llmConfigured } from "@/lib/llm";
@@ -23,12 +22,17 @@ export async function POST(req: NextRequest) {
   if (!query || typeof query !== "string") return NextResponse.json({ error: "query required" }, { status: 400 });
   let tenant: string;
   try {
-    await requireUser();
+    const user = await requireUser();
     const eff = await resolveMyTenant();
     // A scoped caller can only ever search their own tenant — the request
-    // body's tenant, if any, is ignored rather than trusted. An unscoped
-    // (super-admin) caller has no home tenant, so must name one explicitly.
+    // body's tenant, if any, is ignored rather than trusted. Only the
+    // engine's own super admin has no home tenant, and must name one
+    // explicitly. Anyone else whom no roster places is refused by
+    // requireUser() above, and by the line below as well, so that this
+    // route does not read "no workspace" as "any workspace" if that rule
+    // moves.
     if (eff) tenant = eff.key;
+    else if (!user.isSuperAdmin) throw new CmsError("This account belongs to no workspace.", 403);
     else if (typeof requestedTenant === "string" && requestedTenant) tenant = requestedTenant;
     else return NextResponse.json({ error: "tenant required" }, { status: 400 });
   } catch (e: any) {

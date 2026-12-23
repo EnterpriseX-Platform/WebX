@@ -1,7 +1,7 @@
 // What Studio refuses to run with in production (called from instrumentation.ts when the server starts).
 import { planLimitsProblems } from "./plans";
 
-/** The scheduler account's password as strapi-cms/src/seed/seed.ts used to fall back to it: written in a public repository.
+/** The scheduler account's default password, written in a public repository.
  * Keep in step with strapi-cms/src/utils/scheduler-credentials.ts. */
 export const PUBLIC_DEFAULT_SCHEDULER_PASSWORD = "WebxSched@2569";
 
@@ -52,7 +52,7 @@ export function assertSafeToStart(env: Env): void {
  * Says why on stderr, then ends the process with status 1 once the message has been written.
  *
  * Throwing from instrumentation's register() is not a refusal on its own: Next logs the error as an unhandled rejection and
- * leaves the process up, listening, answering 500 to every request (seen on Next 15.5 with `next start`), so a container
+ * leaves the process up, listening, answering 500 to every request (as Next 15.5 does with `next start`), so a container
  * looks started and is only ever unhealthy. A refusal to start should end the process, where a supervisor and
  * `docker compose up` both see it. `exit` can be replaced, for tests.
  */

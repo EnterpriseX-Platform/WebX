@@ -1,10 +1,10 @@
 /**
  * The scheduler service account's password (src/setup.ts's seedScheduler).
  *
- * The account is a Super Admin that WebX Studio signs in as for scheduled releases, background jobs and SSO checks. Its
- * password used to fall back to a fixed development value written in the repository whenever STRAPI_SCHEDULER_PASSWORD
- * was not set, which is public: a production instance that missed the variable shipped a Super Admin that anyone who has
- * read the code can sign in as. The fallback now applies outside production only.
+ * The account is a Super Admin that WebX Studio signs in as for scheduled releases, background jobs and SSO checks. When
+ * STRAPI_SCHEDULER_PASSWORD is not set its password falls back to a fixed development value written in the repository, which
+ * is public, and only outside production: a production instance that missed the variable would otherwise ship a Super Admin
+ * that anyone who has read the code can sign in as.
  *
  * Keep PUBLIC_DEFAULT_SCHEDULER_PASSWORD in step with webx-studio/lib/startupChecks.ts, which refuses to start with it.
  */

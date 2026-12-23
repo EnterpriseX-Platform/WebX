@@ -1,9 +1,7 @@
 /* ============================================================
-   restore-test.js — automated backup restore drill (gap audit:
-   docs/DR-Plan.md §6 "ทดสอบ restore (DR drill) — รายไตรมาส" was a written
-   policy line with no automation anywhere behind it — this is that
-   automation, runnable on demand or on a schedule the same way
-   backup-db.js already is).
+   restore-test.js — automated backup restore drill (the automation behind
+   docs/DR-Plan.md §6 "ทดสอบ restore (DR drill) — รายไตรมาส"), runnable on
+   demand or on a schedule the same way backup-db.js is.
 
    Takes the MOST RECENT backup this environment's DATABASE_CLIENT produces
    (same env-var convention as backup-db.js: DATABASE_CLIENT/HOST/PORT/
@@ -50,7 +48,7 @@ async function testSqlite() {
   // for SQLite (its own "restore" step, per DR-Plan.md §4, is just copying
   // the backup file back over .tmp/data.db) — no separate scratch copy
   // needed, and opening read-only guarantees this can never mutate the
-  // real backup even if a bug crept into the checks below.
+  // real backup, whatever the checks below do.
   let db;
   try {
     db = new Database(backup, { readonly: true, fileMustExist: true });

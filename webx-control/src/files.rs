@@ -1,5 +1,5 @@
 //! Files a visitor attaches to a complaint or an application (docs/target-architecture.md, track C5, decision D14: where they
-//! live). A port of what Strapi's upload plugin did for the two `submit` routes, with the checks Strapi did not make: a
+//! live). A port of what Strapi's upload plugin does for the two `submit` routes, with the checks Strapi does not make: a
 //! public upload takes only documents and images, whose content must match their extension, and is never served inline.
 //!
 //! The file is kept in the control plane's own database, **encrypted at rest** with the same key as the form fields
@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS files(
 );
 ";
 
-/// The size a visitor may upload (Strapi's check was the same 5 MB).
+/// The size a visitor may upload (the same 5 MB as Strapi's check).
 pub const MAX_PUBLIC: usize = 5 * 1024 * 1024;
 const MAX_NAME: usize = 120;
 

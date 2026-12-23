@@ -15,7 +15,7 @@ const TenantCtx = createContext<Ctx>({ tenants: [], currentKey: "", setCurrentKe
 /** `switchVia="control"` (C4 step 6): the person signed in through webx-control, whose session is in one workspace
  * (`activeKey`). Choosing another moves the session there (/api/auth/switch) and reloads, since everything on the page belongs
  * to the workspace it was in; webx-control may send them to sign in there instead (another provider). Otherwise the choice is
- * kept in the browser, as before. */
+ * kept in the browser. */
 export function TenantProvider({ tenants, engine = "strapi", onRust = false, planLimits = true, activeKey, switchVia, children }: {
   tenants: Tenant[]; engine?: Engine; onRust?: boolean; planLimits?: boolean; activeKey?: string; switchVia?: "control"; children: React.ReactNode;
 }) {

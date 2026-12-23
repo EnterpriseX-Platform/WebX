@@ -1,12 +1,10 @@
-// The Visual Builder's own block-type catalog — extracted verbatim from
+// The Visual Builder's own block-type catalog — kept apart from
 // components/VisualBuilder.tsx (a "use client" component the server can't
 // import) so lib/agent/tools.ts's page-building tools (get_page_blocks/
 // insert_blocks/replace_block/remove_block/list_block_types) can share the
 // EXACT SAME definitions VisualBuilder.tsx's own palette/add/addAt/metaOf
 // use — one catalog, not a second copy that could drift. VisualBuilder.tsx
-// re-imports everything here; nothing about its own behavior changed by
-// this extraction (confirmed via `git diff` reducing to an import swap plus
-// the literal data moving, no logic changes).
+// imports everything here.
 //
 // Pure data + one pure lookup function — no React, no "use client", safe
 // for both the client (VisualBuilder.tsx) and the server (lib/agent/tools.ts)
@@ -18,9 +16,9 @@
 // none of.
 import { BUILT_IN_TEMPLATE, TEMPLATE_PACKS, builtInText, packOf } from "./templatePack";
 
-// `cat` groups the palette below into scannable sections once there were
-// enough block types that a single flat grid (20+ and growing) became a
-// pure scroll-and-scan exercise — see BLOCK_CATEGORIES just below.
+// `cat` groups the palette below into scannable sections, since a single
+// flat grid of 20+ and growing block types is a pure scroll-and-scan
+// exercise — see BLOCK_CATEGORIES just below.
 export const TYPES = [
   { comp: "block.hero", key: "vb.hero", icon: "layout", cat: "content", fields: [{ k: "kicker" }, { k: "heading" }, { k: "headingAccent", packOnly: true, label: { en: "Highlighted second line of the title", th: "บรรทัดที่สองของหัวข้อ (เน้นสี)" } }, { k: "subheading", ta: true }, { k: "ctaLabel" }, { k: "ctaUrl" }], def: { heading: "New hero", subheading: "Describe your offer here", ctaLabel: "Get started" } },
   { comp: "block.richtext", key: "vb.richtext", icon: "doc", cat: "content", fields: [{ k: "body", rich: true }], def: { body: "<p>Write something compelling…</p>" } },
@@ -30,8 +28,8 @@ export const TYPES = [
   // Live-data blocks (highlights/news-panel/video-channel/awards/faq): hold
   // only framing config — the content itself is pulled at request time from
   // the tenant's own banners/articles/videos/awards/faqs collections (see
-  // public-site/components/blocks/BlockRenderer.tsx), same as the legacy
-  // hardcoded sections already do. Nothing to preview inline here.
+  // public-site/components/blocks/BlockRenderer.tsx), same as the
+  // hardcoded sections do. Nothing to preview inline here.
   { comp: "block.highlights", key: "vb.highlights", icon: "img", cat: "live", fields: [], def: {} },
   { comp: "block.stat-row", key: "vb.statrow", icon: "grid", cat: "grids", fields: [], def: { items: [{ icon: "users", value: "0", label: "Label" }, { icon: "grid", value: "0", label: "Label" }] } },
   { comp: "block.news-panel", key: "vb.newspanel", icon: "doc", cat: "live", fields: [{ k: "newsTabLabel" }, { k: "articleTabLabel" }], def: { newsTabLabel: builtInText("news-panel.newsTabLabel", "News"), articleTabLabel: "บทความ" } },
@@ -111,9 +109,9 @@ export const TYPES = [
 // Shared by EVERY template that has a dialect of its own, one that brings
 // no block types of its own included (it would otherwise start with an empty
 // Toolbox) — see blockDialect.ts's GENERIC_WP_TYPES comment for which types
-// qualify and why, and for the bug this closes (a WordPress session with no
-// single home workspace cannot tell which template's prefix applies, so a
-// prefixed copy of these was resolved against the wrong template). `comp` is
+// qualify and why (a WordPress session with no single home workspace cannot
+// tell which template's prefix applies, so a prefixed copy of these would be
+// resolved against the wrong template). `comp` is
 // the bare stored `type` string, un-prefixed — `tpl` is deliberately
 // omitted; typesFor below gives these to ANY dialect but the built-in one
 // instead of gating on one specific `tpl` value.
@@ -128,9 +126,9 @@ export const GENERIC_TYPES = [
   { comp: "notice", key: "vb.wp.notice", icon: "doc", cat: "wp-shared", generic: true,
     fields: [{ k: "title" }, { k: "body", ta: true }, { k: "tone", select: ["info", "warn", "success"] }],
     def: { title: "", body: "", tone: "info" } },
-  // One template's own definition carried an extra `eyebrow` field another's
-  // didn't — included here (harmless as an always-present optional field
-  // for the other too, same convention already used throughout the catalogs).
+  // One template's own definition has an extra `eyebrow` field another's
+  // doesn't — included here (harmless as an always-present optional field
+  // for the other too, same convention used throughout the catalogs).
   { comp: "cta-band", key: "vb.wp.ctaband", icon: "cta", cat: "wp-shared", generic: true,
     fields: [{ k: "eyebrow" }, { k: "heading" }, { k: "body", ta: true }],
     items: { key: "actions", fields: [{ k: "label" }, { k: "href" }, { k: "variant", select: ["", "ghost"] }], def: { label: "", href: "#" } },
@@ -164,11 +162,11 @@ export const TEMPLATE_BLOCKS: Record<string, string[]> = Object.fromEntries(
 // no changes.
 export const ALL_TYPES = [...TYPES, ...GENERIC_TYPES, ...TEMPLATE_PACKS.flatMap((p) => p.types || [])];
 // Explicit shape so metaOf's return type includes a pack's optional
-// `items`/`tpl` fields without widening TYPES' own (much larger, pre-existing)
-// literal array — TS won't infer that merge automatically across a union.
+// `items`/`tpl` fields without widening TYPES' own (much larger) literal
+// array — TS won't infer that merge automatically across a union.
 // `when(b)` — optional per-field/per-items visibility gate, keyed off the
 // block's OWN current field values (e.g. FlexPanel's `layout` select).
-// Omitted means always visible, same as before this existed.
+// Omitted means always visible.
 export type ItemField = { k: string; ta?: boolean; select?: string[]; icon?: boolean; when?: (b: any) => boolean; bool?: boolean; dflt?: boolean; hint?: { en: string; th: string }; label?: { en: string; th: string }; src?: "dataset" | "datasetField"; optional?: boolean; packOnly?: boolean };
 export type BlockTypeMeta = {
   comp: string; key: string; icon: string; cat: string; fields: ItemField[]; def: any;

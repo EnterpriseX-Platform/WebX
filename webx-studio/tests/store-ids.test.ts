@@ -4,13 +4,13 @@
 //
 // They put an id into the address with encodeURIComponent, which leaves "." and ".." as they are, and fetch folds either into the path
 // around it: an id of ".." asked for the collection's parent. It writes a slash as %2F, which fetch keeps in the segment but the Rust
-// engine's and webx-control's routes decode and split again. Only ids Studio made itself reached these stores, and governed.* refuses a
-// dot, but a store does not rely on its callers (left open by the independent review of the content route fix, 15 Dec 2026; none of it
-// got anyone past a workspace check).
+// engine's and webx-control's routes decode and split again. Only ids Studio made itself reach these stores, and governed.* refuses a
+// dot, but a store does not rely on its callers.
 //
 // Checked here, for each store: a lone dot, nothing, a slash, an escape and a control character are refused with a 400 before anything is
 // sent (the fake fetch is asked nothing, not even the Rust engine's type list), and an ordinary id (a document id, a UUID, a workspace's
-// key, an e-mail address, a number) goes to the address it always did. Every name below is made up; odd characters are written as escapes.
+// key, an e-mail address, a number) goes to the address encodeURIComponent makes of it. Every name below is made up; odd characters are
+// written as escapes.
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -26,7 +26,7 @@ import { CmsError } from "../lib/cms/types";
 /** A label for any value, including the ones JSON.stringify refuses (a bigint) or prints as nothing (undefined). */
 const show = (v: unknown): string => { try { return JSON.stringify(v) ?? String(v); } catch { return String(v); } };
 
-/** What is not one plain segment, whatever the store. The first six are the ones the review named. */
+/** What is not one plain segment, whatever the store. */
 const BAD_IDS: unknown[] = [
   ".", "..", "a/b", "%2e%2e", "", "a\u0000b",
   "../x", "x/..", "a\\b", "..\\x", "a?b", "a#b", "a%b", "%2E%2E", "%2e", ".%2e", "a%2fb", "..%2f..", "%00",
@@ -36,7 +36,7 @@ const BAD_IDS: unknown[] = [
   -1, 1.5, NaN, Infinity, 2 ** 60, null, undefined, {}, [], ["abc"], true, 10n, Symbol("x"), new String("abc"), { toString: () => "abc" },
 ];
 
-/** An id and the segment encodeURIComponent made of it before: what a good call must still put into the address. */
+/** An id and the segment encodeURIComponent makes of it: what a good call puts into the address. */
 const GOOD_IDS: [unknown, string][] = [
   ["abc", "abc"],
   ["k3s9a8b7c6d5e4f3g2h1i0j9", "k3s9a8b7c6d5e4f3g2h1i0j9"],
@@ -52,7 +52,7 @@ const GOOD_IDS: [unknown, string][] = [
 ];
 
 describe("what is one plain segment", () => {
-  it("is every id an ordinary caller has, and the segment is what encodeURIComponent always made of it", () => {
+  it("is every id an ordinary caller has, and the segment is what encodeURIComponent makes of it", () => {
     for (const [id, segment] of GOOD_IDS) {
       assert.equal(isPathSegment(id), true, show(id));
       assert.equal(pathSegment(id), segment, show(id));
@@ -108,14 +108,14 @@ describe("the Rust adapter's ids", () => {
     assert.deepEqual(asked(), []);
   });
 
-  it("the carrier that was once an entry id for the Strapi adapter is refused here too", async () => {
+  it("an id that carries a path to another record, which the Strapi adapter refuses, is refused here too", async () => {
     globalThis.fetch = fakeFetch(answer);
     await assert.rejects(adapter().entries.get(UID, "../api::tenant.tenant/k3s9a8b7c6d5e4f3g2h1i0j9"), refused);
     await assert.rejects(adapter().entries.get(UID, ".."), refused);
     assert.deepEqual(asked(), []);
   });
 
-  it("a good id goes to the address it always did", async () => {
+  it("a good id goes to the address encodeURIComponent makes of it", async () => {
     globalThis.fetch = fakeFetch(answer);
     const a = adapter();
     await a.entries.get(UID, "k3s9a8b7c6d5e4f3g2h1i0j9", { locale: "en" });
@@ -159,7 +159,7 @@ describe("webx-control's records store's ids", () => {
     assert.deepEqual(asked(), []);
   });
 
-  it("a good id goes to the address it always did", async () => {
+  it("a good id goes to the address encodeURIComponent makes of it", async () => {
     const a = adapter();
     await a.entries.get(TEMPLATE, "d1");
     await a.entries.update(VERSION, "d 1", { label: "x" });
@@ -187,7 +187,7 @@ describe("webx-control's audit store's ids", () => {
     for (const id of BAD_IDS) await assert.rejects(createControlAuditAdapter(cfg).entries.get("x", id as string), refused, "get " + show(id));
     assert.deepEqual(asked(), []);
   });
-  it("a good id goes to the address it always did", async () => {
+  it("a good id goes to the address encodeURIComponent makes of it", async () => {
     const a = createControlAuditAdapter(cfg);
     await a.entries.get("x", "d1");
     await a.entries.get("x", "3f2504e0-4f89-11d3-9a0c-0305e82c3301");
@@ -220,7 +220,7 @@ describe("webx-control's queue store's ids", () => {
     await assert.rejects(createControlQueueAdapter(cfg).entries.get(JOB, ".."), refused);
     assert.equal(await createControlQueueAdapter(cfg).entries.get(JOB, "j1").then((r) => (r as any).documentId), "j1");
   });
-  it("a good id goes to the address it always did", async () => {
+  it("a good id goes to the address encodeURIComponent makes of it", async () => {
     const a = createControlQueueAdapter(cfg);
     await a.entries.get(JOB, "j1");
     await a.entries.get(SCHEDULE, "3f2504e0-4f89-11d3-9a0c-0305e82c3301");
@@ -293,7 +293,7 @@ describe("the sign-in broker's ids", () => {
     assert.deepEqual(asked(), []);
   });
 
-  it("a good id goes to the address it always did", async () => {
+  it("a good id goes to the address encodeURIComponent makes of it", async () => {
     const b = broker();
     const SID = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
     const MAIL = "O'Brien+Ann@Acme.Test";
@@ -334,7 +334,7 @@ describe("the sign-in broker's ids", () => {
     ]);
   });
 
-  it("the broker's other calls, which carry no id in the address, are as they were", async () => {
+  it("the broker's other calls, which carry no id in the address, go to their own addresses", async () => {
     const b = broker();
     await b.signIn({ issuer: "https://idp.test", subject: "s", email: "ann@acme.test", emailVerified: true, amr: [], tenantKey: "acme" });
     await b.completeMfa("p1", "123456");

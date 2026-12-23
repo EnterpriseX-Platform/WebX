@@ -2,14 +2,17 @@
 // in this process. Shared by the tests that ask what a member of one workspace reaches of another's through those routes. Made-up names
 // only; nothing here reaches a network.
 //
-// What the fake does is measured, not guessed. On 15 Dec 2026, on a scratch Strapi 5.48.0 with a database of its own, two workspaces and a
-// row of every content type for each, the engine itself answered (its content-manager API, the caller's own token):
+// What the fake does is measured, not guessed: against a scratch Strapi 5.48.0 with a database of its own, two workspaces and a
+// row of every content type for each, the engine itself answers (its content-manager API, the caller's own token):
 //  - an Editor on a workspace's roster, for a type the engine's tenant hook scopes (strapi-cms/src/index.ts, SCOPED): the own workspace's
 //    rows, and 403 for the other's, in a read by id as in a list;
-//  - the same Editor, for every other type: every row, whichever workspace it belongs to (the registry, search embeddings, page templates,
-//    page snapshots, A/B counters, the Stripe ledger, the agent's records, custom roles, sign-in records, audit rows, field policies);
+//  - the same Editor, for one of the platform's own record types (strapi-cms/src/utils/platform-types.ts: the registry, search embeddings,
+//    page templates, page snapshots, A/B counters, the payment ledger, the agent's records, custom roles, sign-in records, audit rows, field
+//    policies): a 403 for every read and every write, as for an Author and for an Editor on no roster (PLATFORM below): the engine takes the
+//    content-manager actions on those types off its default roles at every start, and its hook refuses a person's own session whatever its
+//    role holds, but for the own workspace's rows of the types that hold no secret;
 //  - an Author (Strapi's own role) on the roster: no row at all except one she made herself, in a read by id, in a list and in a write;
-//  - an Editor on no workspace's roster: not narrowed at all (every row of every type);
+//  - an Editor on no workspace's roster: not narrowed at all (every row of a scoped type), and nothing of the platform's records;
 //  - a publish or an unpublish of a type with no draft and published versions: a 500, for every row (PUBLISHABLE below).
 // And the account Studio makes its bookkeeping calls with (the scheduler, a Super Admin) is narrowed by nothing, so what Studio reads on
 // its credential reaches the caller only as far as Studio's own rules let it. tests/generic-route-coverage.test.ts asks the fake itself
@@ -57,7 +60,23 @@ export const ENGINE_SCOPED_COPY = [
   "api::breaking-news.breaking-news", "api::dataset.dataset", "api::search-stat.search-stat", "api::block-type.block-type", "api::icon.icon",
   "api::release.release", "api::review.review",
 ];
+/** The platform's own record types, as the engine keeps them (strapi-cms/src/utils/platform-types.ts): a person's own session changes none
+ * of them and reads, at most, the own workspace's rows of those that hold no secret. Read from there when this checkout has it and from the
+ * copy below when it does not. tests/generic-route-coverage.test.ts keeps the copy equal to the file. */
+export const ENGINE_PLATFORM_COPY = [
+  "api::tenant.tenant", "api::field-policy.field-policy", "api::custom-role.custom-role", "api::audit-log.audit-log", "api::page-template.page-template",
+  "api::page-version.page-version", "api::doc-embedding.doc-embedding", "api::agent-thread.agent-thread", "api::agent-job.agent-job",
+  "api::agent-schedule.agent-schedule", "api::mfa-enrollment.mfa-enrollment", "api::sso-credential.sso-credential",
+  "api::stripe-webhook-event.stripe-webhook-event", "api::ab-event.ab-event",
+];
 export const PRODUCT = path.resolve(__dirname, "..", "..", "..");
+export function enginePlatformFromSource(): string[] | null {
+  const file = path.join(PRODUCT, "strapi-cms", "src", "utils", "platform-types.ts");
+  if (!fs.existsSync(file)) return null;
+  const body = /export const PLATFORM_TYPES[^=]*= \{([\s\S]*?)\n\};/.exec(fs.readFileSync(file, "utf8"))?.[1] ?? "";
+  return [...body.matchAll(/'(api::[a-z-]+\.[a-z-]+)': \{\s*workspace:/g)].map((m) => m[1]);
+}
+export const PLATFORM = new Set(enginePlatformFromSource() ?? ENGINE_PLATFORM_COPY);
 export function engineScopedFromSource(): string[] | null {
   const file = path.join(PRODUCT, "strapi-cms", "src", "index.ts");
   if (!fs.existsSync(file)) return null;
@@ -155,11 +174,12 @@ function engine(url: string, init?: RequestInit): Response {
   }
   const who = /^Bearer legacy-(\w+)$/.exec(h.get("authorization") || "")?.[1];
   let account = who ? ACCOUNTS[who] : undefined;
+  const carrier = account; // the account the call came on, whoever it then acts for
   // A person signed in through webx-control, or a background job, reaches the engine on the scheduler's credential and names who is acting
   // in headers; the engine believes them from a service account only, for a person on the named workspace's roster who has an account of
   // their own, and then scopes and polices the call as that person (strapi-cms/src/index.ts, actingIdentity). Modelled on that source, not
-  // measured on a running engine (the signed token of C4 step 8 is not made here: the old headers are what a workspace that still signs in
-  // the old way is acted for with).
+  // measured on a running engine (the signed token of C4 step 8 is not made here: the unsigned headers are what a workspace that signs in
+  // with the engine's own token is acted for with).
   const actingEmail = (h.get("x-webx-acting-email") || "").toLowerCase(), actingTenant = h.get("x-webx-acting-tenant") || "";
   if (account?.email === ACCOUNTS.scheduler.email && (actingEmail || actingTenant)) {
     const roster = world.tenants.find((t) => t.key === actingTenant);
@@ -190,6 +210,10 @@ function engine(url: string, init?: RequestInit): Response {
   // account that is on no roster (which is why that account is not narrowed at all)
   const mine = isSuper ? null : (world.tenants.find((t) => (t.adminEmails || []).includes(account.email))?.key ?? null);
   const rows = world.tables[uid] ?? [];
+  // one of the platform's own record types asked with a person's own token (the shared account keeps its rules, whoever it acts for): the
+  // engine's default roles hold no content-manager action on them, so a person's own call is refused whatever it asks (a custom role that
+  // an operator gave one reads the own workspace's rows of the types that hold no secret, which the engine's own tests ask, not this fake)
+  if (PLATFORM.has(uid) && carrier?.email !== ACCOUNTS.scheduler.email && !isSuper) return refuse(403, "ForbiddenError", "Policy Failed");
   // what the caller's engine role lets them see of a table: an Author, only what they made; an Editor, all, narrowed by the hook where it applies
   const reaches = (r: Row): boolean => {
     if (isSuper) return true;
@@ -280,7 +304,7 @@ export function resetWorld(): void {
   seen = [];
   nextId = 900;
   lib.gov.invalidateTenantCache();
-  lib.gov.invalidateFieldPolicyCache?.(); // the policies a test left are not the next test's (an older Studio has no such cache to clear)
+  lib.gov.invalidateFieldPolicyCache?.(); // the policies a test left are not the next test's
 }
 
 // ---- a person signed in through webx-control: a control plane faked here, which signs session tokens as the real one does (EdDSA, its key set
@@ -302,7 +326,8 @@ function controlPlaneFake(url: string): Response {
     const status = controlSessions.get(decodeURIComponent(session[1]));
     return status ? json({ data: status }) : json({ error: { message: "no such session" } }, 404);
   }
-  // no sign-in settings for any workspace (they sign in the old way as well), and no acting token to give: the engine is told who acts in the headers
+  // no sign-in settings for any workspace (every workspace also signs in with the engine's own sign-in), and no acting token to give:
+  // the engine is told who acts in the headers
   return json({ error: { message: "this fake gives sessions and keys only" } }, 404);
 }
 /** Switches sign-in through webx-control on, against the control plane faked here; call from `beforeEach`, after resetWorld. */
@@ -340,10 +365,10 @@ export function wordpressMember(name: string, wordpressUser: string): string {
   return name;
 }
 
-/** The cookie header of `who`: a key of ACCOUNTS (the engine's own token, as before) or a name made by controlMember or wordpressMember. */
+/** The cookie header of `who`: a key of ACCOUNTS (the engine's own token) or a name made by controlMember or wordpressMember. */
 const cookieFor = (who: string) => controlCookies.get(who) ?? "webx_session=legacy-" + who;
 
-/** Runs `fn` as `who` (a key of ACCOUNTS, signed in with the engine's own token as before, or a name made by controlMember): inside a
+/** Runs `fn` as `who` (a key of ACCOUNTS, signed in with the engine's own token, or a name made by controlMember): inside a
  * request, as a route handler is. */
 export async function asMember<T>(who: string, fn: () => Promise<T>): Promise<T> {
   const cookie = cookieFor(who);

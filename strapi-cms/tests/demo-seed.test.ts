@@ -20,7 +20,7 @@ test('production gets it only when asked', () => {
   assert.equal(seeds({ fresh: true, nodeEnv: 'production', setting: 'true' }), true);
 });
 
-test('a database that is not fresh is left alone: from before the note, or already seeded', () => {
+test('a database that is not fresh is left alone: one that has no note of the seed, or one already seeded', () => {
   assert.equal(seeds({}), false);
   assert.equal(seeds({ state: 'done' }), false);
   assert.equal(seeds({ state: 'done', fresh: true }), false);

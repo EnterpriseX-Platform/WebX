@@ -1,12 +1,12 @@
 // What a list query to the Rust engine may name (lib/cms/rust.ts). The field, the operator, the sort and the status come from the request
-// (lib/cms/route-helpers.ts parseQuery takes ?filter= as JSON) and went into the query string as they came, as the Strapi adapter's once
-// did (buildQuery in strapi.ts, fixed in the C4 step 6 review): a sort of "title&status=draft" added a parameter of its own. The independent
-// review of the content route fix (15 Dec 2026) left the Rust side open; none of it got anyone past a workspace check, because the engine
-// scopes every call to its token's workspace.
+// (lib/cms/route-helpers.ts parseQuery takes ?filter= as JSON) and are put into the query string as they come, so they are checked first,
+// as the Strapi adapter's are (buildQuery in strapi.ts): a sort of "title&status=draft" would add a parameter of its own. Nothing of it
+// would get anyone past a workspace check, because the engine scopes every call to its token's workspace.
 //
 // Checked here: what the engine's list route takes (read from its source where this checkout has it), that what Studio can ask and the
-// engine answers still goes out exactly as before, and that anything else is a 400 before the engine is asked anything, not even for its
-// type list. Every name is made up; odd characters are written as escapes.
+// engine answers goes out in the one form written out below (the parameters in a fixed order, the values percent-encoded), and that
+// anything else is a 400 before the engine is asked anything, not even for its type list. Every name is made up; odd characters are
+// written as escapes.
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -45,7 +45,8 @@ async function addressOf(query?: EntryQuery): Promise<string> {
 }
 const refused = (e: any) => e instanceof CmsError && e.status === 400;
 
-/** The query string as lib/cms/rust.ts wrote it at e31cd07, before the names were checked: what a good query must still come to. */
+/** The query string a good query comes to: page, pageSize, sort, status, _q (trimmed), locale, then the filters in the order given, with the
+ * values percent-encoded (the workspace's own filter is left out). */
 function before(q?: EntryQuery): string {
   if (!q) return "";
   const parts: string[] = [];
@@ -62,7 +63,7 @@ function before(q?: EntryQuery): string {
   return parts.length ? "?" + parts.join("&") : "";
 }
 
-/** Queries Studio really makes, and the ones the content screens could: each must come to what it always came to. */
+/** Queries Studio really makes, and the ones the content screens could: each must come to the query string `before` writes out. */
 const GOOD: [string, EntryQuery | undefined][] = [
   ["no query", undefined],
   ["an empty one", {}],
@@ -79,11 +80,11 @@ const GOOD: [string, EntryQuery | undefined][] = [
   ["the empty status and the empty sort", { status: "", sort: "" }],
   ["a page and a page size of nothing and of the most", { page: 0, pageSize: 100_000 }],
   ["a value with every awkward character", { filter: [{ field: "title", op: "eq", value: "x]&filters[tenant][key][$eq]=other" }], q: "a&b=c#d" }],
-  ["a locale is escaped, as it always was", { locale: "th&status=draft" }],
+  ["a locale is escaped", { locale: "th&status=draft" }],
   ["a value that is not text", { filter: [{ field: "n", op: "eq", value: 3 }, { field: "flag", op: "eq", value: true }, { field: "gone", op: "eq", value: null }] }],
 ];
 
-describe("a good list query goes out exactly as it did", () => {
+describe("a good list query goes out in the one form written out above", () => {
   for (const [label, query] of GOOD) {
     it(label, async () => {
       assert.equal(await addressOf(query), before(query));

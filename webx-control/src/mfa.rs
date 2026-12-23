@@ -1,6 +1,6 @@
 //! A second factor kept by control (docs/c4-identity-plan.md, step 4, decision D20): TOTP as every authenticator app does it
 //! (RFC 6238: HMAC-SHA-1 over 30-second steps, 6 digits, one step either side for a phone's clock), and eight single-use recovery
-//! codes. What Studio does today (lib/totp.ts, governance.ts), with what its review found missing:
+//! codes. The rules kept here (Studio's own version of this is lib/totp.ts and governance.ts):
 //!  - the authenticator secret is sealed (secrets.rs), bound to its user; recovery codes are kept only as tags (HMAC under a key
 //!    derived from WEBX_CONTROL_SECRET_KEY), never as plain SHA-256;
 //!  - a code that was accepted is never accepted again: the last time step used is kept (no replay within its 90 seconds);
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS mfa(
 );
 ";
 
-/// A table made before `removed_at` existed gets it (idempotent).
+/// A table without `removed_at` gets it (idempotent).
 pub fn migrate(conn: &Connection) -> Result<(), String> {
     let cols = conn.columns("mfa").map_err(|e| e.to_string())?;
     if !cols.iter().any(|c| c == "removed_at") {
@@ -51,7 +51,7 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
 
 /// How long an unenrolled person may keep working after a workspace starts requiring a second factor (Studio's MFA_GRACE_DAYS).
 pub const GRACE_SECS: i64 = 14 * 86_400;
-/// Failed codes allowed per user within FAILURE_WINDOW_SECS (Studio's MFA_MAX_ATTEMPTS, now counted in the database).
+/// Failed codes allowed per user within FAILURE_WINDOW_SECS (Studio's MFA_MAX_ATTEMPTS, counted in the database here).
 pub const MAX_FAILURES: i64 = 8;
 pub const FAILURE_WINDOW_SECS: i64 = 600;
 /// An enrolment not confirmed within this long has to be started again.

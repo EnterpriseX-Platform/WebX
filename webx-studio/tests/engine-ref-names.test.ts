@@ -1,6 +1,6 @@
 // Every content type the product names passes the rule that guards what goes into an engine's address (lib/cms/engineRef.ts).
 //
-// The rule was tried on a short list written by hand when it was made (tests/engine-ref.test.ts). A name it refused would not fail anything
+// The rule is tried on a short list written by hand in tests/engine-ref.test.ts. A name it refused would not fail anything
 // there: it would make one content type unreadable in every workspace, quietly, as a 400 from the generic content route. So this reads the
 // names where they are kept: the content model and Strapi's copy of it, and every string in Studio's own source that is written like a
 // content type's name, and asks the rule about each. A type added tomorrow with a name the rule does not take is found here.

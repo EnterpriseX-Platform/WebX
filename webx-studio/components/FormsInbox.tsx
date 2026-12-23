@@ -6,13 +6,9 @@ import { useTenant } from "./TenantProvider";
 import { cms, CmsError } from "@/lib/cms";
 
 type Row = Record<string, any>;
-// Phase 7 — engine-aware: a WordPress-engine session now
-// has these natively in WordPress (wp:complaint/wp:application/
-// wp:contact-message), not Strapi. Was previously silently broken for those
-// sessions (hardcoded Strapi uids the wordpress adapter didn't recognize —
-// swallowed by the catch block below into an always-empty "no submissions"
-// list). Strapi-engine sessions keep using the same uids as before,
-// unchanged.
+// Phase 7 — engine-aware: a WordPress-engine session has these natively in
+// WordPress (wp:complaint/wp:application/wp:contact-message), not Strapi;
+// Strapi-engine sessions use the Strapi uids.
 function tabsFor(engine: "strapi" | "wordpress") {
   return engine === "wordpress"
     ? [

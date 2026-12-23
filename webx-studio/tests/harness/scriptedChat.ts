@@ -1,7 +1,7 @@
 // A scripted stand-in for the LLM. Every request is checked against the
 // provider protocol invariants first; a violation fails the request with a
-// provider-style 400, which is exactly how bug 3 (unanswered tool calls)
-// failed against Kimi live.
+// provider-style 400, which is how a provider answers a conversation with
+// unanswered tool calls.
 import { LlmError } from "../../lib/agent/engine/errors";
 import { checkProtocol, type ProtocolViolation } from "../../lib/agent/engine/invariants";
 import type { ChatReply, ChatRequest, ToolCall } from "../../lib/agent/engine/types";

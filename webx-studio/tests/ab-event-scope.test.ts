@@ -1,12 +1,10 @@
 // The A/B test's counters (api::ab-event.ab-event): one row for each view or conversion of a landing page's variant, written by the public
 // site and read by the Visual Builder's A/B panel for the landing page it has open (a list filtered to that page's id). A row names the page
-// and no workspace, and the engine's tenant hook does not look at the type, so through the generic content routes an Editor of one
-// workspace read every workspace's counters (and, with the page ids it lists, knew every workspace's landing pages), and could write any
-// row. The routes now read the counters through the page they count: only for one page, named by its id, that the caller can read, and
-// they write none for anyone in a workspace (nothing in Studio does; the public site has a create of its own on the engine); an operator,
-// the platform's own administrator who is on no workspace's roster, reads them all and may write them, as before. Called here as members of
-// two made-up workspaces, in this process, against an engine faked by tables of rows (tests/helpers/fake-engine.ts); nothing here reaches
-// a network.
+// and no workspace, and the engine's tenant hook does not look at the type, so the generic content routes read the counters through the
+// page they count: only for one page, named by its id, that the caller can read, and they write none for anyone in a workspace (nothing in
+// Studio does; the public site has a create of its own on the engine). An operator, the platform's own administrator who is on no
+// workspace's roster, reads them all and may write them. Called here as members of two made-up workspaces, in this process, against an
+// engine faked by tables of rows (tests/helpers/fake-engine.ts); nothing here reaches a network.
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { SECRET, STRAPI, api, callsFor, idsOf, installFakeEngine, removeFakeEngine, resetWorld, show, world } from "./helpers/fake-engine";
@@ -35,17 +33,19 @@ beforeEach(() => {
 const pinned = (ref: string, ...more: { field: string; op: "eq" | "ne" | "contains"; value: string }[]) => [{ field: "documentRef", op: "eq" as const, value: ref }, ...more];
 const askedAboutCounters = () => callsFor(AB);
 
-describe("the fake engine answers as the measured engine did", () => {
-  it("hands an Editor every workspace's counters, and the landing pages only of her own; an Author none that she did not make", async () => {
+describe("the fake engine answers as the measured engine does", () => {
+  it("hands an Editor or an Author none of the counters, and the landing pages only of her own workspace; the shared account all of them", async () => {
     const raw = async (who: string, uid: string, id = "") => {
       const r = await fetch(`${STRAPI}/content-manager/collection-types/${uid}${id ? "/" + id : ""}`, { headers: { authorization: "Bearer legacy-" + who, "x-internal-secret": SECRET } });
       return { status: r.status, json: await r.json() };
     };
-    assert.equal((await raw("ann", AB)).json.results.length, 6);
-    assert.equal((await raw("ann", AB, "ab-4")).status, 200);
+    assert.equal((await raw("ann", AB)).status, 403);
+    assert.equal((await raw("ann", AB, "ab-4")).status, 403);
+    assert.equal((await raw("abe", AB)).status, 403);
+    assert.equal((await raw("scheduler", AB)).json.results.length, 6);
+    assert.equal((await raw("scheduler", AB, "ab-4")).status, 200);
     assert.equal((await raw("ann", LANDING, "land-acme-1")).status, 200);
     assert.equal((await raw("ann", LANDING, "land-globex-1")).status, 403);
-    assert.equal((await raw("abe", AB)).json.results.length, 0);
     assert.equal((await raw("abe", LANDING, "land-acme-1")).status, 403);
   });
 });
@@ -91,17 +91,20 @@ describe("the generic content routes read the A/B counters", () => {
     assert.equal((await api.get("nan", AB, "ab-4")).status, 200);
   });
 
-  it("to an Author only for a page she can read herself (the engine allows her the pages she made), and then none she did not make", async () => {
+  it("to an Author only for a page she can read herself (the engine allows her the pages she made), and then the counters of that page alone", async () => {
     assert.equal((await api.list("abe", AB, { filter: pinned("land-acme-1") })).status, 403);
     assert.equal((await api.get("abe", AB, "ab-1")).status, 403);
     world.tables[LANDING].push({ documentId: "land-abe-1", locale: "en", tenant: "acme", createdBy: 42, title: "Abe's landing" });
     world.tables[AB].push({ documentId: "ab-7", documentRef: "land-abe-1", variant: "A", kind: "view" });
+    // Studio reads the counters with the shared account (the engine gives a person's own session none), through the page they count
     const hers = await api.list("abe", AB, { filter: pinned("land-abe-1") });
     assert.equal(hers.status, 200, show(hers.json));
-    assert.deepEqual(idsOf(hers), [], "the engine shows an Author only the rows she made, and the public site made these");
+    assert.deepEqual(idsOf(hers), ["ab-7"], "the counters of the page she made, and no others");
+    assert.equal((await api.get("abe", AB, "ab-7")).status, 200);
+    assert.equal((await api.get("abe", AB, "ab-1")).status, 403, "a counter of a page she cannot read is still refused");
   });
 
-  it("all of them to the platform's own administrator, who is in no workspace, as before; none to an account on no roster", async () => {
+  it("all of them to the platform's own administrator, who is in no workspace; none to an account on no roster", async () => {
     assert.equal(idsOf(await api.list("root", AB)).length, 6);
     assert.equal((await api.get("root", AB, "ab-4")).status, 200);
     assert.equal((await api.list("dan", AB, { filter: pinned("land-acme-1") })).status, 403);

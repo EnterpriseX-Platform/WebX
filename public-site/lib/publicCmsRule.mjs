@@ -8,8 +8,8 @@
 //   otherwise                 → STRAPI_URL (local development keeps working)
 //
 // WordPress follows the same rule with PUBLIC_WORDPRESS_URL / WORDPRESS_URL
-// (default http://localhost:8081/wp-json). The older NEXT_PUBLIC_WORDPRESS_URL
-// still counts as an explicit browser address when it is set.
+// (default http://localhost:8081/wp-json). NEXT_PUBLIC_WORDPRESS_URL counts as
+// an explicit browser address too when it is set, unless PUBLIC_WORDPRESS_URL is.
 
 export const isLocalUrl = (u) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(String(u || ""));
 

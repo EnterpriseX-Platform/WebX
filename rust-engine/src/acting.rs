@@ -12,9 +12,9 @@
 //!   a super admin acting in a workspace: everything there. A role the catalogue does not know: nothing.
 //!
 //! "Own" is what was made for them (the `owners` table records the person's webx-control id when an entry or file is made). Reads
-//! are the tenant's for every role but none (an author reads the tenant's entries, as before: the difference from Strapi is written
-//! in the plan). A custom role, read from webx-control (`GET /engine/tenants/<key>/custom-roles`, kept 15 seconds), only takes away;
-//! one webx-control does not have allows nothing. Without the two variables the write token alone decides, as before.
+//! are the tenant's for every role but none (an author reads the tenant's entries: the difference from Strapi is written in the
+//! plan). A custom role, read from webx-control (`GET /engine/tenants/<key>/custom-roles`, kept 15 seconds), only takes away;
+//! one webx-control does not have allows nothing. Without the two variables the write token alone decides.
 //!
 //! The token is checked as webx-control checks its own (`identity::verify_token`): EdDSA, the key `kid` names in the published key
 //! set (kept five minutes, read again for an unknown key id at most once a minute, kept a day while webx-control cannot be reached),

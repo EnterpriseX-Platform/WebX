@@ -9,7 +9,7 @@
 // attempt limit as signing in, so it cannot be guessed here either.
 //
 // Left for the identity work (docs/c4-identity-plan.md step 4): the old factor still stops counting between starting and
-// confirming, and a code just used to sign in still works here within its 30 seconds.
+// confirming, and a code just used at sign-in still works here within its 30 seconds.
 import { CmsError } from "./types";
 
 export type MfaEnrollmentRow = { documentId?: string; id?: string | number; enabled?: boolean };

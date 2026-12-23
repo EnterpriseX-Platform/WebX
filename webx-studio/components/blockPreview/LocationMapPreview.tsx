@@ -4,10 +4,10 @@
 // "use client"), same reason: Leaflet touches window/document at import
 // time and would throw during webx-studio's own SSR render otherwise.
 //
-// Leaflet (BSD-2-Clause) is used directly, as on the public site. A wrapper
-// library used to sit between this file and it; it was under the Hippocratic
-// License 2.1, which is not an open-source licence, so a public edition
-// cannot depend on it.
+// Leaflet (BSD-2-Clause) is used directly, as on the public site, with no
+// wrapper library between this file and it: a wrapper under the Hippocratic
+// License 2.1 (not an open-source licence) could not be a dependency of a
+// public edition.
 //
 // One addition this copy needs that the real one doesn't: RealPreview.tsx
 // renders via ReactDOM.createPortal into a cross-document <iframe srcDoc>.

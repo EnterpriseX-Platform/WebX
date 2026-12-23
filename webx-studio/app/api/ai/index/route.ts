@@ -1,12 +1,11 @@
 // RAG indexer: chunk published tenant content → embed (LLM-agnostic) → store
 // vectors via the pluggable vector store (in-app cosine or pgvector).
 //
-// Tenant scoping: see app/api/ai/search/route.ts's header comment — this
-// route had the same bug (client-supplied `tenant` trusted outright), and
-// it's actually worse here since it's a WRITE: any authenticated editor of
-// ANY tenant could tag their own content as another tenant's, poisoning that
-// tenant's search results. Fixed the same way: derive tenant from the
-// caller's own session instead of trusting the body.
+// Tenant scoping: see app/api/ai/search/route.ts's header comment. This
+// route WRITES, so the tenant is derived from the caller's own session and
+// never trusted from the body: a client-supplied `tenant` would let any
+// authenticated editor of ANY tenant tag their own content as another
+// tenant's, poisoning that tenant's search results.
 import { NextRequest, NextResponse } from "next/server";
 import { engineAuth, engineAuthHeaders } from "@/lib/engineAuth";
 import { embed, llmConfigured } from "@/lib/llm";
@@ -31,12 +30,16 @@ export async function POST(req: NextRequest) {
   catch (e) { if (e instanceof CmsError) return NextResponse.json({ error: e.message }, { status: e.status }); throw e; }
   let tenant: string;
   try {
-    await requireUser();
+    const user = await requireUser();
     const eff = await resolveMyTenant();
     // Same rule as ai/search: a scoped caller can only ever index their own
-    // tenant's content — the body's tenant is ignored, not trusted. An
-    // unscoped (super-admin) caller must name one explicitly.
+    // tenant's content — the body's tenant is ignored, not trusted. Only the
+    // engine's own super admin names one explicitly. Anyone else whom no
+    // roster places is refused by requireUser() above, and by the line
+    // below as well, so that this route does not read "no workspace" as
+    // "any workspace" if that rule moves.
     if (eff) tenant = eff.key;
+    else if (!user.isSuperAdmin) throw new CmsError("This account belongs to no workspace.", 403);
     else if (typeof requestedTenant === "string" && requestedTenant) tenant = requestedTenant;
     else return NextResponse.json({ error: "tenant required" }, { status: 400 });
   } catch (e: any) {

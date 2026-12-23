@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS search_stat_imports(
 );
 ";
 
-/// The tables, and the columns a database made before imports existed lacks (idempotent).
+/// The tables, and the `copied_count` and `copied_zero` columns where a table lacks them (idempotent).
 pub fn init(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(DDL).map_err(e)?;
     let cols = conn.columns("search_stats").map_err(e)?;
@@ -462,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn a_database_made_before_imports_gets_the_columns_and_keeps_its_rows() {
+    fn a_database_without_the_import_columns_gets_them_and_keeps_its_rows() {
         let c = crate::db::test_db();
         c.execute_batch("CREATE TABLE search_stats(id INTEGER PRIMARY KEY AUTOINCREMENT, document_id TEXT NOT NULL UNIQUE, tenant_key TEXT NOT NULL, locale TEXT NOT NULL, query TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, results INTEGER NOT NULL DEFAULT 0, zero_count INTEGER NOT NULL DEFAULT 0, last_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(tenant_key, locale, query))").unwrap();
         log(&c, "initech", "old", "th", 1, 100, NOW).unwrap();

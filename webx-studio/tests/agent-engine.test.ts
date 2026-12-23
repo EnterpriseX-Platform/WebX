@@ -1,7 +1,7 @@
-// Engine regression tests (Phase 9, M1): the loop bugs found dogfooding the
-// agent with Kimi K3, plus crash and resume behaviour. Everything runs
-// in-process against lib/agent/engine with a scripted model, and every
-// request the engine sends is checked against the provider protocol.
+// Engine tests (Phase 9, M1): the loop's tool data, tool-call limit, turn
+// limit and reasoning passthrough, plus crash and resume behaviour.
+// Everything runs in-process against lib/agent/engine with a scripted model,
+// and every request the engine sends is checked against the provider protocol.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
@@ -50,7 +50,7 @@ const stoppedEvents = (events: AgentEvent[]) =>
 
 const exchanges = (cp: RunCheckpoint) => cp.history.filter((h): h is ExchangeItem => h.kind === "exchange");
 
-describe("bug 2 — tool data reaches the model", () => {
+describe("tool data reaches the model", () => {
   test("an id returned by a create call is visible on the next request", async () => {
     const tools = fakeTools({
       create_draft_entry: { write: true, run: () => ({ ok: true, summary: "Created draft", data: { uid: "api::news.news", id: "doc-123" } }) },
@@ -104,7 +104,7 @@ describe("bug 2 — tool data reaches the model", () => {
   });
 });
 
-describe("bug 3 — more tool calls than the per-turn limit", () => {
+describe("more tool calls than the per-turn limit", () => {
   test("every call gets an answer, and only the first N run", async () => {
     const tools = fakeTools({ get_entry: { run: (a) => ({ ok: true, summary: `Loaded ${a.id}`, data: { id: a.id } }) } });
     const calls = Array.from({ length: 18 }, (_, i) => toolCall("get_entry", { id: `e${i}` }, `c${i}`));
@@ -146,7 +146,7 @@ describe("bug 3 — more tool calls than the per-turn limit", () => {
   });
 });
 
-describe("bug 5 — running out of turns", () => {
+describe("running out of turns", () => {
   test("stops resumably with a message, and the saved checkpoint finishes the work", async () => {
     const tools = fakeTools({
       create_draft_entry: { write: true, run: (a) => ({ ok: true, summary: `Created ${a.n}`, data: { uid: "api::news.news", id: `d${a.n}` } }) },
@@ -199,7 +199,7 @@ describe("bug 5 — running out of turns", () => {
   });
 });
 
-describe("bug 6 — reasoning passthrough", () => {
+describe("reasoning passthrough", () => {
   test("Kimi's reasoning_content is echoed on its own tool-call message within the turn", async () => {
     const tools = fakeTools({ get_entry: { run: () => ({ ok: true, summary: "Loaded" }) } });
     const chat = scriptedChat([

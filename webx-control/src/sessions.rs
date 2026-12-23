@@ -1,5 +1,6 @@
 //! Sessions (docs/c4-identity-plan.md, step 2): who is signed in, for how long, and how to end that. Studio is the only
-//! caller (the "broker", with its own credential), and it is not calling yet: nothing here changes who can sign in to anything.
+//! caller (the "broker", with its own credential). A workspace signs in through control only when its `mode` says so (below): for
+//! a `legacy` workspace nothing here changes who can sign in.
 //!
 //! A person signs in at their workspace's OIDC provider, Studio completes that exchange (decision D17) and hands control what
 //! the provider said: {issuer, subject, e-mail, whether the provider verified it}. Control decides, as below, and creates a
@@ -33,7 +34,7 @@ use crate::params;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-/// How a workspace signs in (step 3): `mode` legacy (Studio's old way only; control makes no session), both, or control.
+/// How a workspace signs in (step 3): `mode` legacy (the engine's own sign-in only; control makes no session), both, or control.
 const WORKSPACE_IDENTITY: &str = "
 CREATE TABLE IF NOT EXISTS workspace_identity(
   tenant_key TEXT PRIMARY KEY,
@@ -50,7 +51,7 @@ CREATE TABLE IF NOT EXISTS workspace_identity(
   updated_at TEXT NOT NULL
 );";
 
-/// The other tables; `migrate` makes `workspace_identity` (and brings one from step 2 up to date).
+/// The other tables; `migrate` makes `workspace_identity` (and rebuilds one that has no `mode`).
 pub const DDL: &str = "
 CREATE TABLE IF NOT EXISTS identities(
   issuer TEXT NOT NULL,
@@ -92,11 +93,12 @@ CREATE TABLE IF NOT EXISTS auth_pending(
 );
 ";
 
-/// A sign-in that waits for the person's second factor lasts this long (Studio's MFA cookie did too).
+/// A sign-in that waits for the person's second factor lasts this long (the same as Studio's MFA cookie).
 const PENDING_SECS: i64 = 300;
 
-/// Make `workspace_identity`, or bring the one step 2 made up to date: that one had no `mode`, client or MFA policy, and needed an
-/// issuer. Its rows keep their provider and come out `legacy`: no workspace signs in through control until an operator says so.
+/// Make `workspace_identity`, or rebuild one that has no `mode` (such a table has no client or MFA policy columns either, and
+/// requires an issuer). Its rows keep their provider and come out `legacy`: no workspace signs in through control until an
+/// operator says so.
 /// Idempotent, and in one transaction.
 pub fn migrate(conn: &Connection) -> Result<(), String> {
     let tx = conn.unchecked_transaction().map_err(e)?;
@@ -114,12 +116,12 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
     } else {
         tx.execute_batch(WORKSPACE_IDENTITY).map_err(e)?;
     }
-    // sessions made before step 4 had no scope: they were all full
+    // a session stored without a scope is a full one
     let cols = tx.columns("sessions").map_err(e)?;
     if !cols.is_empty() && !cols.iter().any(|c| c == "scope") {
         tx.execute_batch("ALTER TABLE sessions ADD COLUMN scope TEXT NOT NULL DEFAULT 'full'").map_err(e)?;
     }
-    // how the second factor was given (step 7 review): sessions from before have none recorded, and count as a code
+    // how the second factor was given: a session with none recorded counts as a code
     if !cols.is_empty() && !cols.iter().any(|c| c == "mfa_via") {
         tx.execute_batch("ALTER TABLE sessions ADD COLUMN mfa_via TEXT").map_err(e)?;
     }
@@ -257,7 +259,7 @@ impl Policy {
 /// An issuer is an https URL without query or fragment (http only for a provider on this machine, for development), and never a
 /// discovery document's own address: an issuer containing `/.well-known/` is fetched as given by Studio's OIDC client, which then
 /// does not compare the `issuer` the document declares with it, so such a document could claim another workspace's provider
-/// (C4 step 6 review: an OIDC mix-up).
+/// (an OIDC mix-up).
 pub fn valid_issuer(s: &str) -> bool {
     if s.len() > 2048 || s.chars().any(|c| c.is_control() || c.is_whitespace()) || s.contains(['?', '#', '@']) || s.contains("/.well-known/") {
         return false;
@@ -567,7 +569,7 @@ struct Session {
     /// "full", or "enroll" (it may only set up a second factor)
     scope: String,
     /// how the second factor was given: "code" (an authenticator's or a recovery code), "idp" (the provider said so, where the
-    /// workspace believes it); None without one, or for a session from before this was recorded (taken as a code)
+    /// workspace believes it); None without one, or when none was recorded (taken as a code)
     mfa_via: Option<String>,
 }
 
@@ -757,8 +759,8 @@ fn decide(conn: &Connection, req: &SignIn) -> Result<Decision, (&'static str, &'
         if user.role_in(&req.tenant).is_some() {
             return Ok(Decision { user: Some(user), add_membership: None, link_by: None, how: "identity" });
         }
-        // an account that exists is never given a membership on the spot, through a link made while it was a member either (R6; C4
-        // step 7 review: a provider that once vouched for them could otherwise take back someone who has since left for elsewhere)
+        // an account that exists is never given a membership on the spot, through a link made while it was a member either (R6: a
+        // provider that once vouched for them could otherwise take back someone who has since left for elsewhere)
         return Err(("not_a_member", "this account is not a member of that workspace"));
     }
     // first sign-in of this (issuer, subject)
@@ -1034,7 +1036,7 @@ pub fn switch(conn: &Connection, keys: &Keys, cfg: &Config, sid: &str, tenant: &
         return Err(Refusal::denied("issuer_mismatch", "this session was not made with that workspace's provider: sign in there"));
     }
     // a second factor the provider vouched for counts only where the workspace believes that provider's (R8): moving into one that
-    // does not, the session is no longer multi-factor there (C4 step 7 review: it kept the word of the workspace it came from)
+    // does not, the session is no longer multi-factor there
     let believed_there = target.accept_idp_mfa && target.issuer.as_deref() == Some(s.issuer.as_str());
     let (mfa_at, mfa_via) = if s.mfa_via.as_deref() == Some("idp") && !believed_there { (None, None) } else { (s.mfa_at, s.mfa_via.clone()) };
     // the second factor as that workspace requires it: a session cannot leave its `enroll` scope behind by moving, nor carry it
@@ -1069,7 +1071,7 @@ pub fn status(conn: &Connection, sid: &str, now: i64) -> Result<Option<Value>, S
         }
         Err(_) => vec![],
     };
-    // and who the session is, as things are now: Studio compares these with the token, as verify_access does (C4 step 6 review)
+    // and who the session is, as things are now: Studio compares these with the token, as verify_access does
     let (uid, role, crole, sa) = match &live {
         Ok(u) => (
             Some(u.id.to_string()),
@@ -1401,7 +1403,7 @@ pub fn engine_token(conn: &Connection, keys: &Keys, cfg: &Config, req: &EngineRe
             if !user.may_act_in(tenant) {
                 return refuse("owner_revoked", "the job's owner is no longer a member of that workspace", Some(&owner), Some(tenant));
             }
-            // control acts for nobody in a workspace that does not sign in through it: its jobs run the old way
+            // control acts for nobody in a workspace that does not sign in through it: its jobs run the legacy way
             let p = match open_for_sessions(policy(conn, tenant)?) {
                 Ok(p) => p,
                 Err((reason, message)) => return refuse(reason, message, Some(&owner), Some(tenant)),
@@ -1468,8 +1470,8 @@ pub fn verify_access(conn: &Connection, keys: &Keys, token: &str, now: i64) -> R
 }
 
 /// A token Studio passes on for the person (their own second factor, a workspace administrator's change) is taken as Studio takes it:
-/// up to 30 seconds past its end, while its session is still good (C4 step 7 review: in those seconds Studio still had the session as
-/// signed in and webx-control called it signed out).
+/// up to 30 seconds past its end, while its session is still good (so that Studio and webx-control agree, in those seconds, on
+/// whether the session is signed in).
 const PERSON_LEEWAY_SECS: i64 = 30;
 
 /// `verify_access` with `leeway` seconds for the token's times; the session is checked as it is now, whatever the leeway.
@@ -1819,7 +1821,7 @@ mod tests {
         assert!(verify_access(&c, &k, token, T0 + 10).is_ok());
         assert!(logout(&c, s["sessionId"].as_str().unwrap(), T0 + 20).unwrap());
         assert_eq!(verify_access(&c, &k, token, T0 + 21).unwrap_err(), "session has ended", "a logout is felt at once, not in 15 minutes");
-        // a token that belongs to no session is as before
+        // a token that belongs to no session has no session to check
         let (loose, _) = identity::issue(&c, &k, "ann@example.org", None, 900, T0).unwrap();
         assert!(verify_access(&c, &k, &loose, T0 + 21).is_ok());
     }
@@ -2037,7 +2039,7 @@ mod tests {
             let e = engine_token(&c, &k, &cfg, &job_req(&j), T0).unwrap_err();
             assert_eq!((e.status, e.reason), (403, "owner_revoked"), "{who} {tenant}");
         }
-        // a workspace that does not sign in through control: its jobs run the old way, control makes them no token
+        // a workspace that does not sign in through control: its jobs run the legacy way, control makes them no token
         identity::upsert(&c, "bo@example.org", &json!({"memberships": [{"tenantKey": "globex", "role": "editor"}]}), &stamp(T0)).unwrap();
         let bo = running_job(&c, "globex", "bo@example.org", T0);
         assert_eq!(engine_token(&c, &k, &cfg, &job_req(&bo), T0).unwrap_err().reason, "workspace_not_configured");
@@ -2311,7 +2313,7 @@ mod tests {
     }
 
     #[test]
-    fn a_table_from_step_two_is_brought_up_to_date_and_comes_out_legacy() {
+    fn a_table_without_a_mode_is_rebuilt_and_comes_out_legacy() {
         let c = crate::db::test_db();
         c.execute_batch(audit::DDL).unwrap();
         c.execute_batch(identity::DDL).unwrap();
@@ -2322,7 +2324,7 @@ mod tests {
         migrate(&c).unwrap();
         let p = policy(&c, "acme").unwrap().unwrap();
         assert_eq!((p.mode.as_str(), p.issuer.as_deref(), p.allow_jit, p.jit_role.as_deref(), p.require_verified_email, p.mfa_required), ("legacy", Some(ACME), true, Some("viewer"), false, false));
-        // and the new table takes what the old one could not
+        // and the rebuilt table takes settings with no issuer, and the temporary table is gone
         put_policy(&c, None, "initech", &json!({}), T0).unwrap();
         assert!(!c.has_table("workspace_identity_step2").unwrap());
     }
@@ -2336,7 +2338,7 @@ mod tests {
     fn wrong(secret: &str, t: i64) -> String {
         (0..10).map(|i| format!("00000{i}")).find(|x| (-2..=2).all(|d| code(secret, t + d * 30) != *x)).unwrap()
     }
-    /// Ann sets up an authenticator through her own session (as Studio's Security screen will); returns its secret and her recovery codes
+    /// Ann sets up an authenticator through her own session (as Studio's Security screen does); returns its secret and her recovery codes
     fn ann_enrols(c: &Connection, k: &Keys, cfg: &Config, key: &SecretKey, now: i64) -> (String, Vec<String>) {
         let s = ann_signs_in(c, k, cfg, now);
         let token = s["accessToken"].as_str().unwrap();
@@ -2443,7 +2445,7 @@ mod tests {
 
     #[test]
     fn the_providers_word_on_the_second_factor_does_not_move_into_a_workspace_that_does_not_believe_it() {
-        // C4 step 7 review: a session made where the provider's "mfa" counted kept it when it moved into a workspace that asks for a code
+        // a session made where the provider's "mfa" counted does not keep it when it moves into a workspace that asks for a code
         let (c, k, cfg) = setup();
         let key = secret_key();
         let (secret, _) = ann_enrols(&c, &k, &cfg, &key, T0);
@@ -2472,7 +2474,7 @@ mod tests {
 
     #[test]
     fn a_confirmed_or_switched_off_factor_says_when_the_session_ends() {
-        // for the cookie that takes the new token (C4 step 7 review: it lasted a day whatever the session's end)
+        // for the cookie that takes the new token: it lasts as long as the session, not a day
         let (c, k, cfg) = setup();
         let key = secret_key();
         let s = ann_signs_in(&c, &k, &cfg, T0);
@@ -2486,7 +2488,7 @@ mod tests {
 
     #[test]
     fn a_link_made_while_someone_was_a_member_does_not_bring_them_back_on_the_spot() {
-        // C4 step 7 review (R6): an account that exists is never given a membership on the spot
+        // R6: an account that exists is never given a membership on the spot
         let (c, k, cfg) = setup();
         ann_signs_in(&c, &k, &cfg, T0);
         open(&c, "acme", ACME, json!({"allowJit": true, "jitRole": "viewer"}), T0 + 1).unwrap();

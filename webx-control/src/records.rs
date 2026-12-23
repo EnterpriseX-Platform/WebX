@@ -32,8 +32,8 @@ pub fn init(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(&REF_INDEX.replace("{ref}", &ref_sql(conn.dialect()))).map_err(e)
 }
 
-/// A row's reference number: `json_extract(data, '$.ref')` in SQLite (the indexed expression since the table began), the same
-/// text through `webx_json_text` in Postgres (db.rs).
+/// A row's reference number: `json_extract(data, '$.ref')` in SQLite (the indexed expression), the same text through
+/// `webx_json_text` in Postgres (db.rs).
 fn ref_sql(d: Dialect) -> String {
     match d {
         Dialect::Sqlite => "json_extract(data, '$.ref')".into(),
@@ -41,8 +41,8 @@ fn ref_sql(d: Dialect) -> String {
     }
 }
 
-/// The collections served here, by the route name Studio uses (the content type's singular name). The last three are C3's rest
-/// (2026-12-01): field policies (read by Strapi too, `GET /engine/field-policies`), the public sites' menu items (read by them,
+/// The collections served here, by the route name Studio uses (the content type's singular name). The last three are C3's rest:
+/// field policies (read by Strapi too, `GET /engine/field-policies`), the public sites' menu items (read by them,
 /// `GET /api/menu-items`) and the workspaces' own records; Studio holds each here once its operator names it in WEBX_CONTROL_HOLDS.
 pub const COLLECTIONS: [&str; 14] = ["custom-role", "page-template", "page-version", "consent-log", "complaint", "application", "registration", "contact-message", "agent-thread", "review", "release", "field-policy", "menu-item", "tenant"];
 
@@ -256,8 +256,8 @@ pub struct Filter {
 }
 
 /// Every row of a collection that matches (`filters()` is asked for the filters of each page), by id, read a page of 500 at a time to
-/// the end. For the collections that are read whole by what applies them (field policies), where the first page was all that was read
-/// and a row past the 500th held nobody. 20,000 rows is the most it reads.
+/// the end. For the collections that are read whole by what applies them (field policies): were only the first page read, a row
+/// past the 500th would hold nobody. 20,000 rows is the most it reads.
 pub fn list_all(conn: &Connection, collection: &str, filters: impl Fn() -> Vec<Filter>) -> Result<Vec<Value>, String> {
     const PAGE: usize = 500;
     const MOST: usize = 40;
@@ -286,7 +286,7 @@ pub fn plausible_workspace_key(key: &str) -> bool {
 }
 
 /// A workspace's rows of a collection and the shared ones, those that name no workspace (no key, or an empty one), by id: what holds
-/// a workspace's people when the rows of other workspaces do not (field policies, 15 Dec 2026).
+/// a workspace's people when the rows of other workspaces do not (field policies).
 pub fn list_for_workspace_and_shared(conn: &Connection, collection: &str, tenant_key: &str) -> Result<Vec<Value>, String> {
     let on = |op: &str, value: &str| {
         let (op, value) = (op.to_string(), value.to_string());

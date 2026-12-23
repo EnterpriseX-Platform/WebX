@@ -1,7 +1,7 @@
 // What the entry editor offers an editor to type into (lib/editorFields.ts). The editor offers every text and number field an
 // entry has, so a key that an engine puts on an entry without storing it must not look like a field: the WordPress adapter's
-// `tenantKey` (the workspace the entry's wtenant term names, which governance checks to keep workspaces apart) was offered as an
-// input, and WordPress ignored what was typed there on save.
+// `tenantKey` (the workspace the entry's wtenant term names, which governance checks to keep workspaces apart) is not offered as an
+// input, since WordPress ignores what is typed there on save.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { editorFields } from "../lib/editorFields";

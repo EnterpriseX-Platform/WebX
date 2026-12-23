@@ -8,14 +8,13 @@ import { isSealedSession, openProviderToken } from "./providerSession";
 import type { CurrentUser } from "./cms/types";
 
 // Sent on every call this file makes to Strapi's admin surface (/admin/*) —
-// strapi-cms's own admin-mfa.ts middleware now requires MFA on that whole
-// surface (a 2026-09-12 audit fix closing a gap where /admin/login and
-// /content-manager/* weren't covered by the original, narrower MFA gate),
-// and this webx-studio backend is the trusted first-party caller of it on
-// every real user's behalf — the shared secret is the same signal
-// rate-limit.ts's own /api/internal/* exemption already uses for exactly
-// this kind of trust boundary. See admin-mfa.ts's own comment for why this
-// isn't a reopened hole: a stolen user credential still can't produce it.
+// strapi-cms's own admin-mfa.ts middleware requires MFA on that whole
+// surface (/admin/login and /content-manager/* included), and this
+// webx-studio backend is the trusted first-party caller of it on every real
+// user's behalf — the shared secret is the same signal rate-limit.ts's own
+// /api/internal/* exemption uses for exactly this kind of trust boundary.
+// See admin-mfa.ts's own comment for why this is safe: a stolen user
+// credential still can't produce it.
 function internalHeader(): Record<string, string> {
   return STRAPI_INTERNAL_SECRET ? { "X-Internal-Secret": STRAPI_INTERNAL_SECRET } : {};
 }
@@ -40,8 +39,8 @@ export function serviceTokenOverride(): string | undefined {
 
 /** The session cookie as this request carries it: the engine's token, and the workspace whose single sign-on provider opened the session
  * when one did (lib/providerSession.ts: such a cookie is sealed with the workspace's key). A sealed value that does not open (changed, past
- * its time, made under another secret) is no session at all, and is never read as a token. Any other value is the engine's token as it
- * always was and names no workspace. */
+ * its time, made under another secret) is no session at all, and is never read as a token. Any other value is the engine's token
+ * and names no workspace. */
 async function sessionCookie(): Promise<{ token: string; workspace: string | null } | null> {
   const jar = await cookies();
   const value = jar.get(SESSION_COOKIE)?.value;
@@ -85,9 +84,8 @@ export function actingSession(): ActingSession | undefined {
 }
 
 /** Which engine this session's token authenticates against — set at login
- * (app/api/auth/login/route.ts) from the target tenant's own engine field,
- * not a global switch (Phase 6). Defaults to "strapi" for older sessions
- * created before this cookie existed. */
+ * (app/api/auth/login/route.ts) from the target tenant's own engine field
+ * (Phase 6). Defaults to "strapi" for a session with no engine cookie. */
 export async function sessionEngine(): Promise<"strapi" | "wordpress"> {
   const acting = actingStore.getStore();
   // a Rust workspace's job never gets here for its content (governance.ts's activeAdapter sends it to that engine first):

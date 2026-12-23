@@ -7,9 +7,8 @@ import { useTenant } from "./TenantProvider";
 type Result = { type?: string; title?: string; snippet?: string; url?: string };
 type Source = { title?: string; type?: string; url?: string } | string;
 
-// Generic, tenant-neutral examples — these used to be one customer's jargon
-// ("digital certificate", "EA standard", "Open Data portal"), which made no
-// sense as suggested questions on any other agency's own content.
+// Generic, tenant-neutral examples — suggested questions that make sense on
+// any agency's own content.
 const CHIPS_EN = ["What services do you offer?", "How do I contact this office?", "Where can I find the latest news?"];
 const CHIPS_TH = ["มีบริการอะไรบ้าง?", "ติดต่อหน่วยงานนี้ได้อย่างไร?", "ข่าวสารล่าสุดดูได้ที่ไหน?"];
 
@@ -26,10 +25,8 @@ export default function AISearch() {
   const [indexing, setIndexing] = useState(false);
   const [idxMsg, setIdxMsg] = useState("");
 
-  // no fixed-workspace fallback — silently searched/reindexed a DIFFERENT real
-  // tenant's content for any session whose own tenant hasn't resolved yet
-  // (found live: the suggested-question chips are also one customer's text —
-  // see CHIPS_EN/CHIPS_TH above, a separate content gap left as-is here).
+  // no fixed-workspace fallback — a session whose own tenant hasn't resolved
+  // yet searches/reindexes with an empty key, never a DIFFERENT real tenant's.
   const tenant = currentKey && currentKey !== "workspace" ? currentKey : "";
 
   async function run(query: string) {

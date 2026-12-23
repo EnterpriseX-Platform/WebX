@@ -34,17 +34,14 @@ const config = ({ env }: Core.Config.Shared.ConfigParams): Core.Config.Admin => 
   },
   // Strapi's OWN built-in /admin/login limiter (@strapi/admin's rateLimit
   // middleware, node_modules/@strapi/admin/.../middlewares/rateLimit.js) —
-  // separate from this app's own src/middlewares/rate-limit.ts, and it was
-  // never configured here at all, so it ran on Strapi's hardcoded default:
-  // max 5 attempts per 5-minute window. It's already correctly scoped per
-  // (email, path, ip) — not the shared-bucket bug src/middlewares/
-  // rate-limit.ts had — but 5-per-5-min is tight for a system with a
+  // separate from this app's own src/middlewares/rate-limit.ts. Strapi's
+  // hardcoded default is max 5 attempts per 5-minute window, scoped per
+  // (email, path, ip); 5-per-5-min is tight for a system with a
   // seeded service account (the release/SSO-reconcile schedulers, the BFF's
   // own scheduler-token refresh) re-authenticating as part of normal
-  // operation, not just human logins. Found live, repeatedly, this session:
-  // this default is very likely the actual cause of most of that friction,
-  // not (only) the custom middleware. Widened, not disabled — 20 attempts
-  // in 10 minutes still meaningfully blocks real brute-forcing.
+  // operation, not just human logins. So the limit is set here: widened,
+  // not disabled — 20 attempts in 10 minutes still meaningfully blocks real
+  // brute-forcing.
   rateLimit: {
     enabled: true,
     // Strapi's own bundled type wants a plain number (ms) here even though

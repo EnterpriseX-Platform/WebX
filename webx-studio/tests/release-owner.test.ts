@@ -2,8 +2,8 @@
 // release publishes them when it falls due, on the scheduler's own credential, which is in no workspace and is checked by none: so the
 // tick publishes them as the workspace that MADE the release, which refuses an item that is another's. A release the control plane holds
 // names its workspace (`tenantKey`); one Strapi holds has a `tenant` relation that the engine's content-manager gives back as a bare
-// count, so the tick asks the engine whose it is. Until 15 Dec 2026 only the first kind had an owner: a release of Strapi's published its
-// items as nobody, whatever they were (found by the independent read of 2dbbf79..9426cf7). And what a release may name is checked when an
+// count, so the tick asks the engine whose it is: a release of either kind publishes its items as its own workspace, never as nobody.
+// And what a release may name is checked when an
 // item is added: an entry its writer can read.
 //
 // Real Studio code and routes (tests/helpers/fake-engine.ts), the engine faked. Made-up workspaces only.
@@ -83,7 +83,7 @@ describe("a scheduled release that Strapi holds publishes as the workspace it be
     assert.match(row("rel-1")?.note, /workspace \(ghost\) is not in the registry/);
   });
 
-  it("is done, as it always was, when a release with no workspace has nothing to publish", async () => {
+  it("is done when a release with no workspace has nothing to publish", async () => {
     world.tables[RELEASE] = [release({ items: [] })];
     assert.deepEqual(await governance().processDueReleases(), { processed: 1, failed: 0 });
     assert.equal(row("rel-1")?.state, "done");
@@ -173,7 +173,7 @@ describe("a release can name only entries its writer can read", () => {
     assert.deepEqual(world.tables[RELEASE], []);
   });
 
-  it("closes the attack end to end: the release is never stored, so the tick has nothing to publish", async () => {
+  it("refuses a release that names another workspace's entry, end to end: it is never stored, so the tick has nothing to publish", async () => {
     const made = await api.post("abe", RELEASE, { name: "x", state: "scheduled", scheduledAt: PAST(), items: [item("art-globex-1")] });
     assert.equal(made.status, 403);
     assert.deepEqual(await governance().processDueReleases(), { processed: 0, failed: 0 });

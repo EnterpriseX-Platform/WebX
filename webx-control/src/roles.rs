@@ -1,11 +1,11 @@
-//! The role catalogue (docs/c4-identity-plan.md, step 3, decision D22). A member of a workspace has one of four base roles, fixed
+//! The role catalogue (docs/c4-identity-plan.md, step 3, decision D22). A member of a workspace has one of four base roles, defined
 //! here so that what each may do can be read in one place, and may also have a custom role: the workspace's own named set of
 //! permissions per content type (the records collection `custom-role`), which can only take away from what the base role allows,
 //! never add to it. Managing the workspace (its members and their roles, how it signs in, its security settings, the agent's
 //! policy) is for an `admin` without a custom role only.
 //!
 //! Engines take `role` and `crole` from the acting token (steps 8 and 9) and apply this table, then the custom role. A role this
-//! table does not know (written before it existed, when roles were free text) may do nothing.
+//! table does not know (a stored row may hold free text) may do nothing.
 use serde_json::{json, Value};
 
 pub const BASE_ROLES: [&str; 4] = ["admin", "editor", "author", "viewer"];
@@ -42,7 +42,7 @@ pub fn may(role: &str, custom_role: Option<&str>, action: &str) -> bool {
 /// hyphens, at most 64 characters.
 pub fn valid_custom_role_key(k: &str) -> bool {
     let n = k.chars().count();
-    // the Thai block's letters, vowels, tone marks and digits: not its unassigned U+0E3B to U+0E3E (C4 step 7 review)
+    // the Thai block's letters, vowels, tone marks and digits: not its unassigned U+0E3B to U+0E3E
     (1..=64).contains(&n) && k.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || ('\u{0E01}'..='\u{0E3A}').contains(&c) || ('\u{0E3F}'..='\u{0E59}').contains(&c))
 }
 

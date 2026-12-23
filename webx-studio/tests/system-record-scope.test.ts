@@ -1,10 +1,9 @@
 // The rows Studio keeps in the engine for itself (the search index, and the ledger of the payment provider's events) are no content, and no
 // screen shows them through the generic content routes (/api/cms/entries/...). The engine does not scope them to a workspace: its tenant
-// hook looks at the types that carry a `tenant` relation, and these carry a `tenantKey` of their own or no workspace at all. So an Editor of
-// one workspace, asking the engine for them through those routes, was given every workspace's rows, and could write to them. The routes
-// refuse them now, for reads and for every kind of write, to everyone who is in a workspace (or on none); an operator, the platform's own
-// administrator who is on no workspace's roster, still reads and writes them there, and publishes none (they have no draft). The code that
-// owns the rows does not go through the routes and is asked here to still work. Called as members of two made-up workspaces, in this
+// hook looks at the types that carry a `tenant` relation, and these carry a `tenantKey` of their own or no workspace at all. So the routes
+// refuse them, for reads and for every kind of write, to everyone who is in a workspace (or on none); an operator, the platform's own
+// administrator who is on no workspace's roster, reads and writes them there, and publishes none (they have no draft). The code that owns
+// the rows does not go through the routes and is asked here to work as well. Called as members of two made-up workspaces, in this
 // process, against an engine faked by tables of rows (tests/helpers/fake-engine.ts), and by governed.* itself, which the routes, the WebX
 // Agent's tools and the background jobs all call; nothing here reaches a network or a key.
 import { describe, it, before, after, beforeEach, afterEach } from "node:test";
@@ -49,28 +48,26 @@ const PEOPLE = ["ann", "abe", "nan", "dan"];
 const OPERATOR = "root";
 const askedAbout = (uid: string) => seen.filter((c) => c.path.includes("/" + uid));
 
-describe("the fake engine answers as the measured engine did", () => {
+describe("the fake engine answers as the measured engine does", () => {
   const raw = async (who: string, uid: string, id = "") => {
     const r = await fetch(`${STRAPI}/content-manager/collection-types/${uid}${id ? "/" + id : ""}`, { headers: { authorization: "Bearer legacy-" + who, "x-internal-secret": SECRET } });
     return { status: r.status, json: await r.json() };
   };
 
-  it("hands an Editor of one workspace the search index and the ledger of every workspace, as rows and as a list", async () => {
+  it("hands an Editor of one workspace nothing of the search index or the ledger, neither rows nor a list, and no one else's either", async () => {
     for (const [uid, own, other] of TYPES) {
-      assert.equal((await raw("ann", uid)).json.results.length, 2, uid + " list");
-      assert.equal((await raw("ann", uid, own)).status, 200, uid + " own");
-      assert.equal((await raw("ann", uid, other)).status, 200, uid + " other");
+      for (const who of ["ann", "abe", "nan", "dan"]) {
+        assert.equal((await raw(who, uid)).status, 403, `${who} ${uid} list`);
+        assert.equal((await raw(who, uid, own)).status, 403, `${who} ${uid} own`);
+        assert.equal((await raw(who, uid, other)).status, 403, `${who} ${uid} other`);
+      }
+      // the shared account (the platform's own, which Studio's server keeps these rows with) and a Super Admin read them
+      assert.equal((await raw("scheduler", uid)).json.results.length, 2, uid + " list as the shared account");
+      assert.equal((await raw("root", uid, other)).status, 200, uid + " other as a Super Admin");
     }
     // while a type the engine does scope keeps the other workspace's row from her
     assert.equal((await raw("ann", ARTICLE, "art-acme-1")).status, 200);
     assert.equal((await raw("ann", ARTICLE, "art-globex-1")).status, 403);
-  });
-
-  it("hands an Author nothing she did not make herself", async () => {
-    for (const [uid, own] of TYPES) {
-      assert.equal((await raw("abe", uid, own)).status, 403, uid);
-      assert.equal((await raw("abe", uid)).json.results.length, 0, uid + " list");
-    }
   });
 });
 
@@ -128,11 +125,11 @@ describe("the generic content routes", () => {
     assert.deepEqual(seen.filter((c) => c.path.endsWith("/actions/publish")), [], "the engine was asked to publish something");
   });
 
-  it("leave the types next to them as they were", async () => {
+  it("leave the types next to them alone", async () => {
     assert.equal((await api.get("ann", ARTICLE, "art-acme-1")).status, 200);
     assert.equal((await api.get("ann", ARTICLE, "art-globex-1")).status, 403);
     assert.deepEqual(idsOf(await api.list("ann", ARTICLE)), ["art-acme-1"]);
-    // and a release of a workspace that names its own article still publishes it (a release is its workspace's: tests/release-owner.test.ts)
+    // and a release of a workspace that names its own article publishes it (a release is its workspace's: tests/release-owner.test.ts)
     world.tables[RELEASE] = [{ documentId: "rel-2", state: "scheduled", scheduledAt: new Date(Date.now() - 60_000).toISOString(), tenant: "acme", items: [{ contentType: ARTICLE, documentRef: "art-acme-1" }] }];
     assert.deepEqual(await governance().processDueReleases(), { processed: 1, failed: 0 });
     assert.equal(seen.filter((c) => c.method === "POST" && c.path === `/content-manager/collection-types/${ARTICLE}/art-acme-1/actions/publish`).length, 1);
@@ -140,7 +137,7 @@ describe("the generic content routes", () => {
 });
 
 describe("for an operator, who is on no workspace's roster", () => {
-  it("the generic routes still list and read both types, whole, as before", async () => {
+  it("the generic routes list and read both types, whole", async () => {
     for (const [uid, own, other] of TYPES) {
       assert.deepEqual(idsOf(await api.list(OPERATOR, uid)).sort(), [own, other].sort(), uid + " list");
       for (const id of [own, other]) assert.equal((await api.get(OPERATOR, uid, id)).status, 200, `${uid} ${id}`);
@@ -148,7 +145,7 @@ describe("for an operator, who is on no workspace's roster", () => {
     assert.match(show((await api.get(OPERATOR, EMBEDDING, "emb-globex-1")).json), /GLOBEX will let a third/);
   });
 
-  it("and write them: create, update and delete a row of each, which is what the routes allowed before the others were turned away", async () => {
+  it("and write them: create, update and delete a row of each", async () => {
     const planted = await api.post(OPERATOR, EMBEDDING, { documentRef: "art-acme-3", tenantKey: "acme", title: "added", text: "added" });
     assert.equal(planted.status, 200, show(planted.json));
     assert.ok(world.tables[EMBEDDING].some((r) => r.documentId === planted.json.documentId && r.title === "added"), "the row is not in the index");
@@ -242,7 +239,7 @@ describe("governed.* itself, which the routes, the WebX Agent's tools and the ba
 });
 
 describe("the code that owns the rows", () => {
-  it("still keeps the ledger of the payment provider's events: one claim for each event, and a note of what was handled", async () => {
+  it("keeps the ledger of the payment provider's events: one claim for each event, and a note of what was handled", async () => {
     const gov = governance();
     assert.equal(await gov.claimStripeEvent("evt_200", "invoice.paid"), true);
     const row = world.tables[LEDGER].find((r) => r.eventId === "evt_200");
@@ -253,7 +250,7 @@ describe("the code that owns the rows", () => {
     assert.equal(world.tables[LEDGER].find((r) => r.eventId === "evt_200")?.resolved, true);
   });
 
-  it("still keeps the search index: a workspace's entries go in with its key, and a search finds that workspace's rows only", async () => {
+  it("keeps the search index: a workspace's entries go in with its key, and a search finds that workspace's rows only", async () => {
     const { vectorUpsert, vectorQuery } = await import("../lib/vectorstore");
     const auth = { credential: "legacy-" + "ann" };
     const n = await vectorUpsert([{ documentRef: "art-acme-2", contentType: ARTICLE, title: "ACME holidays", text: "Closed on public holidays.", vector: [0.9, 0.1] }], { auth, tenant: "acme" });
@@ -264,5 +261,18 @@ describe("the code that owns the rows", () => {
     assert.deepEqual(hits.map((h) => h.title), ["ACME opening hours", "ACME holidays"]);
     assert.ok(hits.every((h) => !/GLOBEX/.test(JSON.stringify(h))), "another workspace's text was found: " + show(hits));
     assert.equal(ACCOUNTS.ann.email, "ann@acme.test"); // the account the index is written as is the Editor's own
+  });
+
+  it("makes every call of the search index on the shared account, with the internal secret the engine lets Studio's own server through on", async () => {
+    const { vectorUpsert, vectorQuery } = await import("../lib/vectorstore");
+    const auth = { credential: "legacy-" + "ann" };
+    await vectorUpsert([{ documentRef: "art-acme-3", contentType: ARTICLE, title: "ACME parking", text: "Parking is behind the hall.", vector: [0.8, 0.2] }], { auth, tenant: "acme" });
+    await vectorQuery([1, 0], { auth, tenant: "acme" });
+    const calls = askedAbout(EMBEDDING);
+    assert.ok(calls.some((c) => c.method === "GET") && calls.some((c) => c.method === "POST"), "the index was not read and written: " + show(calls.map((c) => c.method + " " + c.path)));
+    for (const c of calls) {
+      assert.equal(c.headers.authorization, "Bearer legacy-scheduler", `${c.method} ${c.path} went on another account`);
+      assert.equal(c.headers["x-internal-secret"], SECRET, `${c.method} ${c.path} carried no internal secret`);
+    }
   });
 });

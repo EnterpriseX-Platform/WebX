@@ -87,7 +87,7 @@ describe("model request retries in the loop", () => {
     assert.deepEqual(h.events.filter((e) => e.type === "retry").map((e: any) => [e.attempt, e.delayMs, e.reason]), [[1, 2000, "rate_limit"]]);
   });
 
-  test("chat pauses resumably after three failed attempts, so Continue can try again (found live: repeated timeouts ended the run)", async () => {
+  test("chat pauses resumably after three failed attempts, so Continue can try again", async () => {
     const chat = scriptedChat([{ throws: llmErr(503, "server") }, { throws: llmErr(503, "server") }, { throws: llmErr(503, "server") }]);
     const h = harness(chat, noTools());
     const r = await runSlice(newRun(), h.deps, limitsFor("docked"));
@@ -100,7 +100,7 @@ describe("model request retries in the loop", () => {
     assert.ok(stopped && stopped.type === "stopped" && stopped.resumable);
   });
 
-  test("after a timeout the retry asks the model for a smaller reply (found live: an oversized batch kept timing out)", async () => {
+  test("after a timeout the retry asks the model for a smaller reply, so an oversized batch does not keep timing out", async () => {
     const chat = scriptedChat([
       { throws: llmErr(0, "timeout") },
       { expect: (req) => assert.match(String(req.messages[req.messages.length - 1].content), /took too long to generate/), reply: replyText("Done.") },
@@ -159,7 +159,7 @@ describe("model request retries in the loop", () => {
     assert.equal(r.checkpoint.counters.completionTokens, 1220);
   });
 
-  test("a reply cut off even at the largest allowance has its broken calls answered, not run (found live)", async () => {
+  test("a reply cut off even at the largest allowance has its broken calls answered, not run", async () => {
     const tools = fakeTools({ create_draft_entry: { write: true, run: () => ({ ok: true, summary: "Created" }) } });
     const cutOff = {
       message: {

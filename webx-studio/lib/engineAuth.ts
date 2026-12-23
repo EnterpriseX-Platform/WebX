@@ -1,14 +1,14 @@
 // Where the credentials for calls to a content engine come from (docs/c4-identity-plan.md, step 5). The engine adapters,
 // the AI routes, the /api/strapi proxy and the app layout ask here instead of reading the session cookie (only
-// lib/strapi.ts's own helpers still read it directly), so a second way in can be added in this file without changing the
+// lib/strapi.ts's own helpers still read it directly), so a way in can be added in this file without changing the
 // places that call an engine.
 //
-// Today there is one way in, the legacy one: the engine's own token the person signed in with (the session cookie: a
-// Strapi admin token, or the WordPress Basic string), or the credential governance put in place with withServiceToken
-// (the scheduler's, for bookkeeping and for background jobs); inside a background job the call also names the job's
-// owner. Step 6 adds the control-plane session, where a call carries the workspace's service credential and a
-// short-lived signed acting token; it goes in engineAuth() below, beside the legacy one. Whatever it looks like, a
-// credential put in place with withServiceToken must keep winning over the person's own session, as it does now.
+// The legacy way in is the engine's own token the person signed in with (the session cookie: a Strapi admin token, or the
+// WordPress Basic string), or the credential governance put in place with withServiceToken (the scheduler's, for
+// bookkeeping and for background jobs); inside a background job the call also names the job's owner. The control-plane
+// session (C4 step 6) is the other: a call carries the workspace's service credential and a short-lived signed acting
+// token; it goes in engineAuth() below, beside the legacy one. Whatever it looks like, a credential put in place with
+// withServiceToken keeps winning over the person's own session.
 import "server-only";
 import { actingSession, serviceTokenOverride, sessionToken } from "./strapi";
 import { asCmsError, controlSession, hasControlCookie, identity, type ControlSession } from "./identity";
@@ -21,10 +21,10 @@ import { legacySignInOff } from "./legacySignIn";
 /** The engines these credentials are for. */
 export type EngineKind = "strapi" | "wordpress" | "rust";
 
-/** Who an engine call is made for, when its credential is not that person's own. In the legacy implementation only a
- * background job has one: the scheduler's credential, acting as the job's owner. Not to be confused with lib/strapi.ts's
- * actingSession(), which governance reads as "inside a background job" (it switches on limits meant only for jobs): a
- * person's own calls may carry an EngineActing later (step 6), but must never set that. */
+/** Who an engine call is made for, when its credential is not that person's own: a background job's call (the scheduler's
+ * credential, acting as the job's owner) and a call made for a person signed in through webx-control (C4 step 6). Not to be
+ * confused with lib/strapi.ts's actingSession(), which governance reads as "inside a background job" (it switches on limits
+ * meant only for jobs): a person's own calls carry an EngineActing too, but must never set that. */
 export type EngineActing = {
   email: string;
   tenantKey: string;
@@ -120,10 +120,10 @@ async function legacyEngineAuth(): Promise<EngineAuth | null> {
 const tokenHolder = globalThis as typeof globalThis & { __webxActingTokens?: Map<string, { token: string; until: number }> };
 
 /** webx-control's signed token for an engine call (C4 step 8), or undefined when it has none to give: the switch is off here, the
- * workspace still signs in the old way (control acts for nobody there), or the job is not one it holds. The call then names the
- * person in the old headers only, which Strapi believes for a workspace that does not sign in through webx-control and refuses for
- * one that does. Never thrown: Strapi is where a missing token is refused. With `strict`, a refusal is thrown instead, for the one
- * caller that must say why (releaseToken). */
+ * workspace signs in through the engine's own sign-in (control acts for nobody there), or the job is not one it holds. The call
+ * then names the person in the acting headers only, which Strapi believes for a workspace that does not sign in through
+ * webx-control and refuses for one that does. Never thrown: Strapi is where a missing token is refused. With `strict`, a refusal
+ * is thrown instead, for the one caller that must say why (releaseToken). */
 async function actingToken(key: string, body: Record<string, string>, strict = false): Promise<string | undefined> {
   const w = identity();
   if (!w) {
@@ -172,8 +172,8 @@ export function engineAuthHeaders(engine: EngineKind, auth: EngineAuth): Record<
   }
   // the Rust engine believes the signed token alone, as WordPress does (rust-engine/src/acting.rs)
   if (engine === "rust") return { Authorization: "Bearer " + auth.credential, ...(auth.acting?.token ? { "X-WebX-Acting": auth.acting.token } : {}) };
-  // the signed token where there is one (C4 step 8), and the old headers beside it, for a Strapi from before step 8 (which knows
-  // only them) and for a workspace still on the old way (where Strapi believes them)
+  // the signed token where there is one (C4 step 8), and the acting headers beside it, for a Strapi that does not check the token
+  // (which knows only them) and for a workspace on the engine's own sign-in (where Strapi believes them)
   const acting: Record<string, string> = auth.acting
     ? { "X-WebX-Acting-Email": auth.acting.email, "X-WebX-Acting-Tenant": auth.acting.tenantKey, ...(auth.acting.token ? { "X-WebX-Acting": auth.acting.token } : {}) }
     : {};

@@ -1,4 +1,6 @@
 import { factories } from '@strapi/strapi';
+import { markFilesMadeHere } from '../../../utils/media-links';
+import { addressRefusal } from '../../../utils/email-message';
 
 /**
  * Application controller — endpoint ตรวจสอบสถานะใบสมัครแบบปลอดภัย (ค้นด้วย ref)
@@ -14,6 +16,10 @@ export default factories.createCoreController('api::application.application', ({
     else if (body.data && typeof body.data === 'object') data = body.data;
     else data = { jobId: body.jobId, position: body.position, name: body.name, email: body.email, phone: body.phone, note: body.note };
 
+    // the confirmation goes to this address: one plain address or none, refused before a file is stored for an entry that is not made
+    const refused = addressRefusal(data.email);
+    if (refused) { ctx.status = 400; ctx.body = { error: { status: 400, name: 'ValidationError', message: refused } }; return; }
+
     const files = ctx.request.files || {};
     const file = files['files.resume'] || files.resume || files.file;
     let resumeId: number | null = null;
@@ -23,6 +29,7 @@ export default factories.createCoreController('api::application.application', ({
       try {
         const uploaded = await strapi.plugin('upload').service('upload').upload({ data: {}, files: f });
         resumeId = uploaded?.[0]?.id ?? null;
+        markFilesMadeHere(ctx, [resumeId]); // the entry below links what this request made (utils/media-links.ts)
       } catch (e) { /* noop */ }
     }
     const clean: any = { jobId: data.jobId, position: data.position, name: data.name, email: data.email, phone: data.phone, note: data.note, stage: 0 };

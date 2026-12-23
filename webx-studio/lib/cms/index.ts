@@ -1,7 +1,7 @@
-// Single swap point: every component imports `cms` from here. As of Phase 1
-// this is the browser client hitting WebX's own governed /api/cms/* routes
-// (see lib/cms/governance.ts) — never lib/cms/strapi.ts directly, which is
-// server-only now and has exactly one caller, governance.ts.
+// Single swap point: every component imports `cms` from here. This is the
+// browser client hitting WebX's own governed /api/cms/* routes (see
+// lib/cms/governance.ts) — never lib/cms/strapi.ts directly, which is
+// server-only and has exactly one caller, governance.ts.
 import { browserAdapter } from "./browser-client";
 import type { BrowserCmsAdapter } from "./types";
 

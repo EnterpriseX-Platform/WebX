@@ -34,6 +34,12 @@ const config = ({ env }: Core.Config.Shared.ConfigParams): Core.Config.Plugin =>
         secure: env.bool('SMTP_SECURE', false),
         auth: env('SMTP_USER') ? { user: env('SMTP_USER'), pass: env('SMTP_PASS') } : undefined,
         ignoreTLS: !env('SMTP_USER'),
+        // The provider refuses a file or an address named in the content of a message (an attachment, or an html body, that is an object with
+        // a `path` or an `href`): what the engine sends is text (to, subject, text), and the routes that send for a request hand the
+        // provider text only (src/utils/email-message.ts). The switches cover what the provider builds from a message; the routes' own rule
+        // is the other half, and neither stands in for the other.
+        disableFileAccess: true,
+        disableUrlAccess: true,
       },
       settings: {
         defaultFrom: env('SMTP_FROM', 'no-reply@localhost'),

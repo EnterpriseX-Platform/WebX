@@ -1,7 +1,7 @@
 //! One database API over SQLite and Postgres (docs/target-architecture.md, decision D3). This file is the same in
 //! webx-control and rust-engine (CI compares them).
 //!
-//! SQLite stays the default, for development and CI: a file path, or `:memory:`, opens one as before. A `postgres://`
+//! SQLite is the default, for development and CI: a file path, or `:memory:`, opens one. A `postgres://`
 //! address opens Postgres instead, for production, inside a schema of the service's own (`?schema=<name>` on the
 //! address, else the service's default), so the control plane and the Rust engine can share one database.
 //!
@@ -21,7 +21,7 @@
 //! The SQL itself is written to run on both (ON CONFLICT rather than INSERT OR IGNORE, RETURNING rather than
 //! last_insert_rowid, COALESCE, ...); where it cannot be, the caller asks `dialect()`. `?` is always a placeholder.
 //!
-//! One connection, used by one caller at a time: the services keep it behind a mutex, as they kept rusqlite's. The
+//! One connection, used by one caller at a time: the services keep it behind a mutex. The
 //! calls block. They run sqlx on a small runtime of the connection's own, so the code above stays synchronous (from
 //! inside the service's runtime they step aside with `block_in_place`). A Postgres connection that drops is opened
 //! again on the next call, except inside a transaction, which fails instead.

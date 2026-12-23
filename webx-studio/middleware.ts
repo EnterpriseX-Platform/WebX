@@ -4,9 +4,9 @@ import { peekClaims } from "@/lib/tokenPeek";
 import { clientAddress, trustedProxies } from "@/lib/clientAddress";
 import { crossSiteRefusal, csrfExempt, parseTrustedOrigins } from "@/lib/csrf";
 
-// Basic per-IP rate limiting for the BFF's own API routes — previously
-// nothing here at all (Strapi's own API had src/middlewares/rate-limit.ts;
-// webx-studio's had no equivalent — gap audit). Sliding window (a
+// Basic per-IP rate limiting for the BFF's own API routes (Strapi's own API
+// has src/middlewares/rate-limit.ts; this is the equivalent for
+// webx-studio's own). Sliding window (a
 // timestamp log per key), same shape as Strapi's own limiter, deliberately
 // simple in-memory state: this matches the self-host/Docker-Compose
 // deployment target (DEPLOY.md path A, one long-lived Node process) that's
@@ -96,15 +96,14 @@ export function middleware(req: NextRequest) {
   // having a session would defeat the point of it), the auth API, and
   // api/internal (its own secret-header auth — see
   // app/api/internal/releases/process-due, called by an external scheduler
-  // with no session cookie) stay open, same as before — just no longer
-  // excluded from the matcher entirely, since the rate limiter above still
-  // needs to see them. api/webhooks joins them for the same reason as
-  // api/internal: Stripe's own servers call this with no session cookie at
-  // all (auth is stripe.webhooks.constructEvent's signature check inside
-  // the route itself, not a cookie) — found live testing app/api/webhooks/
-  // stripe/route.ts: without this, every real Stripe delivery silently
-  // redirected to the login page's HTML instead of ever reaching the
-  // handler, so no subscription state would ever update after checkout.
+  // with no session cookie) stay open — they are in the matcher, since the
+  // rate limiter above still needs to see them. api/webhooks joins them for
+  // the same reason as api/internal: Stripe's own servers call this with no
+  // session cookie at all (auth is stripe.webhooks.constructEvent's signature
+  // check inside the route itself, not a cookie), so without this every real
+  // Stripe delivery would be silently redirected to the login page's HTML
+  // instead of reaching the handler, and no subscription state would ever
+  // update after checkout.
   if (
     pathname === "/login" || pathname === "/signup" || pathname === "/auth/resume" ||
     pathname.startsWith(AUTH_PREFIX) || pathname.startsWith("/api/internal") || pathname.startsWith("/api/webhooks")

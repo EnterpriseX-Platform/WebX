@@ -152,7 +152,7 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
   const mapBt = (e: any): BlockType => ({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, icon: e.icon, fieldsSchema: e.fieldsSchema || [], template: e.template || "", tenantKey: e.tenant?.key, visualElements: e.visualElements || null });
   // marketplace: every block type across tenants (+ global), to install into this workspace
   // NOTE: needs populate=tenant to show provenance; CmsAdapter's EntryQuery has no populate
-  // support, so this stays a raw fetch (see migration report).
+  // support, so this stays a raw fetch.
   const loadMarket = async () => {
     try {
       const r = await fetch("/api/strapi/content-manager/collection-types/" + BT_UID + "?pageSize=100&sort=updatedAt:DESC&populate=tenant");
@@ -183,7 +183,7 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
 
   // NOTE: needs an OR filter (tenant.key = X OR tenant.id is null) which
   // CmsAdapter's EntryQuery can't express (flat AND-only filters, no $null op),
-  // so this stays a raw fetch (see migration report).
+  // so this stays a raw fetch.
   const load = async () => {
     try {
       let qs = "?pageSize=100&sort=updatedAt:DESC";

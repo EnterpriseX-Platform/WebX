@@ -4,7 +4,7 @@
 // and nothing else. The log is append-only, so update and remove refuse.
 //
 // Switched on by WEBX_CONTROL_URL and WEBX_CONTROL_SERVICE_TOKEN (both). Until
-// then governance keeps writing audit rows to Strapi, as before.
+// then governance writes audit rows to Strapi.
 //
 // No "server-only" import: it is plain fetch, so tests can load it.
 import type { CmsAdapter, EntryList, EntryQuery } from "./types";

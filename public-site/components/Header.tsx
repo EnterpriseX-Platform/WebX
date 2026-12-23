@@ -9,8 +9,7 @@ import { edition } from "@/lib/edition";
 // lean on, just a safety net against a genuinely blank header. Real tenants
 // get a real starting set via strapi-cms's seedFlatNavItems, editable from
 // there on through webx-studio's Nav Manager (see Branding.tsx's Navigation
-// tab) — this is what closed the "hardcoded in source" gap that used to be
-// here.
+// tab).
 // `path` is this page's own URL, used for the language switch and aria-current;
 // both default to the tenant's homepage. Thai stays the default locale.
 export default function Header({ tenant, logoAlt, navItems, locale = "th", path }: { tenant: Tenant; logoAlt: string; navItems?: NavItem[]; locale?: Locale; path?: string }) {

@@ -1,7 +1,8 @@
-/* Real GA4 Data API integration (gap audit — the Analytics dashboard's
- * "external analytics" panel used to just echo back the tenant's own
+/* Real GA4 Data API integration for the Analytics dashboard's "external
+ * analytics" panel, which echoes back the tenant's own
  * `analytics.ga4`/`clarity` TRACKING ids for a link out to Google's own
- * dashboard; it never pulled any real traffic numbers back into this app).
+ * dashboard and, with this, also pulls real traffic numbers back into this
+ * app.
  *
  * Google's GA4 Data API needs a service-account OAuth2 flow: sign a short-
  * lived JWT with the service account's RSA private key, exchange it for a
@@ -10,11 +11,10 @@
  * rather than adding a JWT/Google-API-client dependency for what's a single
  * request shape.
  *
- * No real GA4 property/service-account exists in this dev environment (a
- * fresh dev-only property would show zero traffic anyway, credentials or
- * not) — this is real, correct integration code, gated behind 3 env vars,
- * that degrades to exactly today's tracking-id-only behavior when they're
- * unset. See analytics.ts's summary() for the call site and fallback.
+ * Gated behind 3 env vars: it degrades to the tracking-id-only behavior
+ * when they're unset. No test of this repository calls Google (the calls
+ * need a real property and service account). See analytics.ts's summary()
+ * for the call site and fallback.
  */
 import { createSign } from 'crypto';
 

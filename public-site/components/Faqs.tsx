@@ -2,8 +2,7 @@
 import { useState } from "react";
 import { jsonForScript } from "@/lib/sanitize";
 
-// The original built this FAQPage JSON-LD client-side, after the CMS fetch
-// resolved. Rendered directly into the static HTML here instead — a real
+// This FAQPage JSON-LD is rendered directly into the static HTML — a real
 // AEO improvement, not just a rendering-model swap: answer engines see it
 // in the initial payload rather than needing to run JS first.
 export default function Faqs({ items }: { items: any[] }) {

@@ -157,9 +157,9 @@ try {
   check("deleting the user: 200", (await call("DELETE", "/admin/users/kim@example.org", ADMIN)).status === 200);
   check("their grants are gone with them", (await call("GET", grantPath("kim1"), AUTH)).status === 404 && reason(await releaseToken("kim1")) === "grant_unknown");
 
-  // ---- a workspace that signs in the old way: control acts for nobody there (and ends every session in it, so this goes last)
+  // ---- a workspace that signs in the legacy way: control acts for nobody there (and ends every session in it, so this goes last)
   await vouch(lea, "old1", PAST);
-  check("a workspace that goes back to the old way gets no token for its releases", (await call("PUT", "/admin/tenants/acme/identity", ADMIN, { mode: "legacy", issuer: ACME })).status === 200 && reason(await releaseToken("old1")) === "workspace_legacy");
+  check("a workspace that goes back to the legacy way gets no token for its releases", (await call("PUT", "/admin/tenants/acme/identity", ADMIN, { mode: "legacy", issuer: ACME })).status === 200 && reason(await releaseToken("old1")) === "workspace_legacy");
   check("and when it signs in through control again, they work", (await call("PUT", "/admin/tenants/acme/identity", ADMIN, ws(ACME))).status === 200 && (await releaseToken("old1")).status === 200);
 
   // ---- the audit log says who vouched, what was given and what was refused

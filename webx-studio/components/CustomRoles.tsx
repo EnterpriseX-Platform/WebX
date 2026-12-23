@@ -80,7 +80,7 @@ export default function CustomRoles() {
     if (!tenant) return;
     let current = true;
     const answer = (roles: boolean, why?: string) => { if (current) setAccess({ tenant, roles, why }); };
-    // when this cannot be asked the buttons are offered, as before: the server decides on every click
+    // when this cannot be asked the buttons are offered: the server decides on every click
     fetch("/api/cms/auth/access?tenant=" + encodeURIComponent(tenant))
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => answer(j && typeof j.roles === "boolean" ? j.roles : true, j && j.why === "sign-in" ? "sign-in" : undefined))

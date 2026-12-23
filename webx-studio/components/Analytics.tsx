@@ -39,12 +39,10 @@ export default function Analytics() {
   const [data, setData] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
-  // Monthly report gap (no "report" concept existed anywhere before
-  // this, and the Dashboard's own "Export" button had no onClick at all).
-  // Defaults to the current month — unlike public-site's static export,
-  // this app server-renders per request, so there's no real server/client
-  // clock-skew risk here (the gap is milliseconds, not until-the-next-
-  // deploy) the way it was for public-site's ShareButtons/EventCalendar.
+  // Monthly report. Defaults to the current month — unlike public-site's
+  // static export, this app server-renders per request, so there's no real
+  // server/client clock-skew risk here (the gap is milliseconds, not
+  // until-the-next-deploy).
   const [reportMonth, setReportMonth] = useState(currentMonthValue());
   const tenant = currentKey && currentKey !== "workspace" ? currentKey : "";
 
@@ -63,10 +61,10 @@ export default function Analytics() {
   const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
   const c = data?.consent;
   const ext = data?.externalAnalytics || {};
-  // Real GA4 Data API pull (gap audit — this panel used to just echo the
-  // tenant's own tracking id back, never real traffic numbers) — rendered
-  // separately below as real stat badges; excluded from the generic
-  // tracking-id echo loop so it doesn't stringify as "[object Object]".
+  // Real GA4 Data API pull (real traffic numbers, not just the tenant's own
+  // tracking id echoed back) — rendered separately below as real stat
+  // badges; excluded from the generic tracking-id echo loop so it doesn't
+  // stringify as "[object Object]".
   const ga4Metrics = (ext as any).ga4Metrics as { activeUsers: number; screenPageViews: number; sessions: number; rangeDays: number } | undefined;
   const extKeys = Object.entries(ext).filter(([k, v]) => k !== "ga4Metrics" && v && String(v).trim());
 

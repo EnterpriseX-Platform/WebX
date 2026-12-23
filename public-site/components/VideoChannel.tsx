@@ -2,8 +2,8 @@ import { Icon } from "./IconSprite";
 import { fmtDateTh, fmtViewsTh, mediaUrl } from "@/lib/cms";
 import { textOf } from "@/lib/edition";
 
-// Simplified from the original's category-tab filtering (see the Phase 4
-// plan) to a single grid of all videos.
+// A single grid of all videos, without the original's category-tab
+// filtering (see the Phase 4 plan).
 export default function VideoChannel({ items }: { items: any[] }) {
   if (!items?.length) return null;
   return (

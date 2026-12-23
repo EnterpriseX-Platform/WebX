@@ -40,9 +40,9 @@ export default function Shell({
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [cmdk, setCmdk] = useState(false);
   // Mobile nav drawer (<720px, see globals.css's .sb.open) — below that
-  // width the sidebar used to just display:none with no replacement at
-  // all, so a phone-width admin lost every nav link (the admin
-  // must stay usable on mobile). Auto-closes on navigation.
+  // width the sidebar is display:none, so the drawer is what keeps every
+  // nav link reachable for a phone-width admin (the admin must stay usable
+  // on mobile). Auto-closes on navigation.
   const [sbOpen, setSbOpen] = useState(false);
 
   useEffect(() => {

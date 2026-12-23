@@ -1,7 +1,7 @@
-//! The public sites' rebuild trigger (docs/target-architecture.md, C6). Before, Studio built the static sites itself when someone
-//! published there, and WordPress asked Studio to when a page was saved in its own editor. Now whoever changes what a site shows says so
-//! here (`POST /internal/rebuilds`, the service credential: Studio, and the engines through it), and the control plane decides when to
-//! build: once things have been quiet for the debounce (`WEBX_REBUILD_DEBOUNCE_SECS`, 20 unless set), it calls the build hook
+//! The public sites' rebuild trigger (docs/target-architecture.md, C6). Whoever changes what a site shows (someone publishing in
+//! Studio, a page saved in WordPress's own editor) says so here (`POST /internal/rebuilds`, the service credential: Studio, and the
+//! engines through it), and the control plane decides when to build: once things have been quiet for the debounce
+//! (`WEBX_REBUILD_DEBOUNCE_SECS`, 20 unless set), it calls the build hook
 //! (`WEBX_REBUILD_HOOK`, any URL: Studio's own `/api/internal/rebuild?from=control`, or a deploy pipeline's) once, with every workspace
 //! asked for since the last build and `X-WebX-Rebuild-Secret: WEBX_REBUILD_HOOK_SECRET`. Never two at once: a request while the hook
 //! runs makes one more call after it. Without the hook, requests are only counted (`GET /internal/rebuilds` shows them).

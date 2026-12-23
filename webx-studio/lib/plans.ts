@@ -8,9 +8,8 @@
 // at once and wait in the queue per workspace, how many schedules it may keep,
 // and each job's token and minute budget. Placeholder product numbers.
 //
-// 2026-09-14 pricing pass: Pro moved from a flat $59 with a 1,000-item cap to
-// $79/site with a fair-use item ceiling and a 2M-token/month AI allowance
-// (in place of the old 300-run/10M-token budget).
+// Pro is $79/site with a fair-use item ceiling and a 2M-token/month AI
+// allowance.
 // `items` here is the real enforced ceiling (enforceItemLimit), set high
 // enough that no realistic multi-site tenant hits it — "fair use", not the
 // number quoted in marketing copy, same relationship Enterprise's own
@@ -22,22 +21,21 @@
 // qualitatively rather than in tokens, so the number can be tuned without
 // rewriting marketing pages).
 //
-// Enforcement (2026-09-14, two passes): wired to governance.ts's
+// Enforcement: wired to governance.ts's
 // enforceAgentTokenBudget(), called both before a background job is
 // created and before a chat run starts — see tokenBudgetExceeded() below
 // for the pure decision this checks against a real monthly sum. Two
-// sources feed that sum: background jobs' own `tokensUsed`, and — added
-// in the second pass, since agent-thread's own `usage` JSON field only
-// ever holds the LATEST run's numbers, not a history — a dedicated
+// sources feed that sum: background jobs' own `tokensUsed`, and a dedicated
 // audit-log row per interactive run (recordAgentRunUsage, written once a
 // run's real usage is known, the completion-time counterpart to
-// recordAgentRunStart). Metered overage billing has no payment integration
-// behind it at all; hitting the limit blocks the next job or run (a 403,
-// same shape as every other plan-limit check in this codebase), it doesn't
-// auto-charge anything.
+// recordAgentRunStart), since agent-thread's own `usage` JSON field only
+// ever holds the LATEST run's numbers, not a history. Metered overage
+// billing has no payment integration behind it at all; hitting the limit
+// blocks the next job or run (a 403, same shape as every other plan-limit
+// check in this codebase), it doesn't auto-charge anything.
 //
 // THE SWITCH. WEBX_PLAN_LIMITS decides whether any of these plans applies:
-//   on    every limit below, the plan names and the Plans & Billing page, as they always were;
+//   on    every limit below, the plan names and the Plans & Billing page;
 //   off   no limit anywhere (items, seats, assistant runs and tokens, jobs, schedules, minutes), no plan names or upgrade
 //         prompts, no Plans & Billing page, and the billing routes answer as they do with no Stripe key; the assistant and
 //         background jobs, which the free plan keeps from a workspace, are there for every workspace;
@@ -46,7 +44,7 @@
 // components/community/planLimitsDefault.ts: "auto"). Anything else stops Studio from starting (planLimitsProblems).
 // This file is the one place that reads the variable AND the one place that reads PLAN_LIMITS (limitsFor below); every other
 // file asks planLimit()/limitsFor() or planLimitsOn(), and tests/plan-limits-switch.test.ts fails when one does not.
-// What a plan includes, or costs, is not decided here: the table below is exactly what it was.
+// What a plan includes, or costs, is not decided here: the table below holds it.
 import defaultMode from "@edition/planLimitsDefault";
 
 export type PlanLimits = {
@@ -118,7 +116,7 @@ const UNLIMITED: PlanLimits = Object.freeze({
 });
 
 /** THE one reader of PLAN_LIMITS. `on` is the switch (planLimitsOn() on the server, useTenant().planLimits in the browser);
- * with it off every plan is unlimited, whatever its name. An unknown or missing plan is the free plan, as it always was. */
+ * with it off every plan is unlimited, whatever its name. An unknown or missing plan is the free plan. */
 export function limitsFor(plan: string | undefined, on: boolean): PlanLimits {
   if (!on) return UNLIMITED;
   return PLAN_LIMITS[plan || "free"] || PLAN_LIMITS.free;
@@ -148,15 +146,14 @@ export function agentJobCap(plan: string | undefined, on: boolean = planLimitsOn
 /** true if adding one more user would exceed (or already has exceeded) the
  * plan's seat cap — governance.ts's users.create() throws off this.
  *
- * Extracted into this dependency-free module specifically so it's testable
- * on its own (M15, 2026-09-12 audit finding): users.create() itself calls
- * requireUser(), which reads Next's cookies() and throws outside a real
- * request scope, so nothing that goes through it can run in a plain unit
- * test without a session-mocking harness this test suite doesn't have yet.
+ * Kept in this dependency-free module specifically so it's testable on its
+ * own: users.create() itself calls requireUser(), which reads Next's
+ * cookies() and throws outside a real request scope, so nothing that goes
+ * through it can run in a plain unit test without a session-mocking harness
+ * this test suite doesn't have.
  * The enforcement DECISION doesn't need any of that context, though — just
- * a plan name and a seat count — so pulling it out here gets real coverage
- * on the part that was actually untested, without needing to build (or
- * fake) that harness. */
+ * a plan name and a seat count — so it gets real coverage here, without
+ * needing to build (or fake) that harness. */
 export function seatLimitExceeded(plan: string | undefined, currentSeats: number, on: boolean = planLimitsOn()): boolean {
   const limit = planLimit(plan, on).seats;
   return Number.isFinite(limit) && currentSeats >= limit;

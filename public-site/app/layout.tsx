@@ -13,10 +13,9 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
 };
 
-// Theme bootstrap — same localStorage-read-before-paint pattern as the
-// original index.html, so there's no flash of the wrong theme. No tenant
-// cloak needed anymore: each tenant's HTML is generated separately at build
-// time, so there's nothing to re-brand after load.
+// Theme bootstrap — reads localStorage before paint, so there's no flash of
+// the wrong theme. No tenant cloak is needed: each tenant's HTML is generated
+// separately at build time, so there's nothing to re-brand after load.
 //
 // Bilingual EN — this is also where <html lang> gets corrected for
 // an /en/ route. Next's own i18n router needs per-request rendering, which
@@ -49,13 +48,12 @@ const REVEAL_BOOT = `(function(){try{
   }
 }catch(e){}})();`;
 
-// Phase 8 — this used to also load the gov-portal design's 3 CSS files
-// (design-system/templates/home) globally, which was fine when every tenant
-// shared one template. Now that a template can bring its own distinct
-// design, loading gov-portal's CSS here would leak into its pages too —
-// each template's own route group/segment layout loads its own stylesheet
-// instead (see app/(gov-portal)/layout.tsx). Only truly global,
-// template-agnostic bits stay here.
+// Phase 8 — only truly global, template-agnostic bits are here. The
+// gov-portal design's 3 CSS files (design-system/templates/home) are not
+// loaded globally: a template can bring its own distinct design, and
+// gov-portal's CSS loaded here would apply to its pages too — each
+// template's own route group/segment layout loads its own stylesheet
+// instead (see app/(gov-portal)/layout.tsx).
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="th" suppressHydrationWarning>
@@ -69,12 +67,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <IconSprite />
         {/* Shared across every tenant, so it can't depend on any one
            tenant's own CSS being loaded — a scoped <style> tag instead of a
-           .skip-link class. Previously targeted #main, which doesn't exist
-           anywhere; every tenant's actual content wrapper uses
-           id="main-content" (every template agrees on
-           that), so this silently did nothing on every page, not just the
-           one template whose CSS happened to leave it visibly
-           unstyled instead of just inert. Plain CSS :focus, not an
+           .skip-link class. The link targets #main-content, the id of a
+           template's content wrapper. Plain CSS :focus, not an
            onFocus/onBlur handler — this file is a Server Component and a
            handler would force it (and everything under it) client-side. */}
         <style>{`

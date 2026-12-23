@@ -1,10 +1,10 @@
 "use client";
 // Consumes the SSE stream from POST /api/agent/run (see that route and
 // lib/agent/runtime.ts for the exact event shapes) and reduces it into a
-// renderable message list. No token streaming in v1 (per the approved plan)
-// — `text` events arrive as one complete string, so there's no partial-token
-// buffering to do here, only per-turn tool-call/tool-result/proposal/error
-// events to fold into the right message.
+// renderable message list. There is no token streaming: `text` events arrive
+// as one complete string, so there's no partial-token buffering to do here,
+// only per-turn tool-call/tool-result/proposal/error events to fold into the
+// right message.
 import { useCallback, useRef, useState } from "react";
 import type { AgentContextRef, AgentProposal, PlanItem } from "@/lib/agent/types";
 
@@ -164,13 +164,13 @@ export function useAgentRun(onDone: (applied: { uid: string; id: string }[] | un
             // setMessages updater — an updater function must be pure (React
             // 18 StrictMode double-invokes it in dev to enforce exactly
             // this), and mutating toolsMsgId.current from inside one is not
-            // pure: found live via e2e/tests/agent-panel.spec.ts under
-            // `next dev` (StrictMode on) — the double-invoke's first call
-            // added the tools message and set the ref; its second call then
-            // saw the ref already set and tried to update an existing
-            // message that, from that call's own (pre-first-call) snapshot
-            // of `m`, doesn't exist yet — a silent no-op that dropped the
-            // tools message from the committed state entirely.
+            // pure: under `next dev` (StrictMode on) the double-invoke's
+            // first call would add the tools message and set the ref; its
+            // second call would then see the ref already set and try to
+            // update an existing message that, from that call's own
+            // (pre-first-call) snapshot of `m`, doesn't exist yet — a
+            // silent no-op that drops the tools message from the committed
+            // state entirely.
             if (!toolsMsgId.current) toolsMsgId.current = nid();
             const gid = toolsMsgId.current;
             setMessages((m) => {

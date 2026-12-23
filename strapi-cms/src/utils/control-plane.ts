@@ -4,7 +4,7 @@
  * visitors' cookie choices go there once the public site's PUBLIC_CONTROL_URL points at it. The dashboard's "recent
  * activity", its cookie-consent numbers and the monthly report have to read them from the same place, or they would
  * freeze at the day of the switch. Give Strapi the same two variables Studio has; with either missing nothing here is
- * used and analytics reads Strapi's own tables, as before.
+ * used and analytics reads Strapi's own tables.
  *
  * Strapi always counts its own tables, and from the control plane only what Strapi does not have: the migration tools copy
  * Strapi's cookie choices and form submissions there and mark each copy whose original stays in Strapi (`engineCopy:

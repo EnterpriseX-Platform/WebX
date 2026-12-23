@@ -1,7 +1,7 @@
 // Browser-safe CmsAdapter — fetches WebX's own governed /api/cms/* routes
-// instead of talking to Strapi's shapes directly (that logic moved
-// server-side into governance.ts + strapi.ts as of Phase 1). This is what
-// components actually get from `cms` in lib/cms/index.ts.
+// instead of talking to Strapi's shapes directly (that logic lives
+// server-side in governance.ts + strapi.ts). This is what components
+// actually get from `cms` in lib/cms/index.ts.
 import type {
   BrowserCmsAdapter, EntryQuery, EntryList, ContentTypeInfo, MediaAsset, MediaAssetList, CurrentUser, AdminUser, NewUserInput, RemoveUserResult,
 } from "./types";
@@ -86,12 +86,11 @@ export const browserAdapter: BrowserCmsAdapter = {
   },
 
   media: {
-    // Media library gap (search/tag/reuse/crop/caption) — routes
-    // through governed.media.* (via /api/cms/media) for BOTH engines now,
-    // not the old Strapi-only /api/strapi/upload byte-pass-through: that
-    // bypassed governance entirely (uploads had no tenant scoping at all),
-    // which the media library specifically needed fixed — see
-    // governance.ts's media wrapper and strapi-cms/src/api/media-meta.
+    // Media library (search/tag/reuse/crop/caption) — routes
+    // through governed.media.* (via /api/cms/media) for BOTH engines;
+    // the /api/strapi proxy has no upload route. A file belongs to a
+    // workspace through governance.ts's media wrapper and
+    // strapi-cms/src/api/media-meta.
     async upload(file: File): Promise<MediaAsset> {
       const fd = new FormData();
       fd.append("files", file);

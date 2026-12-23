@@ -114,12 +114,9 @@ export default function Billing() {
       // (governance.ts's resolveEffectiveTenant on the session, the same
       // safe mechanism contentUsageFor itself uses internally) rather than
       // trusting a client-supplied key — so unlike the content/seats block
-      // below, it works even when `key` hasn't resolved on the client yet.
-      // Found live while adding it: a scoped single-tenant editor's session
-      // (no workspace SWITCHER, so useTenant()'s currentKey never gets set
-      // to anything but "") made content/seats silently show as 0 — a
-      // pre-existing gap in the block below, not something this fetch
-      // needed to inherit just because it lives on the same page.
+      // below, it works even when `key` hasn't resolved on the client yet
+      // (a scoped single-tenant editor's session has no workspace SWITCHER,
+      // so useTenant()'s currentKey stays "" and content/seats show as 0).
       const usagePromise: Promise<AgentUsage> = fetch("/api/agent/usage").then((x) => (x.ok ? x.json() : AI_USAGE_UNAVAILABLE)).catch(() => AI_USAGE_UNAVAILABLE);
       // Same "resolves the caller's own tenant server-side" reasoning as
       // usagePromise above — safe to kick off before the `key` check below,
@@ -135,11 +132,10 @@ export default function Billing() {
         .then((s) => (s.mayChange === false ? [] : fetch("/api/billing/invoices").then((x) => (x.ok ? x.json() : { invoices: [] })).then((j) => j.invoices || [])))
         .catch(() => []);
       const accessOf = (sub: SubAnswer) => { setSubInfo(sub.subscription); setWhy(sub.why); setMayChange(sub.mayChange ?? true); }; // not known: offered, the server decides at the click
-      // no fixed-workspace fallback — that silently showed a DIFFERENT real
-      // tenant's billing/plan info for any session whose own tenant hasn't
-      // resolved yet (found live: a session with no roster match saw
-      // another workspace's plan/seat data). An empty key legitimately matches nothing,
-      // which the existing tn=null / usage=0 fallback below already handles.
+      // no fixed-workspace fallback — a session whose own tenant hasn't
+      // resolved yet gets an empty key, never a DIFFERENT real tenant's
+      // billing/plan info. An empty key legitimately matches nothing,
+      // which the tn=null / usage=0 fallback below handles.
       if (!key) {
         const [ai, inv, sub] = await Promise.all([usagePromise, invoicesPromise, subPromise]);
         setTenant(null); setUsage({ content: 0, seats: 0, ai }); setInvoices(inv); accessOf(sub);

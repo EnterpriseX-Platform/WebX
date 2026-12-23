@@ -22,12 +22,7 @@ export default function ReviewBoard() {
   // Read-only context — lets the panel show "Reviews board" as a context
   // chip while this page is open. No write handlers: submit_for_review
   // (lib/agent/tools.ts) already works regardless of which page is open,
-  // and there is deliberately no list_reviews tool yet — the underlying
-  // governed.list("api::review.review", ...) has no tenant filter today
-  // (REVIEW_UID isn't in governance.ts's SCOPED/WP_SCOPED sets), a
-  // pre-existing cross-tenant leak this component itself also inherits;
-  // exposing that same query to the agent was cut from Milestone 1 rather
-  // than handed a bug to propagate further.
+  // and the agent has no tool that lists reviews.
   useAgentContext({ kind: "board" }, {}, []);
 
   const load = useCallback(async () => {

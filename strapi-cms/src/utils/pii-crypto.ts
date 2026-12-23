@@ -39,34 +39,54 @@ export function decryptPII(payload: string): string {
 
 /** true ถ้าค่าหน้าตาเหมือน payload ที่เข้ารหัสด้วยฟังก์ชันนี้แล้ว (3 ส่วน
  * คั่นด้วยจุด, ทุกส่วนเป็น base64) — ใช้กันเข้ารหัสซ้ำ/ถอดรหัสค่าที่ยังเป็น
- * plaintext อยู่ (เช่น แถวเก่าก่อนฟีเจอร์นี้จะถูก deploy) */
+ * plaintext อยู่ (เช่น แถวที่บันทึกไว้โดยไม่เข้ารหัส) */
 export function looksEncrypted(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   const parts = value.split('.');
   return parts.length === 3 && parts.every((p) => p.length > 0 && /^[A-Za-z0-9+/]+=*$/.test(p));
 }
 
+/** true เมื่อค่านี้เป็น payload ที่ key นี้เข้ารหัสไว้จริง: หน้าตาเหมือน (3 ส่วน base64) และถอดรหัสได้ (authTag ผ่าน) —
+ * ค่าที่แค่หน้าตาเหมือน เช่น "AAAA.AAAA.AAAA", เบอร์โทรที่เขียน 081.234.5678 หรือชื่อ "Dr.Jane.Smith" เป็นข้อความธรรมดา */
+export function isCiphertext(value: unknown): value is string {
+  if (!looksEncrypted(value)) return false;
+  try {
+    decryptPII(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** แถว (object) ที่ถอดรหัสไปแล้ว: Strapi อ่านแถวกลับมาเองใน create() และ update() (afterFindOne ถอดให้แล้ว) แล้วส่ง object
+ * เดียวกันนั้นให้ afterCreate / afterUpdate อีกครั้ง — ถอดซ้ำไม่ได้ เพราะค่าที่ถอดแล้วเป็นข้อความธรรมดา และข้อความที่แค่หน้าตา
+ * เหมือน payload (เช่น "AAAA.AAAA.AAAA") จะถูกเข้าใจผิดว่าเป็น payload */
+const OPENED = new WeakSet<object>();
+
 /** เข้ารหัสทุก field ใน `fields` ที่มีค่าเป็น string ไม่ว่างใน `data`
- * (ข้าม field ที่เข้ารหัสอยู่แล้ว — กันเข้ารหัสซ้อนตอน update ที่ไม่ได้แก้
+ * (ข้าม field ที่เข้ารหัสอยู่แล้วจริง — กันเข้ารหัสซ้อนตอน update ที่ไม่ได้แก้
  * field นั้น เพราะ afterFindOne ถอดให้แล้วก่อนส่งขึ้น admin UI แต่บาง flow
- * อาจส่ง payload เดิมกลับมาโดยไม่ผ่าน read ก่อน) */
+ * อาจส่ง payload เดิมกลับมาโดยไม่ผ่าน read ก่อน; ค่าที่ถอดรหัสไม่ได้ถือเป็นข้อความธรรมดาและถูกเข้ารหัส) */
 export function encryptFields(data: Record<string, any>, fields: string[]): void {
+  OPENED.delete(data); // a row that is sealed again is not open any more
   for (const f of fields) {
     const v = data[f];
-    if (typeof v === 'string' && v && !looksEncrypted(v)) {
+    if (typeof v === 'string' && v && !isCiphertext(v)) {
       data[f] = encryptPII(v);
     }
   }
 }
 
 /** ถอดรหัสทุก field ใน `fields` ของ entity เดียว (in place) — ข้าม field ที่
- * ไม่ได้เข้ารหัสไว้ (null/ค่าว่าง หรือแถวเก่าก่อน feature นี้) แทนที่จะ throw */
+ * ไม่ได้เข้ารหัสไว้ (null/ค่าว่าง หรือแถวที่บันทึกไว้โดยไม่เข้ารหัส) แทนที่จะ throw;
+ * แถวที่ถอดไปแล้วครั้งหนึ่งไม่ถูกถอดอีก */
 export function decryptFields(entity: Record<string, any> | null | undefined, fields: string[]): void {
-  if (!entity) return;
+  if (!entity || OPENED.has(entity)) return;
   for (const f of fields) {
     const v = entity[f];
     if (looksEncrypted(v)) {
       entity[f] = decryptPII(v);
     }
   }
+  OPENED.add(entity);
 }

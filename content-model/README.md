@@ -19,12 +19,14 @@ components/<category>/<name>.json     -> strapi-cms/src/components/<category>/<n
    `node content-model/sync.mjs check` and fails when the two differ, when a
    Strapi schema has no source here, or when a file is not valid JSON.
 
-`node content-model/sync.mjs adopt` goes the other way (Strapi to here); it was
-used once to start the folder, and is the way to add a type that was first made
-in Strapi's admin. Line endings are not compared.
+`node content-model/sync.mjs adopt` goes the other way (Strapi to here); it is
+the way to add a type that was first made in Strapi's admin. Line endings are
+not compared.
 
-## Not yet
+## Limits
 
 The model describes fields, relations, components and i18n. Rules the engines
-share but the format cannot say yet (unique slug per tenant and locale) are not
-in it; the Rust engine's write API enforces only `required` today.
+share but the format cannot say (unique slug per tenant and locale) are not in
+it. The Rust engine's exporter takes `required` and `unique` from the attributes
+that carry them, and its write API enforces `required` on publish and `unique`
+per tenant and locale on create and update.

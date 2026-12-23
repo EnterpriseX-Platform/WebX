@@ -27,10 +27,27 @@ export function totp(secret: string, t = Date.now(), step = 30, digits = 6): str
   return (code % Math.pow(10, digits)).toString().padStart(digits, '0');
 }
 
+/** The sample key that TOTP documentation and libraries publish. Anyone can make its codes, so a deployment that is set to it has no key of its own. */
+const PUBLISHED_SAMPLE_KEY = 'JBSWY3DPEHPK3PXP';
+
+/** Whether the secret is the published sample key, however it is written: base32 reads upper and lower case alike, and skips spaces, padding
+ * and every character that is not in its alphabet. */
+export function isSampleKey(secret: string): boolean {
+  return base32Decode(secret).equals(base32Decode(PUBLISHED_SAMPLE_KEY));
+}
+
+/** Whether the secret makes a key to check a code against: base32 with at least one character in it, and not the published sample key. A key of
+ * no bytes still makes codes (HMAC takes it), and anyone can make the same ones; so can anyone make the sample key's. A secret that is empty, has
+ * no base32 character or is the sample key is never one to check a code against. */
+export function hasKey(secret: string): boolean {
+  return base32Decode(secret).length > 0 && !isSampleKey(secret);
+}
+
 /** ยอมรับ ±1 หน้าต่างเวลา (กันนาฬิกาเหลื่อม) */
 export function verifyTOTP(secret: string, token: string, window = 1): boolean {
   const tok = String(token || '').trim();
   if (!/^\d{6}$/.test(tok)) return false;
+  if (!hasKey(secret)) return false;
   for (let w = -window; w <= window; w++) {
     if (totp(secret, Date.now() + w * 30000) === tok) return true;
   }

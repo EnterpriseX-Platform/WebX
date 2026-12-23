@@ -22,7 +22,7 @@ describe("checkProtocol", () => {
     assert.deepEqual(codes([sys, user(), assistantCalls("a", "b"), tool("a"), tool("b"), done]), []);
   });
 
-  test("a call without a tool reply is reported (bug 3's provider 400)", () => {
+  test("a call without a tool reply is reported (providers answer it with a 400)", () => {
     assert.deepEqual(codes([sys, user(), assistantCalls("a", "b"), tool("a")]), ["unanswered_tool_call"]);
   });
 

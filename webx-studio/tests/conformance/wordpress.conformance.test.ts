@@ -121,12 +121,11 @@ conformanceSuite(
       otherTenantKey: OTHER,
       fetchFile: (u) => fetch(u.startsWith("http") ? u : url.replace(/\/wp-json$/, "") + u, { cache: "no-store" }),
     },
-    // What WordPress does not do yet, as its first run in CI showed (2026-11-27). Each still runs, as a TODO.
+    // What WordPress does not do: each case named here still runs, as a TODO.
     gaps: {
       "update-draft": "WordPress keeps one copy of a post: an edit through the REST API changes a published post at once, where the contract keeps the edit as a draft until the next publish (section 8)",
-      // closed on 2026-11-27, the day they were found: media-isolation (custom-role-enforcement.php scopes media writes by
-      // tenant), list (webx-list-filters.php applies field filters and sorts) and validation (webx-content-rules.php refuses
-      // to publish a post with no title)
+      // not gaps: media-isolation (custom-role-enforcement.php scopes media writes by tenant), list (webx-list-filters.php applies field
+      // filters and sorts) and validation (webx-content-rules.php refuses to publish a post with no title)
     },
   },
   { skip: configured ? undefined : "set CONFORMANCE_WP_URL, CONFORMANCE_WP_MAIN_USER and CONFORMANCE_WP_MAIN_APP_PASSWORD to run against a live WordPress" },
@@ -160,7 +159,7 @@ describe("WordPress media: an image stays in its uploader's tenant", {
 
 // WordPress only (the shared suite has no way to ask): WordPress keeps an excerpt only for a post type that has one, and a body
 // only for one with an editor. A timeline event has a title and a body, and an excerpt sent with one is taken, answered with 201,
-// and not kept: text an editor typed into an Excerpt field for it was lost on save, with nothing to say so. Studio therefore
+// and not kept: text an editor typed into an Excerpt field for it would be lost on save, with nothing to say so. Studio therefore
 // gives an entry only the text fields its type has, and refuses text for the others (lib/cms/wordpress.ts, POST_TYPES).
 describe("WordPress: the text fields a type has", {
   skip: configured ? undefined : "needs a live WordPress",

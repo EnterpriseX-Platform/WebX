@@ -1,12 +1,9 @@
 "use client";
-// Real PDPA consent collection, wired to the backend that already existed
-// but had nothing feeding it: webx-studio's ConsentLog.tsx audit table has
-// been reading api::consent-log.consent-log rows since it was built, but no
-// component anywhere in the actual running public site ever wrote one — the
-// only place a consent banner existed was on a separate static procurement
-// demo, not this app. consent-log is tenant-scoped like any other SCOPED
-// content type (see strapi-cms/src/index.ts), so posting with ?tenant=<key>
-// is all a write needs; the Public role already has create permission on it
+// Real PDPA consent collection: this banner writes the
+// api::consent-log.consent-log rows that webx-studio's ConsentLog.tsx audit
+// table reads. consent-log is tenant-scoped like any other SCOPED content
+// type (see strapi-cms/src/index.ts), so posting with ?tenant=<key> is all a
+// write needs; the Public role has create permission on it
 // (strapi-cms/src/seed/seed.ts's ensurePublicPermissions).
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
@@ -26,7 +23,7 @@ import { PUBLIC_RUNTIME as STRAPI } from "@/lib/publicCms";
  * other client-side code in this app already has to. */
 function tenantFromPath(pathname: string): string {
   // English pages live under /en (/en, /en/<tenant>): skip that
-  // prefix, or every English visitor's consent was filed under a tenant
+  // prefix, or every English visitor's consent would be filed under a tenant
   // named "en", which Strapi then resolves to its default tenant.
   const segs = pathname.split("/").filter(Boolean);
   const seg = segs[0] === "en" ? segs[1] : segs[0];
@@ -103,8 +100,8 @@ export default function CookieConsent() {
           banner above: a template's base.css may carry a global `p { color:
           var(--ink-soft) }`, and an explicit declaration on the element
           always beats an inherited one no matter how specific the ancestor
-          rule is — so this notice rendered dark-grey on the near-black
-          banner at 2.36:1. Caught by a real Lighthouse audit. */}
+          rule is — so without it this notice would render dark-grey on the
+          near-black banner at 2.36:1. */}
       <p style={{ margin: 0, flex: "1 1 380px", maxWidth: 680, color: "#f2f3f6" }}>
         {en
           ? "This site uses cookies to improve your experience and to measure visits. You can accept all cookies or only the necessary ones ("
@@ -125,9 +122,8 @@ export default function CookieConsent() {
         <button
           onClick={() => save("accept_all", { necessary: true, analytics: true, marketing: true })}
           style={{
-            // Accessibility (WCAG) — a real Lighthouse audit
-            // found white-on-#2f7dff at 3.81:1, under WCAG AA's 4.5:1 floor;
-            // darkened to a still-clearly-blue #0f56c4 (6.67:1).
+            // Accessibility (WCAG) — white on #2f7dff is 3.81:1, under
+            // WCAG AA's 4.5:1 floor; a still-clearly-blue #0f56c4 gives 6.67:1.
             background: "#0f56c4", color: "#fff", border: "none",
             borderRadius: 8, padding: "9px 18px", fontSize: 13.5, fontWeight: 600, cursor: "pointer",
           }}

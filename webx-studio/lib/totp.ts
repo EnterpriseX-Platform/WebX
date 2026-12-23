@@ -1,10 +1,10 @@
-// TOTP (RFC 6238) — ported from strapi-cms/src/utils/totp.ts (same
-// algorithm, kept as a straight port rather than an import since the two
-// apps are separate deployables that can't share code directly). Used by
-// governance.ts's real per-user MFA — unlike strapi-cms's own
-// utils/mfa.ts + middlewares/admin-mfa.ts, which gate only direct browser
-// navigation to Strapi's native /admin UI with one shared demo secret, this
-// is wired into webx-studio's actual login path with a real secret per user.
+// TOTP (RFC 6238) — the same algorithm as strapi-cms/src/utils/totp.ts,
+// kept as a copy rather than an import since the two apps are separate
+// deployables that can't share code directly. Used by governance.ts's real
+// per-user MFA — unlike strapi-cms's own utils/mfa.ts +
+// middlewares/admin-mfa.ts, which gate only direct browser navigation to
+// Strapi's native /admin UI with one shared demo secret, this is wired into
+// webx-studio's actual login path with a real secret per user.
 import "server-only";
 import crypto from "crypto";
 

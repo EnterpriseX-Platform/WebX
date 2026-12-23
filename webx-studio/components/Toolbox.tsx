@@ -1,21 +1,16 @@
 "use client";
 // The Builder's toolbox — the panel you pick things to place from.
 //
-// Replaces the icon+label grid that used to sit at the BOTTOM of the
-// inspector (.vb-add): that grid shared one scroll container with the block
-// list, so reaching it on a long page meant scrolling past every block's
-// expanded property form, and it had room for nothing but two columns of
-// text buttons. This is its own pane with its own scroll, three tabs, and a
-// visual tile per entry.
+// It is its own pane with its own scroll, three tabs, and a visual tile per
+// entry, apart from the inspector's block list: on a wide screen, reaching it
+// does not mean scrolling past every block's expanded property form.
 //
 // Three tabs over ONE interaction model (click to append at the end, drag to
-// drop at a specific position — both already existed and are unchanged):
-// built-in block types for the tenant's own template, saved page templates,
-// and this workspace's custom block types.
+// drop at a specific position): built-in block types for the tenant's own
+// template, saved page templates, and this workspace's custom block types.
 //
 // The canvas's insert-between "+" popup renders this same component with
-// `compact`, so that path gets search/categories/thumbnails too instead of
-// the flat unsearchable list of every type it used to show.
+// `compact`, so that path gets search/categories/thumbnails too.
 //
 // THUMBNAILS ARE SCHEMATIC, NOT LIVE RENDERS. A real render per tile would
 // need one iframe each — RealPreview.tsx is a whole document that loads the
@@ -149,8 +144,7 @@ export default function Toolbox({
   onSaveTemplate?: () => void;
   onManageTemplates?: () => void;
   /** Strapi-only maintenance actions — hidden entirely under a WordPress
-   * session, where the underlying content-manager fetches 401 (same reason
-   * the old inspector footer hid them). */
+   * session, where the underlying content-manager fetches 401. */
   canManage?: boolean;
   ai?: { prompt: string; busy: boolean; setPrompt: (v: string) => void; run: () => void };
 }) {

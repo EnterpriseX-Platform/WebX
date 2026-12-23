@@ -10,18 +10,18 @@ import { legacyGone, legacySignInOff } from "@/lib/legacySignIn";
 import { sealMfaPending } from "@/lib/mfaPending";
 
 /** C4 step 6, WEBX_CONTROL_IDENTITY=control: a member of a workspace that signs in only through webx-control (its mode is
- * "control") may not use the old password sign-in. C4 step 7 review, in any workspace that signs in through webx-control ("both"
+ * "control") may not use the engine's own password sign-in. C4 step 7, in any workspace that signs in through webx-control ("both"
  * too): someone whose second factor is kept there, or who is past the workspace's second-factor deadline without one, may not
  * either: the password sign-in can check neither (it asks Strapi's own factor, and only shows the requirement), so it would get
  * around both. Decided before the password is tried, and refused when webx-control cannot be asked (it is then the one that
- * decides). A person on no workspace's roster (a super admin) keeps the old way until it is retired (step 11). */
+ * decides). A person on no workspace's roster (a super admin) keeps the engine's own sign-in until it is retired (step 11). */
 async function passwordRefusedFor(email: string): Promise<NextResponse | null> {
   const w = identity();
   if (!w) return null;
   const unavailable = () => NextResponse.json({ error: "Sign-in is temporarily unavailable — please try again shortly." }, { status: 503 });
   const refuse = (error: string, reason: string, tenant: string) => NextResponse.json({ error, tenant, reason }, { status: 403 });
-  // the workspace list has to be read for this: when it cannot be, nobody is let in by password (C4 step 6 review: an empty list
-  // read as "on no workspace's roster", which let everyone in)
+  // the workspace list has to be read for this: when it cannot be, nobody is let in by password (an unreadable list is not taken for
+  // "on no workspace's roster")
   let key: string | null;
   try { key = await rosterTenantKeyOf(String(email)); } catch { return unavailable(); }
   if (!key) return null;
@@ -67,10 +67,9 @@ export async function POST(req: Request) {
   const base = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/" };
 
   // Which engine to authenticate against comes from the login form itself
-  // (Phase 6 — engine is a per-tenant field, not a deployment-wide switch;
-  // see docs/TECHNICAL.md), not inferred by trying both — that would double
-  // login attempts against Strapi's own admin-login rate limiter for every
-  // WordPress-tenant sign-in.
+  // (Phase 6 — engine is a per-tenant field; see docs/TECHNICAL.md), not
+  // inferred by trying both — that would double login attempts against
+  // Strapi's own admin-login rate limiter for every WordPress-tenant sign-in.
   if (engine === "wordpress") {
     // WordPress Application Passwords: "email" here is actually the WP
     // username, "password" the application password. Long-lived, no
@@ -81,7 +80,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid username or application password" }, { status: 401 });
     }
     // a WordPress account whose e-mail is on the roster of a workspace that signs in only through webx-control does not get an
-    // old-style session either (the check needs the account's e-mail, which WordPress gives once the password is right)
+    // engine session either (the check needs the account's e-mail, which WordPress gives once the password is right)
     const wpEmail = typeof res.user?.email === "string" ? res.user.email : "";
     if (wpEmail) {
       const refused = await passwordRefusedFor(wpEmail);
@@ -123,11 +122,11 @@ export async function POST(req: Request) {
   try {
     mfaOn = await isMfaEnabled(email);
   } catch {
-    // A lookup failure here used to be swallowed into "not enrolled,"
-    // silently letting an MFA-enrolled admin in on password alone — see
-    // findMfaRow's own comment. Refuse the login instead; the same
-    // condition (a transient Strapi/scheduler-credential blip) is retried
-    // by the client on the next attempt.
+    // A lookup failure here is not read as "not enrolled": that would let an
+    // MFA-enrolled admin in on password alone — see findMfaRow's own
+    // comment. The login is refused; the same condition (a transient
+    // Strapi/scheduler-credential blip) is retried by the client on the
+    // next attempt.
     return NextResponse.json({ error: "Sign-in is temporarily unavailable — please try again shortly." }, { status: 503 });
   }
   if (mfaOn) {

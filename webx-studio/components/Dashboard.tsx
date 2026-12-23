@@ -17,12 +17,8 @@ export default function Dashboard() {
   const [email, setEmail] = useState<string | null>(null);
   const [counts, setCounts] = useState<{ articles?: number; services?: number; submissions?: number }>({});
   // Real checks, not fabricated ones — the same two live reachability
-  // probes Status.tsx itself uses. This panel used to hardcode "SSL/TLS:
-  // Valid · A+", "DR replication: In sync", "Edge cache hit: 98.7%" etc.
-  // unconditionally with zero backing data source at all — a genuine
-  // credibility risk for a government-facing product to be presenting as
-  // fact. Dropped what this app can't honestly compute rather than fake
-  // it; kept (and made real) what it can.
+  // probes Status.tsx itself uses. The health panel shows only what this
+  // app can honestly compute, never a figure with no backing data source.
   const [svc, setSvc] = useState<{ k: string; up: boolean }[]>([]);
   const [pub, setPub] = useState<PubStatus | null>(null);
   const mx = Math.max(...SERIES);
@@ -64,9 +60,8 @@ export default function Dashboard() {
       // Strapi and WordPress engines use different content-type uids for the
       // same concepts (api::article.article vs wp:post, etc. — see
       // lib/cms/wordpress.ts's POST_TYPES) — querying the wrong engine's uids
-      // always 400s, which used to be swallowed silently, leaving every
-      // WordPress-engine tenant's dashboard KPIs
-      // stuck on "—" forever despite being labeled "live".
+      // always 400s and a failed count shows as "—", so the uids follow the
+      // session's engine.
       const uids = engine === "wordpress"
         ? ["wp:post", "wp:service", "wp:complaint", "wp:application", "wp:contact-message"]
         : ["api::article.article", "api::service.service", "api::complaint.complaint", "api::application.application", "api::contact-message.contact-message"];
@@ -99,13 +94,10 @@ export default function Dashboard() {
       <div className="vh">
         <div><h1>{t("dash.title")}</h1><p>{t("dash.sub")}</p></div>
         <div className="vh-act">
-          {/* Monthly report gap — this used to be a decorative
-              <button> with no onClick at all (found live: clicking it did
-              nothing). Real KPIs on this page are still limited (uptime is
-              hardcoded — see the `real:false` flag above), so this points
-              at Analytics' own report generator (real first-party metrics,
-              current month, current tenant) rather than exporting this
-              page's own partly-simulated numbers. */}
+          {/* Monthly report — this points at Analytics' own report
+              generator (real first-party metrics, current month, current
+              tenant) rather than exporting this page's own
+              partly-simulated numbers (the trend is illustrative). */}
           <a className="btn btn--g" href={"/api/strapi/api/analytics/report" + (currentKey && currentKey !== "workspace" ? "?tenant=" + encodeURIComponent(currentKey) : "")}>
             <Icon name="doc" />{t("dash.export")}
           </a>

@@ -26,7 +26,7 @@ export function actingToken(tenant: string, role: string | null = 'editor', over
   return `${h}.${c}.${crypto.sign(null, Buffer.from(`${h}.${c}`), signedBy === 'other' ? OTHER : KEY).toString('base64url')}`;
 }
 
-/** The headers Studio sends with a call for someone: the token, and the old headers beside it (strapi-cms/src/index.ts reads both). */
+/** The headers Studio sends with a call for someone: the token, and the unsigned headers beside it (strapi-cms/src/index.ts reads both). */
 export function actingHeaders(tenant: string, role: string | null = 'editor', over: Record<string, unknown> = {}) {
   const email = String(over.sub ?? 'ann@' + tenant + '.test');
   return { 'x-webx-acting': actingToken(tenant, role, over), 'x-webx-acting-email': email, 'x-webx-acting-tenant': tenant };

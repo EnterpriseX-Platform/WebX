@@ -16,7 +16,7 @@ const STRAPI = typeof window === "undefined"
   : PUBLIC_CMS;
 // Where the build reads the tenant list and each tenant's identity (name,
 // brand, contact, footer): the WebX control plane (webx-control) when
-// WEBX_CONTROL_URL is set, otherwise the content engine, as before
+// WEBX_CONTROL_URL is set, otherwise the content engine
 // (docs/target-architecture.md, track C2). The browser keeps using the public
 // CMS address for its own tenant lookups until the runtime routes move (C5).
 const TENANTS = typeof window === "undefined"
@@ -92,30 +92,25 @@ export type Tenant = {
 
 export type TenantKeyInfo = { key: string; engine?: "strapi" | "wordpress" | "rust"; publicTemplate?: PublicTemplate };
 // A genuinely empty response (a fresh install with zero tenants seeded yet)
-// is the only case this falls back for — a real bootstrap default, not the
-// bug this fallback used to also cover. See listTenants()'s own comment for
-// why a fetch FAILURE (Strapi unreachable/erroring) is handled completely
-// differently, by throwing instead of using this.
+// is the only case this falls back for — a real bootstrap default. See
+// listTenants()'s own comment for why a fetch FAILURE (Strapi
+// unreachable/erroring) is handled completely differently, by throwing
+// instead of using this.
 // Which tenants those are is the edition's choice (lib/edition.ts): none in the Community edition.
 const FALLBACK_TENANTS: TenantKeyInfo[] = edition.fallbackTenants;
 
 /** Every known active tenant, with enough to route + template-select at
  * build time. Backed by Strapi's public GET /api/tenants/keys (Phase 6/8).
  *
- * Used to silently fall back to a fixed pair of demo tenants whenever
- * Strapi was unreachable at build time — the stated intent was "so a Strapi
- * outage doesn't drop pages that already existed," but in practice it did
- * exactly that for every OTHER tenant: a scheduled rebuild during a
- * transient Strapi hiccup would silently export only that pair, dropping
- * every other real tenant's pages from the site with the build still
- * reporting success. Found in a full-codebase audit (2026-09-12).
- *
- * Now throws on an actual fetch failure (network error or non-2xx) instead
- * — the CI/deploy pipeline calling `next build` sees a real non-zero exit
- * and a clear error instead of a silently incomplete export. Only a
- * genuinely empty (well-formed 200, zero tenants) response still falls back
- * to the demo tenants, since that's a legitimate fresh-install state, not
- * an outage. */
+ * Throws on an actual fetch failure (network error or non-2xx), and does not
+ * fall back to a fixed pair of demo tenants: a fallback would drop every
+ * OTHER tenant's pages whenever Strapi is unreachable, since a scheduled
+ * rebuild during a transient Strapi hiccup would silently export only that
+ * pair, with the build still reporting success. The CI/deploy pipeline
+ * calling `next build` sees a real non-zero exit and a clear error instead
+ * of a silently incomplete export. Only a genuinely empty (well-formed 200,
+ * zero tenants) response falls back to the demo tenants, since that's a
+ * legitimate fresh-install state, not an outage. */
 export async function listTenants(): Promise<TenantKeyInfo[]> {
   let r: Response;
   try {
@@ -140,14 +135,13 @@ export async function getRootTenantKey(): Promise<string | null> {
 
 /** Resolves one tenant's public branding/contact/social/footer config.
  *
- * Used to return null on ANY failure — including Strapi being unreachable
- * — which HomePage.tsx then silently backfilled with a hardcoded
- * single-organisation fallback (FALLBACK_TENANT). That meant a transient Strapi
- * outage during a scheduled rebuild could render a real agency's entire
- * site under another organisation's name/logo/colors, with the build still
- * exiting 0. Found in a full-codebase audit (2026-09-12).
+ * Throws on ANY failure — including Strapi being unreachable — and never
+ * returns null for a caller to backfill with a hardcoded single-organisation
+ * fallback: a transient Strapi outage during a scheduled rebuild would
+ * otherwise render a real agency's entire site under another organisation's
+ * name/logo/colors, with the build still exiting 0.
  *
- * A key that no tenant has is different since decision D9 (2026-11-27):
+ * A key that no tenant has is different (decision D9):
  * the tenant routes (Strapi's tenant controller, webx-control, the Rust
  * engine) answer it with a 404 NotFoundError instead of the default tenant's
  * record, and some pages do ask for one: a template's own pages ask for
@@ -156,7 +150,7 @@ export async function getRootTenantKey(): Promise<string | null> {
  * a key gets a bare record, its key as its name and no brand or contact,
  * so the page renders under its own name, never another organisation's.
  * Anything else (network error, any other status, a 404 that is not the
- * CMS's NotFoundError) still throws, as above. */
+ * CMS's NotFoundError) throws, as above. */
 export async function getTenant(key: string): Promise<Tenant> {
   const url = TENANTS + "/api/tenants/resolve?tenant=" + encodeURIComponent(key) + "&locale=th";
   let r: Response;
@@ -174,11 +168,10 @@ export async function getTenant(key: string): Promise<Tenant> {
   return j.data as Tenant;
 }
 
-/** Job postings for the job application e-form. Originally a Strapi content type,
- * shared cross-engine; Phase 7 moved job postings natively into WordPress
- * for WordPress tenants (wordpress/mu-plugins/public-forms-post-types.php's
+/** Job postings for the job application e-form. They live natively in
+ * WordPress for WordPress tenants (wordpress/mu-plugins/public-forms-post-types.php's
  * `job` CPT) — read via the same getWpEntries() helper every other WP
- * content type here already uses, not a bespoke fetch. */
+ * content type here uses, not a bespoke fetch. */
 export type JobPosting = {
   documentId: string; jobId: string; title: string; dept?: string; type?: string;
   location?: string; salary?: string; deadline?: string; summary?: string;
@@ -219,8 +212,8 @@ export type WpEntry = {
   slug: string;
   imageUrl: string | null;
   /** Phase 10 — ACF field values (icon/order/year/tag/etc), passed through
-   * verbatim as WP's REST API returns them under `acf`. Optional since most
-   * post types (post/service/publication before Phase 10) have none. */
+   * verbatim as WP's REST API returns them under `acf`. Optional since a
+   * post type with no ACF field group has none. */
   acf?: Record<string, any>;
   /** The Visual Builder's page layout for a `wp:page` entry — parsed from
    * `acf.blocks` (see parseBlocks below). Only ever set on the result of
@@ -323,7 +316,7 @@ function sortByAcfOrder(entries: WpEntry[]): WpEntry[] {
 }
 
 /** WordPress has no equivalent of services/banners/awards/faqs/videos in the
- * gov-portal template (see lib/cms/wordpress.ts's original "posts only"
+ * gov-portal template (see lib/cms/wordpress.ts's "posts only"
  * scope) — a gov-portal WordPress tenant's homepage shows only articles,
  * every other section empty. The templates of WordPress tenants (Phase 8) use
  * getWpServices/getWpPublications directly instead, in their own designs. */
@@ -409,8 +402,8 @@ export async function getWpMembers(tenant: string, locale: Locale = "th"): Promi
  * no page with that slug is tagged for the tenant (page not yet seeded).
  *
  * WP's `page` type enforces a GLOBALLY unique slug regardless of the
- * wtenant taxonomy (confirmed live: seeding "home" for a second tenant
- * silently got auto-suffixed to "home-2" by WP itself) — so the logical
+ * wtenant taxonomy (seeding "home" for a second tenant gets
+ * auto-suffixed to "home-2" by WP itself) — so the logical
  * per-tenant slug passed in here is prefixed with the tenant key for the
  * actual WP lookup, keeping every tenant's page slugs collision-free. */
 export async function getWpPage(tenant: string, slug: string): Promise<WpEntry | null> {
@@ -524,9 +517,9 @@ export async function listCollectionIdentifiers(tenant: string, pluralName: stri
   const rows = await get<any[]>(pluralName + "?pagination[pageSize]=200", tenant);
   const useSlug = SLUGGED_PLURALS.has(pluralName);
   // Falls back to documentId per-row when a sluggable type's entry has no
-  // slug set (a real, confirmed gap in some seed data, not hypothetical —
-  // must match CollectionListBlock's own card-href fallback exactly, or a
-  // card would link to a route this never generated.
+  // slug set (some seed data has entries without one) — must match
+  // CollectionListBlock's own card-href fallback exactly, or a card would
+  // link to a route this never generated.
   return (rows || []).map((r) => (useSlug && r.slug) || r.documentId).filter(Boolean);
 }
 
@@ -604,11 +597,11 @@ export async function getCollectionPageConfig(tenant: string, pluralName: string
   return all.find((c) => c.pluralName === pluralName) || null;
 }
 
-// Header top-nav — api::menu-item.menu-item was originally built for the
-// legacy static site's mega-menu (rows with `column` set); a row with
-// `column` blank is the new flat top-nav item this reads. See NavManager.tsx
-// (webx-studio) for the editor and seedFlatNavItems (strapi-cms) for why
-// every existing tenant already has a starting set of these.
+// Header top-nav — api::menu-item.menu-item rows with `column` set belong to
+// the legacy static site's mega-menu; a row with `column` blank is a flat
+// top-nav item, which this reads. See NavManager.tsx (webx-studio) for the
+// editor and seedFlatNavItems (strapi-cms) for why the workspaces its seed
+// ran for have a starting set of these.
 // Optional rich dropdown for a flat top-nav item — see strapi-cms's
 // menu-item schema's `megaMenu` field and webx-studio's NavManager.tsx for
 // the editor. A template's own Header renders this where it has one; every other
@@ -616,9 +609,9 @@ export async function getCollectionPageConfig(tenant: string, pluralName: string
 //
 // `children` (optional, recursive) is unlimited-depth menu support — a
 // plain Strapi `json` field underneath (not a rigidly-typed Component), so
-// this needed no Strapi schema change, only the editor and these two
-// renderers understanding the extra field. A link with no children (or an
-// empty array) renders exactly as it always has.
+// it takes no Strapi schema change, only an editor and renderers
+// understanding the extra field. A link with no children (or an
+// empty array) renders as a plain link.
 export type NavMegaLink = { text: string; url: string; desc?: string; children?: NavMegaLink[] };
 export type NavMegaGroup = { heading: string; links: NavMegaLink[] };
 export type NavMegaMenu = {

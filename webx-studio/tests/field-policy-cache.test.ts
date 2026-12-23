@@ -1,9 +1,8 @@
 // The policy rows Studio keeps for a few seconds (lib/cms/governance.ts: getFieldPolicies, invalidateFieldPolicyCache), and what happens
-// when the engine cannot be asked or answers while they change. An independent read of 36420b8 and d60f96c (15 Dec 2026) found that
-// nothing pinned these: a read that began before a change to the rows and ended after it put the old rows back for the full 15 seconds
-// (F5), no test noticed the second invalidation after a row the engine kept without its workspace is taken away (A1), the rows last
-// read held a write whose read failed only by accident of how the code was written (B1), and an ownership read that failed with
-// anything but "not found" was refused only because of one `.catch` (B7). Called as members of two made-up workspaces, in this process,
+// when the engine cannot be asked or answers while they change. Pinned here: a read that began before a change to the rows and ended
+// after it does not put the old rows back for the full 15 seconds; the second invalidation, after a row the engine kept without its
+// workspace is taken away, happens; the rows last read hold a write whose read fails; and an ownership read that fails with anything but
+// "not found" refuses the change. Called as members of two made-up workspaces, in this process,
 // against an engine faked by tables of rows (tests/helpers/fake-engine.ts), with answers held back or refused where a test needs them;
 // nothing here reaches a network or a key.
 import { describe, it, before, after, beforeEach } from "node:test";
@@ -119,7 +118,7 @@ describe("a write whose policy rows cannot be read is held to the rows last read
 
 describe("a policy the engine kept without its workspace does not stay in the cache once it is taken away", () => {
   it("someone else reading the rows between the making and the taking away is not held to it afterwards", { timeout: 20_000 }, async () => {
-    // an engine from before policies named a workspace: it keeps ann's policy for acme without the key, which makes it the platform's, and
+    // an engine that does not keep a policy's workspace: it keeps ann's policy for acme without the key, which makes it the platform's, and
     // Studio takes it away again and says so (assertPolicyKeyKept). The taking away is held back here, as a slow engine would
     world.lacks = { uid: FP, key: "tenantKey", how: "drop" };
     let taking!: () => void;

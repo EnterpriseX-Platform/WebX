@@ -2,15 +2,15 @@
 // workspace, in this process, against an engine faked by tables of rows and a stand-in provider that writes down what it is sent. Made-up
 // names only; nothing here reaches a network or a key.
 //
-// What the fake engine does is measured, not guessed. On 15 Dec 2026, on a scratch Strapi 5.48.0 with a database of its own and two
-// workspaces, a request made with an Editor's own token to /content-manager/collection-types/<type>/<id> (the credential and the address
-// the route read the entry with) answered:
+// What the fake engine does is measured, not guessed: on a scratch Strapi 5.48.0 with a database of its own and two workspaces, a
+// request made with an Editor's own token to /content-manager/collection-types/<type>/<id> (the credential and the address the route
+// reads the entry with) answers:
 //  - a type the engine scopes to a workspace (an article, a dataset): the Editor's own workspace's entry 200, the other workspace's 403;
 //    for an account on no workspace's roster, the other workspace's entry too, whole (200);
 //  - a type it does not scope (the workspace registry, a search embedding, a page template, an agent's thread, a custom role, a single
 //    sign-on credential): 200 with the row, whichever workspace it belongs to;
 //  - with the engine's MFA gate on (its default; MFA_ENABLED=false turns it off): 401 to every one of them unless the request carries
-//    the internal secret, which every call the content adapters make carries and this route's own call did not.
+//    the internal secret, which every call the content adapters make carries.
 // The first tests ask the fake these questions directly, so that the others cannot pass for want of a fake that is kinder than the engine.
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
@@ -204,7 +204,7 @@ beforeEach(() => {
   lib.gov.invalidateTenantCache();
 });
 
-/** Posts to the route as `who` (a key of ACCOUNTS), who is signed in with the engine's own token as before; `cookie` for no sign-in at all. */
+/** Posts to the route as `who` (a key of ACCOUNTS), who is signed in with the engine's own token; `cookie` for no sign-in at all. */
 async function translate(who: string, body: unknown, cookie = "webx_session=legacy-" + who) {
   const req = new lib.NextRequest(STUDIO + "/api/ai/translate", { method: "POST", headers: { ...(cookie ? { cookie } : {}), "content-type": "application/json" }, body: JSON.stringify(body) });
   const cookies = new lib.NextRequest(STUDIO + "/", { headers: cookie ? { cookie } : {} }).cookies;
@@ -224,7 +224,7 @@ function nothingWent() {
   assert.equal(reviews().length, 0, "a review was filed");
 }
 
-describe("the fake engine answers as the measured engine did", () => {
+describe("the fake engine answers as the measured engine does", () => {
   const ask = (who: string, uid: string, id: string, secret = true) =>
     fetch(STRAPI + "/content-manager/collection-types/" + uid + "/" + id, { headers: { authorization: "Bearer legacy-" + who, ...(secret ? { "x-internal-secret": SECRET } : {}) } });
   const OTHER_WORKSPACES_ROWS: [string, string][] = [[TENANT, "t-globex"], [EMBEDDING, "emb-globex-1"], [TEMPLATE, "tpl-globex-1"], [THREAD, "thr-globex-1"], [CUSTOM_ROLE, "cr-globex-1"], [SSO, "sso-globex-1"]];
@@ -241,7 +241,7 @@ describe("the fake engine answers as the measured engine did", () => {
     assert.equal((await ask("dan", ARTICLE, "art-acme-1")).status, 200);
   });
 
-  it("with its MFA gate on, turns down every call that does not carry the internal secret, and answers as before to one that does", async () => {
+  it("with its MFA gate on, turns down every call that does not carry the internal secret, and answers one that does by the same rules as with the gate off", async () => {
     mfaGate = true;
     for (const [uid, id] of [[ARTICLE, "art-acme-1"], ...OTHER_WORKSPACES_ROWS]) {
       assert.equal((await ask("ann", uid, id, false)).status, 401, uid);
@@ -262,7 +262,7 @@ describe("AI translate: an entry of the caller's own workspace", () => {
     assert.equal(providerSaw.length, 1);
     assert.match(providerText(), /ACME opening hours/);
     assert.doesNotMatch(providerText(), /GLOBEX/);
-    // the engine was asked for the entry at the address it always was, with the caller's own token; and once more, with no language, when
+    // the engine was asked for the entry at its address, with the caller's own token; and once more, with no language, when
     // the review was filed: a review names only an entry its writer can read (tests/review-gate-scope.test.ts), asked of governed.get
     const reads = entryReads();
     assert.equal(reads.length, 2);
@@ -437,7 +437,7 @@ describe("which content types are workspace content", () => {
   });
 });
 
-describe("AI translate: the rest of the route is as it was", () => {
+describe("AI translate: the route's other answers", () => {
   it("passes the engine's own refusal of a missing entry on, and sends the provider nothing", async () => {
     const r = await translate("ann", good("art-acme-9"));
     assert.equal(r.status, 404, show(r.json));

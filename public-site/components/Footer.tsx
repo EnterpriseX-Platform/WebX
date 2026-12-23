@@ -4,8 +4,8 @@ import { edition } from "@/lib/edition";
 
 // Same fields tenant.js patches into the DOM client-side after load (brand,
 // contact, footerColumns) — rendered directly into the static HTML here
-// instead, per tenant, at build time. This is the concrete thing replacing
-// the old client-side re-brand-after-load / cms-cloak flash-prevention hack.
+// instead, per tenant, at build time, so no client-side re-brand-after-load
+// or cms-cloak flash prevention is needed.
 export default function Footer({ tenant, locale = "th" }: { tenant: Tenant; locale?: Locale }) {
   const orgName = tenant.brand?.orgName?.[locale] || tenant.brand?.orgName?.th || tenant.name;
   const logo = tenant.brand?.logoUrl || edition.logo;

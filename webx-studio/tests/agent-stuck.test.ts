@@ -35,7 +35,7 @@ describe("observeCall", () => {
     assert.equal(call(cp, 3, "get_entry", { id: "x" }, false, "Entry not found")?.kind, "repeat_call");
   });
 
-  test("different guesses failing with the same error are a repeat (bug 1)", () => {
+  test("different guesses failing with the same error are a repeat", () => {
     const cp = newRun();
     call(cp, 1, "search_content", { uid: "page" }, false, invalidUid("page"));
     call(cp, 2, "search_content", { uid: "pages" }, false, invalidUid("pages"));

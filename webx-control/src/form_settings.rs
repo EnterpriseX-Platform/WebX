@@ -1,6 +1,6 @@
 //! A workspace's own settings for its form inboxes (decision D6): the prefix of its reference numbers and the address a new
-//! complaint is reported to. WordPress gave each tenant its own (ABC-CMP-2569-123456, XY-CMP-...; a staff address per tenant),
-//! where Strapi used one prefix and one address for everyone. A workspace whose forms move here from WordPress keeps its own
+//! complaint is reported to. WordPress gives each tenant its own (ABC-CMP-2569-123456, XY-CMP-...; a staff address per tenant),
+//! where Strapi uses one prefix and one address for everyone. A workspace whose forms move here from WordPress keeps its own
 //! by setting them; one that sets nothing gets the deployment's: WEBX_REF_PREFIX ("REF" when that is unset) and
 //! WEBX_COMPLAINT_NOTIFY_EMAIL.
 //!

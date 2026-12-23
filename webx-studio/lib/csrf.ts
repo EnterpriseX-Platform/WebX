@@ -1,8 +1,8 @@
 // CSRF: refuse a state-changing request that the browser says another site made.
 //
 // The session is a cookie, and the browser attaches it to any request to this host, including one a page on ANOTHER site
-// triggers (SameSite=Lax still sends it on a top-level navigation, and across sibling subdomains of one site). Nothing on
-// the API asked who was calling, so a page the signed-in user happened to open could change a role, a workspace setting
+// triggers (SameSite=Lax still sends it on a top-level navigation, and across sibling subdomains of one site). Without a
+// check on who is calling, a page the signed-in user happens to open could change a role, a workspace setting
 // or the user's own second factor. The browser does say who: every current one sends Sec-Fetch-Site on every request, and
 // any POST carries Origin. The rules follow Go's http.CrossOriginProtection:
 //   - GET, HEAD and OPTIONS pass (nothing here changes on them);

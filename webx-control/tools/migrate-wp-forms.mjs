@@ -19,8 +19,8 @@
 //
 // Personal data: WordPress keeps name, email and phone encrypted under WEBX_WP_PII_KEY (wordpress/mu-plugins/pii-crypto.php:
 // AES-256-GCM, base64 iv.ciphertext.tag, dot-joined, a 12-byte IV). The tool decrypts it and sends it plain, and webx-control
-// encrypts it under its own key. A value not in that format goes as it is: a row from before the encryption, or a plain value
-// WordPress's loose check took for ciphertext and so never encrypted (02.123.4567; a warning names it). One in the format that does
+// encrypts it under its own key. A value not in that format goes as it is: a row stored unencrypted, or a plain value that
+// WordPress's loose check takes for ciphertext and so does not encrypt (02.123.4567; a warning names it). One in the format that does
 // not decrypt (the wrong key, or damaged data) stops the run, naming the post: everything is read and decrypted before anything is
 // written, so nothing is.
 //
@@ -72,7 +72,7 @@ function looksEncrypted(v) {
 
 /** What webx_pii_encrypt() writes, exactly: a 12-byte IV (16 base64 characters), the ciphertext, a 16-byte tag (22 and ==).
  * WordPress's own test above is looser, so a plain value such as the phone number 02.123.4567 passes it, and
- * webx_pii_encrypt_if_needed() then stored it as it was sent: plain text, not a value to decrypt. */
+ * webx_pii_encrypt_if_needed() then stores it as it was sent: plain text, not a value to decrypt. */
 function inCipherFormat(v) {
   const p = typeof v === "string" ? v.split(".") : [];
   return p.length === 3 && /^[A-Za-z0-9+/]{16}$/.test(p[0]) && /^[A-Za-z0-9+/]+={0,2}$/.test(p[1]) && p[1].length % 4 === 0 && /^[A-Za-z0-9+/]{22}==$/.test(p[2]);
@@ -116,7 +116,7 @@ function toRow(post, collection, tenant, decrypt, warn) {
     if (typeof title === "string") doc.name = title;
   }
   for (const f of pii) {
-    if (!looksEncrypted(doc[f])) continue; // a row from before the encryption, or an empty value
+    if (!looksEncrypted(doc[f])) continue; // a row stored unencrypted, or an empty value
     if (!inCipherFormat(doc[f])) { warn(`post ${post.id}: ${f} only looks encrypted (WordPress kept it as sent), so it is moved as plain text`); continue; }
     try {
       doc[f] = decrypt(doc[f]);

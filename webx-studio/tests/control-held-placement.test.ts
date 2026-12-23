@@ -3,9 +3,9 @@
 // Studio places a person in the last workspace that lists them. Read from Strapi that list is in Strapi's own order, which is the engine's
 // (strapi-cms/src/utils/tenants.ts), and the roster in each record is the one the engine places people by. Read from webx-control the list
 // is in the order of the number webx-control gave each record, whatever order is asked of it, and each roster is a copy of Strapi's made
-// after a change Studio made, not after one made in the engine's own admin panel. So the two could place the same person in two workspaces
-// (independent read of the fourth round, 18 Dec 2026, N2): Studio now puts the list in the engine's order whoever answered, and where
-// webx-control holds the records it asks the engine about everyone, and refuses a person the engine places elsewhere.
+// after a change Studio made, not after one made in the engine's own admin panel. So that the two place the same person in the same
+// workspace, Studio puts the list in the engine's order whoever answered, and where webx-control holds the records it asks the engine
+// about everyone, and refuses a person the engine places elsewhere.
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 

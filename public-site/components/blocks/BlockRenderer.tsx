@@ -182,7 +182,7 @@ function HighlightsBlock({ items, locale = "th" }: { items: any[]; locale?: Loca
   );
 }
 
-// Verbatim port of components/Stats.tsx, but the 4 items now come from the
+// Verbatim port of components/Stats.tsx, but the 4 items come from the
 // block's own (static) fields instead of a hardcoded array.
 function StatRowBlock({ b, customIcons, locale = "th" }: { b: any; customIcons?: Record<string, CustomIconDef>; locale?: Locale }) {
   const items: any[] = Array.isArray(b.items) ? b.items : [];
@@ -451,7 +451,7 @@ function ComparisonBlock({ b }: { b: any }) {
 // LISTABLE_UIDS/field-mapping selects), no per-type component needed. Cards
 // only get a real <a> when linkField resolves to a truthy value (most
 // content types here have no link-worthy field at all, e.g. award/faq) —
-// matching AwardsBlock's own existing no-link precedent, not a regression.
+// matching AwardsBlock's own no-link precedent.
 function CollectionListBlock({ b, items, tenant }: { b: any; items: any[]; tenant: string }) {
   if (!items.length) return null;
   if (b.layout === "map" && b.contentTypeUid === "api::location.location") {

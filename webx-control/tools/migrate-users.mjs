@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Copies Strapi's admin users, workspaces' sign-in settings and custom roles into webx-control (track C4, steps 3 and 4,
-// decisions D10 and D22). No passwords move: people sign in at an OIDC provider, or, until Studio signs in through webx-control,
-// at Strapi as now. Copying switches nothing: every workspace stays `legacy`, and Strapi stays the source until one switches.
+// decisions D10 and D22). No passwords move: people sign in at an OIDC provider, or, where a workspace does not sign in through
+// webx-control, at Strapi. Copying switches nothing: every workspace stays `legacy`, and Strapi stays the source until one switches.
 //
 //   STRAPI_URL=http://localhost:1337 STRAPI_ADMIN_EMAIL=... STRAPI_ADMIN_PASSWORD=... \
 //   WEBX_CONTROL_URL=http://localhost:1400 WEBX_CONTROL_ADMIN_TOKEN=... WEBX_CONTROL_SERVICE_TOKEN=... \
@@ -12,7 +12,7 @@
 // It speaks for the workspaces in Strapi's registry, a WordPress one only when WordPress's users are read (WORDPRESS_URL, ending in
 // /wp-json, with WP_USER and WP_APP_PASSWORD: all three or none). What it writes, in this order:
 //  - custom roles of Strapi's workspaces: control's `custom-role` records made the same as Strapi's (created and changed first;
-//    the ones Strapi no longer has are removed at the very end), so the roles the memberships name exist (service token).
+//    the ones Strapi does not have are removed at the very end), so the roles the memberships name exist (service token).
 //  - each workspace's sign-in settings, `legacy`: the SSO provider and client, its client secret (decrypted here with Studio's
 //    WEBX_ENCRYPTION_KEY and sealed by control under WEBX_CONTROL_SECRET_KEY), and the MFA requirement with the date it began.
 //  - users: workspaces from the tenants' adminEmails, base role from the Strapi role, custom role from customRoleAssignments,
@@ -173,7 +173,7 @@ async function main() {
     return;
   }
 
-  // custom roles of Strapi's workspaces: made the same as Strapi's. What is added or changed goes first; what Strapi no longer has is
+  // custom roles of Strapi's workspaces: made the same as Strapi's. What is added or changed goes first; what Strapi does not have is
   // removed only at the very end, once everything else is written
   const theirs = new Map();
   for (let page = 1; ; page++) {

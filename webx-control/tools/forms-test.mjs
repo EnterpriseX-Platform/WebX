@@ -234,7 +234,7 @@ try {
   check("an import adds rows with their own ids and times", imported.json.added === 2 && imported.json.skipped === 0, JSON.stringify(imported.json));
   check("run again it skips them", (await admin("POST", "complaint/import", [{ documentId: "mig00000000000000000001", tenantKey: "initech" }])).json.skipped === 1);
   const m1 = await read("complaint", "mig00000000000000000001"), m2 = await read("complaint", "mig00000000000000000002");
-  check("plain text from before encryption existed is encrypted on import and read back", m1.name === "Plain Old" && m1.stage === 1 && m1.createdAt === "2025-01-02T03:04:05.000Z", JSON.stringify(m1));
+  check("plain text is encrypted on import and read back", m1.name === "Plain Old" && m1.stage === 1 && m1.createdAt === "2025-01-02T03:04:05.000Z", JSON.stringify(m1));
   check("a value Strapi's Node code encrypted under the same key is kept and reads back", m2.email === "somchai@example.com", JSON.stringify(m2));
   check("an imported reference can be tracked", (await track("complaints", "REF-CMP-2568-424242")).json?.data?.subject === "old, plain");
 

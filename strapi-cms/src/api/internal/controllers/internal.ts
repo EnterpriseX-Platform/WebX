@@ -27,16 +27,13 @@ export default {
    * (a network-level failure, never reaches this handler at all) without
    * touching any real content lookup to do it.
    *
-   * Added because this exact failure mode happened live during a
-   * full-codebase audit (2026-09-12): docker-compose.wordpress.yml's
-   * WEBX_INTERNAL_SECRET silently fell back to a dev default while Strapi
-   * used a different real secret, and every one of this file's OTHER
-   * handlers' fail-open design (see tenantOf/customRolePermissions'
-   * own comments) meant the resulting 401s were silently swallowed as
-   * "Strapi is probably just down" — disabling all WordPress-side
-   * cross-tenant enforcement with zero operator-visible signal. See
-   * custom-role-enforcement.php's own admin-notice check for the other
-   * half of this fix.
+   * It matters because the WordPress side fails open on this file's OTHER
+   * handlers (custom-role-enforcement.php): if its WEBX_INTERNAL_SECRET
+   * (docker-compose.wordpress.yml) differs from the secret Strapi uses, the
+   * resulting 401s would be swallowed as "Strapi is probably just down" —
+   * disabling all WordPress-side cross-tenant enforcement with zero
+   * operator-visible signal. custom-role-enforcement.php's own admin-notice
+   * check calls this endpoint to raise that signal.
    */
   async health(ctx: any) {
     if (!hasInternalSecret(ctx)) {
@@ -53,12 +50,11 @@ export default {
     const uid = ctx.query.uid;
     const id = ctx.query.id;
     if (!uid || !id) { ctx.status = 400; ctx.body = { error: 'uid and id required' }; return; }
-    // Was accepting ANY content-type uid, turning what's meant to be a
-    // narrow "who owns this SCOPED document" lookup into a general
-    // existence/ownership oracle for every model in the system — protected
-    // by the shared secret above, so not directly attacker-reachable, but
-    // under-scoped for what this endpoint is actually for. Found in a
-    // full-codebase audit (2026-09-12).
+    // Only a SCOPED content-type uid is accepted: this is a narrow "who owns
+    // this SCOPED document" lookup, not a general existence/ownership oracle
+    // for every model in the system. The shared secret above protects it
+    // either way, but any other uid would be under-scoped for what this
+    // endpoint is actually for.
     if (!SCOPED.has(uid)) { ctx.status = 400; ctx.body = { error: 'uid is not a tenant-scoped content type' }; return; }
     try {
       const row = await strapi.db.query(uid).findOne({ where: { documentId: id }, populate: { tenant: true } });

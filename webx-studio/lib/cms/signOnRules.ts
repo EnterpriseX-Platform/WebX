@@ -9,9 +9,9 @@
 // This file is the rules and nothing else: it reads no database and calls no engine, so the places that enforce them (the password
 // sign-in route, governance.ts's ssoLogin, the writers of the settings) and tests/sign-on-rules.test.ts all ask the same functions.
 //
-// Both are off until somebody turns them on, and a workspace that never touches them behaves as it always did: an absent `requireSso`
-// is off, and an absent `autoCreate` is what the old single sign-on did (it made anyone the provider vouched for an Editor). Only a
-// value somebody chose changes that, so this module never reads "absent" as "false" for `autoCreate`.
+// Both are off until somebody turns them on: an absent `requireSso` is off, and an absent `autoCreate` makes anyone the provider
+// vouched for an Editor (the "as_before" mode below). Only a value somebody chose changes that, so this module never reads "absent"
+// as "false" for `autoCreate`.
 
 export type SsoSettings = {
   enabled?: boolean; issuerUrl?: string; clientId?: string; clientSecretEnc?: string; realm?: string;
@@ -59,7 +59,7 @@ export function requireSsoInForce(s: SsoSettings | null | undefined): boolean {
 }
 
 /** What a workspace does with someone its provider vouches for and it does not know:
- *  "as_before"  nothing was ever chosen: they are made an Editor and put on the roster, as the old single sign-on always did
+ *  "as_before"  nothing was chosen: they are made an Editor and put on the roster
  *  "on"         chosen on: they are made with the lowest role and put on the roster
  *  "off"        chosen off: they are refused */
 export type AutoCreate = "as_before" | "on" | "off";
@@ -72,7 +72,7 @@ export function autoCreateOf(s: SsoSettings | null | undefined): AutoCreate {
 }
 
 /** What the switch shows: whether a first sign-in makes an account. A workspace that never chose, and has single sign-on on, shows
- * "on" because that is what happens to it (the screen says it is the old way); one with no single sign-on has nothing to show but off. */
+ * "on" because that is what happens to it (the screen says nothing has been chosen yet); one with no single sign-on has nothing to show but off. */
 export function autoCreateShown(s: SsoSettings | null | undefined): boolean {
   const mode = autoCreateOf(s);
   return mode === "on" || (mode === "as_before" && ssoIsUsable(s));
@@ -99,8 +99,8 @@ export function planSsoSignIn(s: SsoSettings | null | undefined, who: { onRoster
   return { ok: true, createAccount: !who.hasAccount, role: mode === "as_before" ? "editor" : "lowest", joinRoster: !who.onRoster };
 }
 
-/** The lowest of the engine's roles, for a person made on the spot: Strapi's Author. Nothing higher is ever the fall-back (the old
- * way fell back to the engine's first role, which can be its Super Admin); no Author role means no account is made. */
+/** The lowest of the engine's roles, for a person made on the spot: Strapi's Author. Nothing higher is ever the fall-back (the
+ * engine's first role can be its Super Admin); no Author role means no account is made. */
 export function lowestRole<R extends { name: string }>(roles: R[]): R | null {
   return roles.find((r) => r.name.trim().toLowerCase() === "author") ?? null;
 }
@@ -109,7 +109,7 @@ export function lowestRole<R extends { name: string }>(roles: R[]): R | null {
 export type SignOnRulesView = {
   /** what is saved, and whether it is in force (single sign-on has to be on and complete for the requirement to hold) */
   requireSso: boolean; requireSsoInForce: boolean;
-  /** whether a first sign-in makes an account, and whether that is only the old way (nothing was chosen: an Editor is made) */
+  /** whether a first sign-in makes an account, and whether that is only the default way (nothing was chosen: an Editor is made) */
   autoCreate: boolean; autoCreateAsBefore: boolean;
   ssoEnabled: boolean;
   /** whether this caller may change the rules, and may turn the requirement on now (and if not, why) */

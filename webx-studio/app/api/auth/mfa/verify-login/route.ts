@@ -47,7 +47,7 @@ export async function POST(req: Request) {
 
   // C4 step 11: the engines' own sign-in, and its second step, retired
   if (legacySignInOff()) return legacyGone();
-  // The same words, and the cookie taken away, for a value that is not there, is not one the password step sealed (the old JSON form, a
+  // The same words, and the cookie taken away, for a value that is not there, is not one the password step sealed (a plain JSON one, a
   // made-up or a changed one), waited too long or was used already: nobody has to learn which. None of them is counted against anyone's
   // wrong codes, so a value made up for an e-mail locks nobody out.
   const expired = () => {

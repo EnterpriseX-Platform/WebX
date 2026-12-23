@@ -28,7 +28,7 @@ export type AgentPolicy = {
   schedules?: boolean;
   /** This person is one of the workspace's administrators: the only ones who may change the agent's settings or the plan, so a link to
    * either is left out for everyone else (the server decides again at every action). Absent when the answer is not known: the link is
-   * drawn as before. */
+   * drawn. */
   admin?: boolean;
 };
 
@@ -61,7 +61,7 @@ type Ctx = {
   close: () => void;
   /** Opens the panel and optionally pre-fills (and, with autosend, sends)
    * the composer — the entry point for "Ask the agent" call sites elsewhere
-   * in the app (e.g. the Builder's old single-block AI generator). */
+   * in the app (e.g. the Builder's toolbox prompt). */
   openWith: (opts: { prompt?: string; autosend?: boolean }) => void;
   policy: AgentPolicy | null;
   ref: AgentContextRef;

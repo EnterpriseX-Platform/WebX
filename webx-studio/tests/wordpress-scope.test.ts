@@ -6,9 +6,9 @@
 // (lib/cms/governance.ts) for the types in WP_SCOPED: a list asks for the caller's workspace, a read by id and every write look at the
 // workspace of the row, and a create or an update stamps the caller's. A type of the adapter (POST_TYPES, lib/cms/wordpress.ts) that is
 // in no list there has none of that: any member of any workspace on the install lists, reads, changes and deletes every workspace's rows
-// of it through the routes. That was true of wp:event and wp:member until 15 Dec 2026 (the independent read of 2dbbf79..9426cf7, F3):
-// the WordPress side had governed both from the start (wordpress/mu-plugins/custom-role-enforcement.php), Studio's lists did not name
-// them, and no test sent a WordPress session through the routes, so nothing noticed.
+// of it through the routes, which is why a type in neither list fails the first test below. wp:event and wp:member are workspace types,
+// as the WordPress side governs both by workspace (wordpress/mu-plugins/custom-role-enforcement.php), and every workspace type goes
+// through the routes in the tests that follow.
 //
 // This asks again, for ever, and for the types of tomorrow:
 //  - every type the adapter serves is in WP_SCOPED or is named in GLOBAL_ON_PURPOSE below (a type with no line fails the first test
@@ -26,7 +26,7 @@ import { PRODUCT, api, governance, idsOf, installFakeEngine, onFetch, removeFake
 const WP = "http://wp.fake.test/wp-json";
 process.env.WORDPRESS_URL = WP; // lib/config.ts reads it as Studio's modules load, which installFakeEngine does in `before`
 
-/** The WordPress types that belong to the whole install and to no workspace, on purpose: none, so far. A type goes here when its rows
+/** The WordPress types that belong to the whole install and to no workspace, on purpose: none. A type goes here when its rows
  * are meant to be one set for every workspace (a shared directory, say) and a member of any workspace may read and change them. A type
  * that the WordPress side attaches the `wtenant` taxonomy to (wordpress/mu-plugins/custom-post-types.php, public-forms-post-types.php)
  * is a workspace's and never goes here: it goes in WP_SCOPED (lib/cms/governance.ts). */
@@ -242,7 +242,7 @@ describe("through the generic routes, a member of one WordPress workspace is kep
     found.none("a write through the generic route reached another workspace's row");
   });
 
-  it("her own workspace's row is changed, unpublished, published and deleted, as before, and stays hers", async () => {
+  it("her own workspace's row is changed, unpublished, published and deleted, and stays hers", async () => {
     const found = new Found();
     for (const t of cases()) {
       const own = String(t.ids.acme), address = `/wp/v2/${t.restBase}/${own}`;

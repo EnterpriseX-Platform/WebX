@@ -197,7 +197,7 @@ export function createStatusCache(fetchStatus: (sid: string) => Promise<SessionS
   const cache = new Map<string, { at: number; status: SessionStatus | null }>();
   const inflight = new Map<string, { generation: number; promise: Promise<SessionStatus | null | "unavailable"> }>();
   // Bumped by forget(): an answer to a question asked before it is not kept, so a session ended or moved here is never re-cached as
-  // it was by a status check that was already on its way (C4 step 6 review).
+  // it was by a status check that was already on its way (C4 step 6).
   const generation = new Map<string, number>();
   const gen = (sid: string) => generation.get(sid) ?? 0;
   return {
@@ -262,7 +262,7 @@ export function parseStatus(d: any): SessionStatus {
  * and second factor. A token from before a move, or from before the person set up or switched off a second factor, is refused until
  * the next refresh (R12). The person and roles are checked here too, as webx-control's own verify_access does: every change that
  * takes access away already ends the person's sessions, so this matters only if that ever fails, or a signing key leaks and is used
- * with a live session's id (C4 step 6 review). */
+ * with a live session's id (C4 step 6). */
 export function tokenMatchesSession(c: AccessClaims, s: SessionStatus): boolean {
   return s.active && s.tenantKey === c.tid && s.scope === c.scope && s.mfa === c.mfa
     && s.uid === c.uid && s.role === c.role && s.crole === c.crole && s.sa === c.sa;
@@ -280,8 +280,9 @@ export class BrokerError extends Error {
 
 /** Whether `e` is a BrokerError, whichever copy of this file made it. One broker serves a whole process (identity.ts keeps it on
  * globalThis), but Next compiles the route handlers and the pages apart and each can load its own copy of this file: an error raised
- * by a broker that another route's copy made is not `instanceof` this copy's class. A refusal from webx-control ("only someone who may
- * publish in this workspace can schedule a release") then came out of the CMS API as a 500 "Unexpected error". */
+ * by a broker that another route's copy made is not `instanceof` this copy's class, which is why its name and fields are checked too.
+ * Without that, a refusal from webx-control ("only someone who may publish in this workspace can schedule a release") would come out
+ * of the CMS API as a 500 "Unexpected error". */
 export function isBrokerError(e: unknown): e is BrokerError {
   if (e instanceof BrokerError) return true;
   const x = e as { name?: unknown; status?: unknown; reason?: unknown } | null;
@@ -320,7 +321,7 @@ export type WorkspaceSettings = {
 
 /** A member of a workspace that signs in through webx-control, as webx-control keeps them (members.rs, step 7). */
 export type Member = {
-  /** the person's id in webx-control, as their tokens name them (absent from an older webx-control) */
+  /** the person's id in webx-control, as their tokens name them (absent when webx-control does not name it) */
   uid?: string;
   email: string; name: string | null; role: string | null; customRole: string | null; disabled: boolean; superAdmin: boolean; mfaEnrolled: boolean;
   /** the workspace requires a second factor, its grace period is over and they have none (their background jobs wait, R7) */
@@ -391,8 +392,8 @@ export function createBroker(cfg: IdentityConfig, fetchImpl: typeof fetch = fetc
         p = call("POST", "/internal/sessions/refresh", { refreshToken }).then((r) => r.data as SessionTokens);
         refreshing.set(refreshToken, p);
         // shared only while it is on its way: a refresh token shown after that goes to webx-control, which gives a replaced one an
-        // access token only for its grace and calls it theft after (C4 step 6 review: kept two seconds longer, the new refresh
-        // token went to whoever showed the old one)
+        // access token only for its grace and calls it theft after (kept any longer, the new refresh token would go to whoever
+        // shows the old one)
         const done = () => { if (refreshing.get(refreshToken) === p) refreshing.delete(refreshToken); };
         p.then(done, done);
       }
@@ -500,7 +501,7 @@ export function createBroker(cfg: IdentityConfig, fetchImpl: typeof fetch = fetc
       }
     },
     /** A workspace's own engine credential (C4 step 10, webx-control/src/credentials.rs): its service account's name and secret, or
-     * null when webx-control keeps none for it (the shared account then serves, as before: the rollback). */
+     * null when webx-control keeps none for it (the shared account then serves: the rollback). */
     async engineCredential(tenantKey: string, kind: "strapi" | "wordpress" | "rust"): Promise<{ principal: string; secret: string } | null> {
       try {
         const { data } = await call("GET", `/internal/engines/${segment(tenantKey)}/credential/${segment(kind)}`, undefined, 5000);

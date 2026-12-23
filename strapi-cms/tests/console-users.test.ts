@@ -1,14 +1,13 @@
 // The console's users routes (GET and PUT /api/console/users, src/api/console): who an administrator of a workspace sees and sets.
 //
 // The Users page of a static site that uses the console (its console script) lists the engine's admin accounts with a box beside each, and
-// PUT sends the roster back. For anyone who was no Super Admin the list was every admin account the engine has (up to 500: every workspace's people, an
-// operator's, the scheduler's and the service accounts), and the write took any admin account's list as it came: an Author of one workspace
-// could list an operator, the scheduler, a service account or another workspace's person, and the engine places whoever a roster lists in
-// that workspace and no other (independent read of 18 Dec 2026, E3).
+// PUT sends the roster back. For anyone who is no Super Admin the list is the people the workspace's roster lists and no other account of
+// the engine (not another workspace's people, an operator's, the scheduler's or the service accounts), and the write is held to the same:
+// the engine places whoever a roster lists in that workspace and no other.
 //
 // The write asks what Studio's Add asks of an address the roster does not list yet: another workspace's person, anyone the engine already has
 // an account for (an operator, the scheduler, a service account, or a person whom no roster lists) and a service account's name are an operator's
-// to add, in one answer; an address with no account yet is the administrator's own to list (independent read of 18 Dec 2026, N3).
+// to add, in one answer; an address with no account yet is the administrator's own to list.
 import { test, beforeEach, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import consoleController from '../src/api/console/controllers/console';
@@ -118,11 +117,11 @@ test("an Editor adds no one an operator adds: another workspace's person, an ope
   } finally { if (was === undefined) delete process.env.WEBX_SERVICE_ACCOUNTS; else process.env.WEBX_SERVICE_ACCOUNTS = was; }
 });
 
-test("an address the roster lists already is not asked again, whoever it is; and a Super Admin sets any list, as before", async () => {
+test("an address the roster lists already is not asked again, whoever it is; and a Super Admin sets any list", async () => {
   const f = world();
   await asGlobal(f.strapi, async () => {
-    // the workspace lists a person globex lists as well, an operator's address (listed before this rule) and a person whose account no other
-    // roster lists: the Editor keeps them
+    // the workspace lists a person globex lists as well, an operator's address and a person whose account no other roster lists: the
+    // Editor keeps them
     f.rows[0].adminEmails.push(mail(GIL), mail(OPS), mail(NEWBIE));
     invalidateAdminTenants();
     const keep = put(ANN, [mail(ANN), mail(GIL), mail(OPS), mail(NEWBIE)]);

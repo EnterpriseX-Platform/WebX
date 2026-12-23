@@ -1,5 +1,5 @@
 /* ============================================================
-   WebX Studio — design system (ported from the approved demo)
+   WebX Studio — design system
    Tokens drive theme (light/dark) + per-tenant accent swap.
    ============================================================ */
 :root{
@@ -48,7 +48,7 @@ svg{display:block;width:18px;height:18px;flex:none}
 .sb{width:248px;flex:none;background:var(--sb);border-right:1px solid var(--sb-line);display:flex;flex-direction:column;color:var(--sb-ink2)}
 /* top padding matches the topbar's own 8px centering offset for its
    40px-tall search button (56px bar, centered) so the tenant switcher
-   lines up with it across the sidebar/main-content divide (found live). */
+   lines up with it across the sidebar/main-content divide. */
 .sb-top{padding:8px 16px 8px}
 .brand-mark{width:30px;height:30px;border-radius:var(--r-sm);background:var(--accent);display:grid;place-items:center;font-weight:700;color:var(--on-accent);font-size:15px;box-shadow:0 6px 16px -8px var(--accent)}
 .ten{position:relative}
@@ -68,7 +68,7 @@ svg{display:block;width:18px;height:18px;flex:none}
    switcher with no other section above it to separate from — the 14px
    top padding is only needed as breathing room between two group labels,
    so drop it just here to pull the label up and reclaim vertical space
-   for the nav items below (found live — the sidebar's nav list is long). */
+   for the nav items below (the sidebar's nav list is long). */
 .nav > div:first-child > .nav-h{padding-top:4px}
 .nav a{display:flex;align-items:center;gap:11px;padding:8.5px 10px;border-radius:var(--r-sm);color:var(--sb-ink2);font-size:13.5px;font-weight:500;transition:all var(--t);margin-bottom:1px;position:relative}
 .nav a:hover{background:var(--sb-on);color:var(--sb-ink)}
@@ -95,9 +95,8 @@ svg{display:block;width:18px;height:18px;flex:none}
 .avatar{width:34px;height:34px;border-radius:var(--r);background:var(--accent);display:grid;place-items:center;font-weight:700;font-size:13px;color:var(--on-accent)}
 
 /* .body is the flex row holding .page + the docked AgentPanel (.ag) side
-   by side — .page alone used to be the direct flex:1 child of .main
-   (column direction); the agent panel needed a sibling column of its own
-   next to it, not stacked underneath. */
+   by side — the agent panel is a sibling column of its own next to .page,
+   not stacked underneath it. */
 .body{flex:1;min-height:0;display:flex}
 .page{flex:1;min-width:0;overflow:auto;padding:26px 30px 60px}
 .vh{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap}
@@ -105,8 +104,8 @@ svg{display:block;width:18px;height:18px;flex:none}
 .vh p{font-size:13.5px;color:var(--ink2);margin:3px 0 0}
 /* Wraps rather than overflowing: the Builder's own action row is the
    longest in the app (page picker, new page, panel + device + undo groups,
-   A/B, Schedule, History, Preview, Save, Publish) and used to clip Publish
-   off the right edge once the toolbox toggle joined it. */
+   A/B, Schedule, History, Preview, Save, Publish) and would clip Publish
+   off the right edge if it did not wrap. */
 .vh-act{display:flex;gap:9px;flex-wrap:wrap;justify-content:flex-end}
 
 .btn{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;padding:9px 15px;border-radius:10px;transition:all var(--t);border:1px solid transparent;white-space:nowrap}
@@ -135,10 +134,10 @@ svg{display:block;width:18px;height:18px;flex:none}
 .bar-x span{flex:1;text-align:center;font-size:10px;color:var(--mut);font-family:var(--mono)}
 
 /* a .tbl wider than its .panel (narrow viewport, or just a wide table)
-   used to overflow the whole .page, so reaching a cut-off column (e.g.
-   UsersTable's own "Remove" button) meant scrolling the ENTIRE page
-   sideways — found live at 375px. Contain the scroll to the panel
-   itself instead, across all 8 call sites in one rule. */
+   would overflow the whole .page, so reaching a cut-off column (e.g.
+   UsersTable's own "Remove" button) would mean scrolling the ENTIRE page
+   sideways. The scroll is contained to the panel itself instead, across
+   every call site in one rule. */
 .panel:has(.tbl){overflow-x:auto}
 .tbl{width:100%;border-collapse:collapse;font-size:13px}
 .tbl th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);font-weight:600;padding:0 12px 11px;border-bottom:1px solid var(--line)}
@@ -286,7 +285,7 @@ svg{display:block;width:18px;height:18px;flex:none}
 /* the live-preview mockup shows the TENANT's public-site colour — its own
    token, --psite-accent (set inline by Branding.tsx), never the admin's own
    --accent. The two must stay independent or picking a site colour re-themes
-   the surrounding admin chrome as a side effect (found live — see Branding.tsx). */
+   the surrounding admin chrome as a side effect (see Branding.tsx). */
 .psite-nav{height:42px;background:var(--psite-accent,var(--accent));display:flex;align-items:center;padding:0 16px;gap:14px}
 .psite-nav b{color:#fff;font-weight:700;font-size:13px}
 .psite-nav span{color:rgba(255,255,255,.85);font-size:10.5px}
@@ -316,8 +315,8 @@ svg{display:block;width:18px;height:18px;flex:none}
 .vb2{display:grid;grid-template-columns:1fr 340px;gap:16px;align-items:start}
 .vb2.tbx-open{grid-template-columns:272px 1fr 340px}
 /* Visual order is toolbox → canvas → inspector; DOM order keeps the
-   inspector first (unchanged from before the toolbox existed) so keyboard
-   and screen-reader order don't shift for anyone already used to it. */
+   inspector first, so keyboard and screen-reader order are not changed by
+   the visual reordering. */
 .vb2 .vb-tbpane{order:1}
 .vb2 .vb-stage{order:2}
 .vb2 .vb-insp{order:3}
@@ -477,8 +476,7 @@ html[data-theme="dark"] .vbk-imgph{background:#1b1d25}
 .vb-item input:focus{outline:none;border-color:var(--accent)}
 /* Bare selects (e.g. the "color theme" pick next to IconPicker below) get
    the same treatment as the text inputs beside them, rather than the
-   browser's unstyled default box — was the visible "unpolished" look the
-   icon dropdown right next to it also had before IconPicker replaced it. */
+   browser's unstyled default box. */
 .vb-item select{background:var(--sunk);border:1px solid var(--line2);border-radius:7px;padding:6px 8px;font-size:12px;color:var(--ink);font-family:inherit;cursor:pointer;flex:none}
 .vb-item select:focus{outline:none;border-color:var(--accent)}
 .vb-item .rm{width:26px;height:26px;flex:none;border:1px solid var(--line2);background:var(--sunk);border-radius:7px;color:var(--mut);display:grid;place-items:center}
@@ -493,7 +491,7 @@ html[data-theme="dark"] .vbk-imgph{background:#1b1d25}
    RealPreview's iframe, never in this (parent) document. Without an
    equivalent rule here, every <svg class="icon"><use .../></svg> IconPicker
    renders falls back to the SVG spec's own default (fill:black, no stroke)
-   — every sprite path is an open outline, so this rendered as a blank dark
+   — every sprite path is an open outline, so it would render as a blank dark
    square. Scoped to only the two places this file uses the sprite (not a
    bare `.icon` rule) so it can't clash with anything else that name might
    mean elsewhere in this app later.
@@ -518,7 +516,7 @@ html[data-theme="dark"] .vbk-imgph{background:#1b1d25}
 .bt-body{display:grid;grid-template-columns:240px 1fr;flex:1;min-height:0}
 /* Visual mode gets a third column: a live render of the block being
    designed, in the public site's own CSS (see BlockTypeEditor's preview
-   iframe). Advanced mode keeps the original two columns — its raw HTML
+   iframe). Advanced mode keeps the two base columns — its raw HTML
    textarea is the preview. */
 .bt-body.with-pv{grid-template-columns:220px minmax(0,1fr) 360px}
 .bt-pv{border-left:1px solid var(--line);padding:12px;display:flex;flex-direction:column;min-width:0;gap:8px}
@@ -703,9 +701,9 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
   .vb2,.vb2.tbx-open{grid-template-columns:1fr}
   .vb-tbpane,.vb-insp{position:static;max-height:none}
   /* below 1080px the 3 panes stack in one column instead of sitting
-     side by side — the desktop order (toolbox, canvas, inspector) then
-     meant scrolling past the ENTIRE block library before ever seeing
-     the page you're editing (found live at 375px: the canvas sat ~2000px
+     side by side — the desktop order (toolbox, canvas, inspector) would
+     then mean scrolling past the ENTIRE block library before ever seeing
+     the page you're editing (at 375px the canvas would sit ~2000px
      down). Canvas first so you see your page immediately, then the
      blocks/properties panel (the actual editing workhorse — selecting
      and adjusting a block), then the toolbox for adding new ones last,
@@ -736,8 +734,8 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
 .cbar{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
 /* segmented pill toggle — used by .cbar's own filters, BlockTypeEditor's
    mine/marketplace + visual/advanced switches, VisualBuilder's device/A-B
-   toggles, etc. Was previously only styled when nested under .cbar, so
-   every other usage silently fell back to plain unstyled buttons. */
+   toggles, etc. Styled wherever it is used, not only when nested under
+   .cbar. */
 .seg{display:flex;background:var(--sunk);border:1px solid var(--line);border-radius:9px;padding:2px}
 .seg button{padding:5px 12px;border-radius:7px;font-size:12.5px;font-weight:600;color:var(--mut);background:none;border:none;transition:all var(--t)}
 .seg button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.2)}
@@ -775,18 +773,18 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
   .page{padding:18px}
   .tb-hamburger{display:grid}
   /* below 720px the topbar has too many controls for the search button's
-     placeholder text + ⌘K hint to share space with — it used to overflow
-     into a wrapped, floating-looking box (found live). Collapses to an
-     icon-only square, matching every other topbar icon button's size. */
+     placeholder text + ⌘K hint to share space with — it would overflow
+     into a wrapped, floating-looking box. Collapses to an icon-only
+     square, matching every other topbar icon button's size. */
   .searchbtn{flex:none;width:36px;height:36px;padding:0;justify-content:center;max-width:none}
   .searchbtn .ph,.searchbtn .kbd{display:none}
   /* same icon-only collapse as the search button — the agent toggle's own
      label + ⌘J hint have nowhere to go once the topbar is this narrow */
   .agent-tg{width:36px;height:36px;padding:0;justify-content:center;gap:0}
   .agent-tg span{display:none}
-  /* below 720px the sidebar used to just display:none with nothing to
-     replace it — a phone-width admin lost every nav link entirely (the
-     admin must stay usable on mobile) */
+  /* below 720px the sidebar is display:none and the drawer (.sb.open)
+     replaces it, so a phone-width admin keeps every nav link (the admin
+     must stay usable on mobile) */
   .sb{display:none}
   .sb.open{
     display:flex; position:fixed; inset:0 auto 0 0; z-index:60;
@@ -798,34 +796,34 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
      icon buttons into one flex:1 nowrap row — fine on desktop, but at
      phone width the fixed-size controls alone (drag handle, "open in
      new tab" label, delete button) leave too little room for 3 shrunk
-     inputs to stay usable (found live). Let the row wrap instead of
-     forcing everything onto one line; each input keeps a real minimum
-     width so it's still comfortable to type into. */
+     inputs to stay usable. The row wraps instead of forcing everything
+     onto one line; each input keeps a real minimum width so it's still
+     comfortable to type into. */
   .nav-item-row{flex-wrap:wrap}
   .nav-item-row input{flex:1 1 140px;min-width:140px}
   /* EntryEditor's review-status bar and footer action bar are both
      nowrap flex rows mixing a status label with 2-3 non-wrapping
      buttons — the buttons never shrink (their text doesn't wrap), so
-     the flex algorithm sacrificed the label instead, squeezing it down
-     to ~50px and wrapping it one word per line (found live). Let both
-     rows wrap; the label keeps a real minimum width so it still reads
-     as a sentence, and the buttons drop to their own line(s) below. */
+     the flex algorithm would sacrifice the label instead, squeezing it
+     down to ~50px and wrapping it one word per line. Both rows wrap; the
+     label keeps a real minimum width so it still reads as a sentence, and
+     the buttons drop to their own line(s) below. */
   .ed-review,.ovfoot{flex-wrap:wrap}
   .ed-review > span{flex:1 1 200px}
   .ovfoot .sp{flex:1 1 200px}
   /* AI Search's box is input + 2 buttons in a nowrap row — the buttons'
      text doesn't shrink, so the input (already at its own browser-
-     enforced minimum) had nowhere left to give, and "Search" ran off
-     past the visible page, reachable only by scrolling the whole page
-     sideways (found live). Input takes its own full line, buttons
-     share the row below. */
+     enforced minimum) has nowhere left to give, and "Search" would run
+     off past the visible page, reachable only by scrolling the whole page
+     sideways. Input takes its own full line, buttons share the row
+     below. */
   .ss-box{flex-wrap:wrap}
   .ss-box input{flex:1 1 100%}
 }
 @media (max-width:480px){
   /* even with the search button collapsed, the tenant-status pill + avatar
      still don't fit next to the notification/theme/lang/security/logout
-     controls at phone width (found live — real horizontal scroll). Both are
+     controls at phone width (real horizontal scroll). Both are
      purely informational: connection status is already shown in the sidebar
      and on Dashboard, and the avatar's only content is a hover tooltip,
      unreachable on touch — safe to drop first. */
@@ -845,7 +843,7 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
 .agent-tg .kbd{font-family:var(--mono);font-size:10.5px;color:var(--mut);border:1px solid var(--line2);border-radius:5px;padding:0 5px}
 
 /* Literal pixel values in both the base rule and its breakpoint overrides
-   below, not a --ag-w custom property — found live: at least one rendering
+   below, not a --ag-w custom property: at least one rendering
    engine this needs to run in doesn't reliably resolve a var()-valued
    flex-basis/width on a row-direction flex child (getComputedStyle reports
    the variable correctly as a STRING, but actual layout still collapses the

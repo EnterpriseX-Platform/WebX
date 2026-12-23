@@ -34,7 +34,7 @@ services:
       # Off by default — only set true if a reverse proxy you control sits
       # in front (see config/server.ts's own comment and
       # .env.production.example). Wires rate-limit.ts and traffic-log.ts's
-      # IP resolution together (2026-09-12 audit fix).
+      # IP resolution together.
       TRUST_PROXY: ${TRUST_PROXY:-false}
       DATABASE_CLIENT: postgres
       DATABASE_HOST: db
@@ -55,31 +55,40 @@ services:
       # below) by design — different security domains.
       PII_ENCRYPTION_KEY: ${PII_ENCRYPTION_KEY:?set PII_ENCRYPTION_KEY}
       # MFA gate on Strapi's own admin panel (utils/mfa.ts, middlewares/
-      # admin-mfa.ts) — TOTP secret + HMAC cookie-signing secret. These were
-      # never wired through to this container at all, so a value set in .env
-      # was silently ignored and the code's own hardcoded fallbacks (a literal
-      # well-known example TOTP secret) always applied in every deployment,
-      # found in a full-codebase audit (2026-09-12). Left optional, not
-      # `:?`-required like the secrets above. The gate covers every path
-      # outside /api/ and /uploads/ — the panel's pages AND its API
+      # admin-mfa.ts) — TOTP secret + HMAC cookie-signing secret, both passed
+      # through from .env. The gate needs a real MFA_SECRET, a base32 key of
+      # the deployment's own (no key is shared by installations), and refuses
+      # every code while it is unset or is the sample key that TOTP
+      # documentation publishes, logging why at start and at each refused
+      # code, so the panel is entered through Studio's server only. Left
+      # optional, not `:?`-required like the secrets above. The gate covers
+      # every path outside /api/ and /uploads/ — the panel's pages AND its API
       # (/admin/login, /admin/users/me, /content-manager, /upload ...), not
       # only browser navigation — and lets through a request that carries
       # X-Internal-Secret (Studio's own server) or the gate's cookie. It is
-      # not the per-person MFA of Studio's own login. Set real values here if
-      # you want the demo TOTP to mean anything in production;
+      # not the per-person MFA of Studio's own login. Set MFA_SECRET (base32)
+      # to a key of your own to enter the panel from a browser;
       # MFA_COOKIE_SECRET falls back to ADMIN_JWT_SECRET when unset, which is
       # a reasonable default once that secret itself is real.
       #
+      # The engine's console, dashboard and media routes (/api/console/*,
+      # /api/analytics/*, /api/media-meta/*) are under /api/, which the gate
+      # leaves open. With the gate on they ask a request for the same evidence
+      # themselves (the secret or the cookie) and check the caller by asking
+      # the engine's own /admin/users/me; that call carries what the request
+      # brought and nothing else, so at the engine's own door a token alone
+      # is refused; the gate is as strong as its code, MFA_SECRET, which a
+      # deployment sets to its own. Studio's server sends the secret, so
+      # the gate does not turn away the dashboard, the console's screens or
+      # the media library.
+      #
       # MFA_ENABLED=false takes the gate away: the panel and its API are then
       # open to whoever holds an admin account's password or token, and so
-      # are the engine's console, dashboard and media routes
-      # (/api/console/*, /api/analytics/*, /api/media-meta/*), which check
-      # the caller by asking the engine's own /admin/users/me and are open to
+      # are those routes, which then ask for the token alone and are open to
       # every admin account of the engine (the console and dashboard act for
       # an account in the one workspace it is placed in, and for a Super
-      # Admin in the one it names) — as the engine stands, the gate is what
-      # turns that check away while it is on. So with it off the engine's
-      # port stays on a private network and is never published to browsers.
+      # Admin in the one it names). So with it off the engine's port stays on
+      # a private network and is never published to browsers.
       MFA_ENABLED: ${MFA_ENABLED:-true}
       MFA_SECRET: ${MFA_SECRET:-}
       MFA_COOKIE_SECRET: ${MFA_COOKIE_SECRET:-}
@@ -138,9 +147,7 @@ services:
       # only matters for Strapi's own native /admin UI (a fallback/service-
       # account surface) and direct API calls. Bound to loopback by default
       # so an operator can still reach it (SSH tunnel, or a shell on the
-      # host) without it being open to the network by default — found
-      # publicly reachable with no reverse-proxy/TLS step required in front
-      # of it in a full-codebase audit (2026-09-12). Remove the
+      # host) without it being open to the network by default. Remove the
       # "127.0.0.1:" prefix if you have a real reason to expose it directly.
       - "127.0.0.1:${STRAPI_PORT:-1337}:1337"
 
@@ -332,15 +339,15 @@ services:
         done
 
   litellm:
-    # Was `:main-latest` — a floating tag, which silently changes what
-    # ships on every pull, with no diff to review. Worse here than a
-    # typical `:latest`: confirmed live (2026-09-12) that `main-latest`
-    # currently resolves to a *prerelease dev build* (v1.102.0-dev.2), not
-    # even LiteLLM's own latest stable release. Pinned to v1.100.1, the
-    # latest tag LiteLLM's own release history marks stable (also aliased
-    # `main-stable` by the vendor, a floating-but-vetted alternative not
-    # used here, for the same reason: a pinned tag is the same bytes every
-    # time) — bump deliberately, not automatically, per LiteLLM's own
+    # Pinned to a release tag, not a floating one such as `:main-latest`: a
+    # floating tag silently changes what ships on every pull, with no diff
+    # to review. Worse here than a typical `:latest`, since `main-latest`
+    # follows LiteLLM's main branch, which can be a *prerelease dev build*,
+    # not a stable release.
+    # v1.100.1 is a tag LiteLLM's own release history marks stable (also
+    # aliased `main-stable` by the vendor, a floating-but-vetted alternative
+    # not used here, for the same reason: a pinned tag is the same bytes
+    # every time) — bump deliberately, not automatically, per LiteLLM's own
     # deploy docs recommendation to pin a version rather than a moving tag.
     image: ghcr.io/berriai/litellm:v1.100.1
     restart: unless-stopped
@@ -349,23 +356,20 @@ services:
     volumes:
       - ./litellm/config.yaml:/app/config.yaml:ro
     environment:
-      # Was ${LITELLM_MASTER_KEY:-} (silently blank-able) — LiteLLM treats an
-      # unset/empty master key as "no auth required" on its own OpenAI-
-      # compatible endpoints, so an operator who ran this profile without
-      # setting it got a gateway holding real ANTHROPIC/OPENAI/GEMINI keys
-      # reachable with zero auth on whatever LITELLM_PORT is bound to. Found
-      # in a full-codebase audit (2026-09-12). Now hard-required, matching
-      # every other secret in this file.
+      # Hard-required (never blank), matching every other secret in this file
+      # — LiteLLM treats an unset/empty master key as "no auth required" on
+      # its own OpenAI-compatible endpoints, so a profile run without one
+      # would be a gateway holding real ANTHROPIC/OPENAI/GEMINI keys
+      # reachable with zero auth on whatever LITELLM_PORT is bound to.
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      # litellm/config.yaml's webx-kimi model has read os.environ/MOONSHOT_API_KEY
-      # since it was added, but this var was never passed through here — an
-      # operator could set MOONSHOT_API_KEY in their root .env and it would
-      # silently never reach the container, since docker-compose only forwards
-      # env vars a service's own `environment:` block explicitly names. Found
-      # while walking someone through setting up Kimi (2026-09-14).
+      # litellm/config.yaml's webx-kimi model reads os.environ/MOONSHOT_API_KEY,
+      # so the var is passed through here: docker-compose only forwards env
+      # vars a service's own `environment:` block explicitly names, so a
+      # MOONSHOT_API_KEY set in the root .env reaches the container through
+      # this line only.
       MOONSHOT_API_KEY: ${MOONSHOT_API_KEY:-}
     ports:
       # Pure backend gateway — nothing ever reaches it directly from a
@@ -374,8 +378,7 @@ services:
       # reachable for an operator's own debugging (an SSH tunnel, or a shell
       # on the host itself) without being open to the network by default;
       # remove the "127.0.0.1:" prefix to expose it directly if you have a
-      # real reason to (found publicly reachable in a full-codebase audit,
-      # 2026-09-12, combined with the master-key gap above).
+      # real reason to.
       - "127.0.0.1:${LITELLM_PORT:-4000}:4000"
 
   # Keycloak — optional (profile "keycloak"): SSO/OIDC identity broker for

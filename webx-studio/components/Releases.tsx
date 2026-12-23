@@ -47,10 +47,11 @@ export default function Releases() {
   async function publishNow(r: Release) {
     setBusy(r.id); setActionMsg("");
     try {
-      // Used to swallow every per-item failure and always mark the release
-      // "done" regardless — a release where nothing actually published
-      // looked identical in this UI to one that fully succeeded. Now
-      // tracked per item, same fix as the scheduler's own processDueReleases.
+      // Failures are tracked per item: the release is marked "failed" (with
+      // a note naming the items) unless every item published, so a release
+      // where nothing actually published never looks identical in this UI to
+      // one that fully succeeded — the same rule as the scheduler's own
+      // processDueReleases.
       const failedItems: string[] = [];
       for (const it of r.items || []) {
         if (!it.contentType || !it.documentRef) continue;

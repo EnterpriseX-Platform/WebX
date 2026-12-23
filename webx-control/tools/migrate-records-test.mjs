@@ -72,7 +72,7 @@ const strapiRows = {
   "api::search-stat.search-stat": [
     { id: 1, documentId: "sst00000000000000000001a", tenant: "acme", query: "ภาษี", locale: "th", count: 5, results: 3, zeroCount: 1, lastAt: "2026-11-20T01:00:00.000Z", createdAt: "2026-11-01T01:00:00.000Z", updatedAt: "2026-11-20T01:00:00.000Z" },
     { id: 2, documentId: "sst00000000000000000002b", tenant: "acme", query: "Tax  Form", locale: "en", count: 2, results: 7, zeroCount: 0, lastAt: "2026-11-21T01:00:00.000Z", createdAt: "2026-11-02T01:00:00.000Z", updatedAt: "2026-11-21T01:00:00.000Z" },
-    // the same query once normalised (a row from before Strapi normalised): merged into the one above
+    // the same query as the one above once normalised (that one was stored as typed): merged into it
     { id: 3, documentId: "sst00000000000000000003c", tenant: "acme", query: "tax form", locale: "en", count: 1, results: 9, zeroCount: 0, lastAt: "2026-11-22T01:00:00.000Z", createdAt: "2026-11-03T01:00:00.000Z", updatedAt: "2026-11-22T01:00:00.000Z" },
     { id: 4, documentId: "sst00000000000000000004d", tenant: "initech", query: "ค่าไฟ", locale: "th", count: 4, results: 0, zeroCount: 4, lastAt: "2026-11-23T01:00:00.000Z", createdAt: "2026-11-04T01:00:00.000Z", updatedAt: "2026-11-23T01:00:00.000Z" },
     // what looks like personal data never enters the control plane's statistics

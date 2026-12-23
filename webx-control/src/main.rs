@@ -2,7 +2,7 @@
 //! D2). Milestone C2 is its first part, the tenant registry: it serves the
 //! public tenant list and per-tenant identity that Strapi's /api/tenants/keys
 //! and /api/tenants/resolve served, and has an admin API to manage tenants.
-//! Identity, bookkeeping and the visitors' runtime routes come in C3 to C5.
+//! Identity, bookkeeping and the visitors' runtime routes are its C3 to C5 parts, below.
 //!
 //!   webx-control [--db control.db] [--port 1400] [--host 127.0.0.1]   (admin API needs WEBX_CONTROL_ADMIN_TOKEN)
 //!   webx-control import --snapshot ../rust-engine/snapshot/snapshot.json [--db control.db]
@@ -103,7 +103,7 @@ struct App {
     /// signs the tokens issued for signed-in users, and the key before it while a rotation settles (decisions D10, D11)
     keys: identity::Keys,
     /// SHA-256 of the broker credential (WEBX_CONTROL_AUTH_TOKEN), held by Studio alone: it makes tokens and sessions. None: the
-    /// session routes are off, and /internal/token takes the service token as it always did
+    /// session routes are off, and /internal/token takes the service token
     auth: Option<[u8; 32]>,
     /// SHA-256 of the engines' read-only credential (WEBX_CONTROL_ENGINE_TOKEN); None switches /engine off
     engine: Option<[u8; 32]>,
@@ -1126,12 +1126,12 @@ async fn engine(State(app): State<Shared>, method: Method, headers: HeaderMap, P
         },
         ["roles"] => Json(json!({"data": roles::catalogue()})).into_response(),
         // C3: the field policies (role x content type: hidden and read-only fields), which Strapi applies to every write once
-        // Studio keeps them here (WEBX_CONTROL_HOLDS=field-policy on both). A policy names the workspace it is for (15 Dec 2026):
+        // Studio keeps them here (WEBX_CONTROL_HOLDS=field-policy on both). A policy names the workspace it is for:
         // `?tenant=<key>` answers that workspace's rows and the platform's (those that name none), which is what holds its people;
-        // with no workspace named every row is answered, as before. Either way all the rows, not the first 500.
+        // with no workspace named every row is answered. Either way all the rows, not the first 500.
         ["field-policies"] => field_policies(&conn, raw.as_deref()),
         // how a workspace signs in, without anything else of its settings (C4 step 8): an engine believes who is acting in a
-        // workspace that signs in through control only from control's signed token, and the old unsigned headers elsewhere
+        // workspace that signs in through control only from control's signed token, and the unsigned headers elsewhere
         ["tenants", key, "sign-in"] if identity::valid_tenant(key) => match sessions::policy(&conn, key) {
             Ok(p) => Json(json!({"data": {"tenantKey": key, "mode": p.map_or("legacy".to_string(), |p| p.mode)}})).into_response(),
             Err(m) => fail(m),
@@ -1297,8 +1297,8 @@ fn percent_decode(s: &str) -> String {
 async fn internal(State(app): State<Shared>, method: axum::http::Method, headers: HeaderMap, Path(rest): Path<String>, RawQuery(raw): RawQuery, body: Bytes) -> Response {
     let parts: Vec<&str> = rest.trim_end_matches('/').split('/').collect();
     // What makes a person's token or session needs the broker's own credential, never the service token's (which Strapi, the
-    // workers and the tools also hold). Until WEBX_CONTROL_AUTH_TOKEN is set /internal/token takes the service token, as it
-    // always did, and the session routes are off.
+    // workers and the tools also hold). Until WEBX_CONTROL_AUTH_TOKEN is set /internal/token takes the service token, and the
+    // session routes are off.
     let identity_route = matches!(
         parts.as_slice(),
         ["token"] | ["engine-token"] | ["sessions", ..] | ["users", _, "revoke"] | ["tenants", _, "identity"] | ["tenants", _, "settings"] | ["tenants", _, "members", ..]

@@ -1,5 +1,6 @@
 import { factories } from '@strapi/strapi';
 import { defaultTenant } from '../../../utils/default-tenant';
+import { requestedTenant } from '../../../utils/tenant-param';
 
 /**
  * Tenant controller — resolve: หา tenant จาก host/key แล้วคืนค่าตั้งค่าสาธารณะ
@@ -8,14 +9,16 @@ import { defaultTenant } from '../../../utils/default-tenant';
 export default factories.createCoreController('api::tenant.tenant', ({ strapi }) => ({
   async resolve(ctx) {
     const host = String(ctx.query.host || ctx.request.header.host || '').toLowerCase().split(':')[0];
-    const key = String(ctx.query.tenant || ctx.request.header['x-tenant'] || '').toLowerCase();
+    const asked = requestedTenant(ctx.query, ctx.request.header['x-tenant']);
+    const key = asked.key;
     const all = await strapi.documents('api::tenant.tenant').findMany({ filters: { active: true }, limit: 100 });
 
     let t: any = null;
     if (key) t = all.find((x: any) => x.key === key);
     // Decision D9: a request that names a tenant gets that tenant or a 404, never the default one (the same
-    // body as webx-control's and the Rust engine's 404, which webx-control/tools/parity-test.mjs compares)
-    if (key && !t) return ctx.notFound('Not Found');
+    // body as webx-control's and the Rust engine's 404, which webx-control/tools/parity-test.mjs compares).
+    // A tenant named in a form that is not one string (an array, an object) is one nobody has.
+    if ((key && !t) || asked.malformed) return ctx.notFound('Not Found');
     if (!t && host) t = all.find((x: any) => Array.isArray(x.domains) && x.domains.map((d: any) => String(d).toLowerCase()).includes(host));
     if (!t) t = defaultTenant(all);
     if (!t) return ctx.notFound('no tenant configured');

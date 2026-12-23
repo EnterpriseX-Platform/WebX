@@ -28,7 +28,7 @@ export default function FieldAccess() {
   const [loading, setLoading] = useState(false);
   // Whether this person may change the workspace's policies, asked of the server: the answer the Users and Roles screens go by (an
   // administrator by the one definition, or webx-control's own word), which is the check a save makes. Kept with the workspace it was
-  // asked for. When it cannot be had, Save is offered as before and the server decides at the click.
+  // asked for. When it cannot be had, Save is offered and the server decides at the click.
   const [access, setAccess] = useState<{ tenant: string; may: boolean; why?: "sign-in" } | null>(null);
 
   useEffect(() => {

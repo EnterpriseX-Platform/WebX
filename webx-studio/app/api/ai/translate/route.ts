@@ -22,9 +22,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "uid or docId is not valid" }, { status: 400 });
   }
   if (locale != null && typeof locale !== "string") return NextResponse.json({ error: "locale is not valid" }, { status: 400 });
-  // Only workspace content (governance.ts, isWorkspaceContentType). This route used to read any content type by the id it was sent, on
-  // the caller's own engine credential, and the engine keeps only workspace content to the caller's workspace: the registry, search
-  // embeddings, page templates, the agent's threads and custom roles of every other workspace came back whole, and went to the provider.
+  // Only workspace content (governance.ts, isWorkspaceContentType): the engine keeps only workspace content to the caller's workspace, so
+  // any other content type read by the id it is sent (the registry, search embeddings, page templates, the agent's threads, custom
+  // roles) would come back whole, whichever workspace it belongs to, and go to the provider.
   if (!isWorkspaceContentType(uid)) return NextResponse.json({ error: "This content type cannot be translated here" }, { status: 403 });
   if (!llmConfigured()) return NextResponse.json({ error: "AI not configured" }, { status: 503 });
 

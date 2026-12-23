@@ -352,7 +352,7 @@ try {
   const crs = await call("GET", "/engine/tenants/acme/custom-roles", ENGINE);
   check("an engine reads a workspace's custom roles, and only that workspace's", crs.status === 200 && crs.json.data.length === 1 && crs.json.data[0].roleKey === "reviewer" && crs.json.data[0].permissions["api::faq.faq"].view === true);
   check("a bad workspace key is a 404, and the custom roles need the engine credential", (await call("GET", "/engine/tenants/BAD/custom-roles", ENGINE)).status === 404 && (await call("GET", "/engine/tenants/acme/custom-roles", SERVICE)).status === 401);
-  // the field policies an engine applies to a workspace's writes (15 Dec 2026): that workspace's rows and the platform's, those naming none
+  // the field policies an engine applies to a workspace's writes: that workspace's rows and the platform's, those naming none
   const policy = (body) => call("POST", "/internal/records/field-policy", SERVICE, { data: { contentType: "api::faq.faq", hidden: [], readonly: [], ...body } });
   await policy({ tenantKey: "acme", role: "Editor", hidden: ["a"] });
   await policy({ tenantKey: "initech", role: "Editor", hidden: ["b"] });
@@ -360,13 +360,13 @@ try {
   await policy({ tenantKey: "", role: "Viewer", hidden: ["d"] });
   const policies = async (query, token = ENGINE) => { const r = await call("GET", `/engine/field-policies${query}`, token); return r.status === 200 ? r.json.data.map((p) => `${p.role}:${p.tenantKey ?? ""}`).join() : r.status; };
   check("an engine reads a workspace's field policies and the platform's, in the order they were made", (await policies("?tenant=acme")) === "Editor:acme,Author:,Viewer:" && (await policies("?tenant=initech")) === "Editor:initech,Author:,Viewer:" && (await policies("?tenant=hooli")) === "Author:,Viewer:");
-  check("with no workspace named, every row, as before", (await policies("")) === "Editor:acme,Editor:initech,Author:,Viewer:" && (await policies("?tenant=")) === "Editor:acme,Editor:initech,Author:,Viewer:");
+  check("with no workspace named, every row", (await policies("")) === "Editor:acme,Editor:initech,Author:,Viewer:" && (await policies("?tenant=")) === "Editor:acme,Editor:initech,Author:,Viewer:");
   check("a value that cannot be a key is refused, and the credential is the engine's", (await policies("?tenant=a%00b")) === 400 && (await policies("?tenant=%7F")) === 400 && (await policies(`?tenant=${"x".repeat(257)}`)) === 400 && (await policies("?tenant=acme", SERVICE)) === 401 && (await call("POST", "/engine/field-policies?tenant=acme", ENGINE, {})).status === 405);
   for (let i = 0; i < 640; i += 40) await Promise.all(Array.from({ length: 40 }, (_, j) => policy({ tenantKey: "acme", role: "Author", contentType: `api::t${i + j}.t${i + j}`, hidden: ["x"] })));
   const many = (await call("GET", "/engine/field-policies?tenant=acme", ENGINE)).json.data;
   check("every row is read, not the first page: 643 for acme (641 its own and two of the platform's)", many.length === 643 && new Set(many.map((p) => p.documentId)).size === 643 && many.every((p) => !p.tenantKey || p.tenantKey === "acme") && (await call("GET", "/engine/field-policies", ENGINE)).json.data.length === 644, String(many.length));
-  // a workspace the public sign-up made has up to 40 characters, Thai letters among them: asked about like any other (it was refused with a 400,
-  // and an engine that cannot read a workspace's policies applies none to it)
+  // a workspace the public sign-up made has up to 40 characters, Thai letters among them: asked about like any other (were it refused
+  // with a 400, an engine that cannot read a workspace's policies would apply none to it)
   const LONG = "acme-digital-services-department-office", THAI = "สำนักงานดิจิทัล";
   await policy({ tenantKey: LONG, role: "Editor", hidden: ["e"] });
   await policy({ tenantKey: THAI, role: "Editor", hidden: ["f"] });

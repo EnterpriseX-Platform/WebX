@@ -1,9 +1,9 @@
 /* ============================================================
    index-wp-documents.mjs — PDF/DOCX/XLSX full-text search for WordPress
-   documents (gap audit — see wordpress/mu-plugins/document-search.php's
-   own comment: WordPress's native search never matched a document's actual
-   FILE contents, only its title/excerpt — unlike Strapi's ebook/download
-   content types, which already index this via src/utils/extract-text.ts).
+   documents (see wordpress/mu-plugins/document-search.php's own comment:
+   WordPress's native search matches only a document's title/excerpt, not
+   its actual FILE contents — unlike Strapi's ebook/download content types,
+   which index this via src/utils/extract-text.ts).
 
    Fetches every `document` post (across all tenants) from WordPress's own
    REST API, downloads each one's real File URL (acf.file_url — deliberately
@@ -16,12 +16,12 @@
    /wp/v2/search, the same endpoint every tenant's site-search box calls.
 
    Extraction runs in a separate child process (_extract-text-worker.cjs) —
-   found live, reproducibly, that `pdf-parse` returns garbled/wrong results
-   ("bad XRef entry" on a perfectly valid PDF) when loaded via createRequire()
-   from this ESM (.mjs) file directly; a genuine CommonJS file doesn't have
-   the problem. Ruled out red herrings first: not the file content (byte-
-   identical either way), not fetch() interference, not Buffer pooling —
-   isolated down to exactly the ESM-vs-CJS module-loading difference.
+   `pdf-parse` returns garbled/wrong results ("bad XRef entry" on a
+   perfectly valid PDF) when loaded via createRequire() from this ESM
+   (.mjs) file directly; a genuine CommonJS file doesn't have the problem.
+   The cause is exactly the ESM-vs-CJS module-loading difference: not the
+   file content (byte-identical either way), not fetch() interference, not
+   Buffer pooling.
 
    Safe to re-run: always re-extracts and overwrites content_text for every
    document that has a file_url set (a document whose file changed gets

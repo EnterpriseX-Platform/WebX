@@ -4,8 +4,9 @@
 //   • "pgvector" (production scale) — set WEBX_VECTOR=pgvector + PGVECTOR_URL.
 //     Uses Postgres + the pgvector extension for ANN at scale. Requires `pg`
 //     (npm i pg) and a provisioned database; loaded only when selected.
-import { STRAPI_URL } from "@/lib/config";
+import { STRAPI_URL, STRAPI_INTERNAL_SECRET } from "@/lib/config";
 import { engineAuthHeaders, type EngineAuth } from "@/lib/engineAuth";
+import { schedulerStrapiToken } from "@/lib/serviceCredentials";
 
 export type VecUpsert = { documentRef: string; contentType: string; title: string; text: string; url?: string; vector: number[] };
 export type VecHit = { title: string; text: string; url?: string; contentType?: string; score: number };
@@ -25,8 +26,19 @@ export function vectorBackend(): "pgvector" | "strapi" {
 }
 
 // ── strapi backend (default) ────────────────────────────────────────────────
+/** The headers of a call to the search index. The index is one of the platform's own record types in the engine
+ * (strapi-cms/src/utils/platform-types.ts): a person's own session changes none of it and reads only its own workspace's rows, so
+ * Studio's server keeps it with the shared account, as it keeps the rest of its bookkeeping (lib/cms/governance.ts, strapiBookkeeping),
+ * and the workspace of each call is the one Studio derived from the session (`tenant`, below). The internal secret goes with it, which
+ * is what the engine's second-factor gate lets a call from Studio's server through on. Where no shared account is set up, the
+ * caller's own credential is used, as the bookkeeping does. */
+async function indexHeaders(o: Opts): Promise<Record<string, string>> {
+  const shared = await schedulerStrapiToken();
+  if (!shared) return engineAuthHeaders("strapi", o.auth);
+  return { Authorization: "Bearer " + shared, ...(STRAPI_INTERNAL_SECRET ? { "X-Internal-Secret": STRAPI_INTERNAL_SECRET } : {}) };
+}
 async function strapiUpsert(docs: VecUpsert[], o: Opts) {
-  const auth = engineAuthHeaders("strapi", o.auth);
+  const auth = await indexHeaders(o);
   let n = 0;
   for (const d of docs) {
     try {
@@ -41,7 +53,7 @@ async function strapiUpsert(docs: VecUpsert[], o: Opts) {
   return n;
 }
 async function strapiQuery(vec: number[], o: Opts): Promise<VecHit[]> {
-  const auth = engineAuthHeaders("strapi", o.auth);
+  const auth = await indexHeaders(o);
   const tf = o.tenant ? "&filters[tenantKey][$eq]=" + encodeURIComponent(o.tenant) : "";
   const r = await fetch(STRAPI_URL + "/content-manager/collection-types/" + EM + "?pageSize=500" + tf, { headers: auth, cache: "no-store" });
   const rows: any[] = r.ok ? ((await r.json()).results ?? []) : [];

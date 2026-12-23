@@ -1,6 +1,7 @@
-import { MFA_SECRET, COOKIE_NAME, signCookie } from '../../../utils/mfa';
+import { MFA_SECRET, MFA_SECRET_SET, NO_KEY_NOTICE, COOKIE_NAME, signCookie } from '../../../utils/mfa';
 import { verifyTOTP, otpauthUri } from '../../../utils/totp';
 import { issueCaptcha } from '../../../utils/captcha';
+import { adminTarget, escapeAttribute } from '../../../utils/admin-target';
 
 // Rendering the shared TOTP secret in-page lets anyone who loads this page
 // once compute valid codes forever, defeating the point of MFA. Kept as an
@@ -11,9 +12,12 @@ import { issueCaptcha } from '../../../utils/captcha';
 const SHOW_SECRET = process.env.MFA_SHOW_SECRET === 'true' ||
   (process.env.MFA_SHOW_SECRET !== 'false' && process.env.NODE_ENV !== 'production');
 
-function mfaPage(to: string, error: string): string {
-  const safeTo = (typeof to === 'string' && to.indexOf('/admin') === 0) ? to : '/admin';
-  const enrollmentHint = SHOW_SECRET
+// `to` is whatever the request brought: a path under /admin of this site, or /admin; written into the form as text (utils/admin-target.ts)
+function mfaPage(to: unknown, error: string): string {
+  const safeTo = escapeAttribute(adminTarget(to));
+  const enrollmentHint = !MFA_SECRET_SET
+    ? `<div class="demo">ระบบนี้ยังไม่ได้ตั้งค่า MFA_SECRET (หรือตั้งเป็นคีย์ตัวอย่างที่เผยแพร่ทั่วไป) จึงไม่รับรหัสใด ๆ — ผู้ดูแลระบบต้องตั้งคีย์ (base32) ของตนเองใน .env หรือปิดด่านนี้ด้วย MFA_ENABLED=false</div>`
+    : SHOW_SECRET
     ? `<div class="demo">โหมดสาธิต — เพิ่มลงแอป Authenticator ด้วยคีย์:<br><b>${MFA_SECRET}</b><br>หรือ otpauth URI:<br>${otpauthUri(MFA_SECRET, 'admin', 'WebX-CMS')}</div>`
     : `<div class="demo">ไม่พบรหัสลงทะเบียนในแอป Authenticator? ติดต่อผู้ดูแลระบบเพื่อขอคีย์ลงทะเบียนใหม่นอกช่องทางนี้</div>`;
   return `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -47,10 +51,17 @@ export default {
   async mfaVerify(ctx: any) {
     const body = ctx.request.body || {};
     const code = body.code, to = body.to;
+    if (!MFA_SECRET_SET) {
+      // no key of the deployment's own (none set, no base32, or the published sample key): no code is taken, whatever it is made from; the log says why, and not what the code was
+      strapi.log.warn('[mfa] a code was refused: ' + NO_KEY_NOTICE);
+      ctx.type = 'text/html';
+      ctx.body = mfaPage(to, 'ระบบนี้ยังไม่ได้ตั้งค่า MFA_SECRET (หรือตั้งเป็นคีย์ตัวอย่างที่เผยแพร่ทั่วไป) จึงไม่รับรหัสใด ๆ');
+      return;
+    }
     if (verifyTOTP(MFA_SECRET, code)) {
       const exp = Date.now() + 8 * 3600 * 1000; // 8 ชม.
       ctx.cookies.set(COOKIE_NAME, signCookie(exp), { httpOnly: true, sameSite: 'lax', path: '/', overwrite: true });
-      ctx.redirect(typeof to === 'string' && to.indexOf('/admin') === 0 ? to : '/admin');
+      ctx.redirect(adminTarget(to));
     } else {
       ctx.type = 'text/html';
       ctx.body = mfaPage(to, 'รหัสไม่ถูกต้องหรือหมดอายุ โปรดลองใหม่');

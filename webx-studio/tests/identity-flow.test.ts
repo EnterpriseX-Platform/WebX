@@ -341,7 +341,7 @@ describe("signing in through webx-control, end to end", { skip: HAVE_BIN ? false
     assert.equal(await lib.id.sessionFromToken(j.get("webx_cs")!.value), null, "and the person's session is over too: someone copied the token");
   });
 
-  // ---- the step 6 review (2026-12-01) ----
+  // ---- a sign-in's answer, refresh tokens, logging out and the second factor ----
 
   it("a sign-in's answer is taken only on its own workspace's address: the shared one or another workspace's exchanges nothing", async () => {
     const answerFor = async (tenant: string) => {
@@ -430,10 +430,10 @@ describe("signing in through webx-control, end to end", { skip: HAVE_BIN ? false
     assert.equal(k.get("webx_cp"), undefined);
   });
 
-  // ---- a broker made by another copy of the module (found by the Rust-workspace browser test, 2026-12-12) ----
-  // The routes were written to tell webx-control's refusals (a status and a reason) from webx-control not answering with `instanceof`;
-  // a broker made by another route's copy of identity-core.ts raised errors that check did not know, and every refusal was taken for
-  // "cannot reach the sign-in service" (the wrong second-factor code above is the fifth place).
+  // ---- a broker made by another copy of the module ----
+  // The routes tell webx-control's refusals (a status and a reason) from webx-control not answering with isBrokerError
+  // (lib/identity-core.ts), which also takes the errors of a broker that another route's copy of identity-core.ts made: a refusal comes
+  // back with its reason and is never taken for "cannot reach the sign-in service" (the wrong second-factor code above is the fifth place).
 
   it("a sign-in webx-control refuses comes back with its reason, whichever copy of the module made the broker", async () => {
     const stranger = await asAnotherCopy(() => signIn(new Jar(), "acme", "stranger@else.local"));

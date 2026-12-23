@@ -1,9 +1,9 @@
 // A review in progress holds an entry back from publishing (doPublish asks assertReviewApprovedIfEngaged), and a review names its entry only
 // by two plain strings, `contentType` and `documentRef`, that anyone who writes reviews can fill with any entry of any workspace. The
-// look-up that gates a publish was narrowed by the publisher's workspace only for reviews the control plane holds, so a review that a
-// member of one workspace filed on another workspace's entry stopped that workspace publishing it, and its editors could neither see the
-// review (their list is their own) nor clear it (found by the independent read of 2dbbf79..9426cf7). Now the look-up is the publisher's
-// own workspace's for reviews Strapi holds as well, and a review can name only an entry its writer can read.
+// look-up that gates a publish is narrowed by the publisher's workspace for the reviews Strapi holds as well as for those the control
+// plane holds, so a review that a member of one workspace files on another workspace's entry does not stop that workspace publishing it
+// (its editors could neither see the review, their list being their own, nor clear it), and a review can name only an entry its writer
+// can read.
 //
 // Real Studio code and routes (tests/helpers/fake-engine.ts), the engine faked. Made-up workspaces only.
 import { describe, it, before, after, beforeEach } from "node:test";

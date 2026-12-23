@@ -3,11 +3,8 @@
 // The engine keeps a workspace's content apart for an Editor with a hook of its own (strapi-cms/src/index.ts, SCOPED), and the hook looks
 // at the types that carry a `tenant` relation and no others. Every other type is given whole to an Editor by the engine, so what keeps one
 // workspace's rows from another's there is Studio's own rules (lib/cms/governance.ts): a filter, a check on the row, a refusal. A type
-// with no rule of either kind falls through: any member of any workspace lists, reads and changes every workspace's rows. That was true of
-// four types until 15 Dec 2026 (page versions, the A/B counters, the search index, the payment ledger), found by asking the engine about a
-// row of every type for two workspaces, one type at a time.
-//
-// This asks it again, for ever, and for the types of tomorrow:
+// with no rule of either kind falls through: any member of any workspace lists, reads and changes every workspace's rows. So this asks,
+// for every type the product has and for the types of tomorrow:
 //  - every content type the content model names has a line in TREATMENT below, saying how the routes keep it from the wrong workspace,
 //    and a type without one fails the first test until someone decides (that is the point at which a new type cannot slip past);
 //  - what a type's own schema says is held to that line: a `tenant` relation is a workspace type the engine's hook scopes, a `tenantKey`
@@ -21,7 +18,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  ENGINE_SCOPED, ENGINE_SCOPED_COPY, PRODUCT, PUBLISHABLE, TENANT, api, callsFor, engineScopedFromSource, governance, idsOf, installFakeEngine, removeFakeEngine, resetWorld, show, world,
+  ENGINE_PLATFORM_COPY, ENGINE_SCOPED, ENGINE_SCOPED_COPY, PRODUCT, PUBLISHABLE, TENANT, api, callsFor, enginePlatformFromSource, engineScopedFromSource, governance, idsOf, installFakeEngine, removeFakeEngine, resetWorld, show, world,
 } from "./helpers/fake-engine";
 import type { Row } from "./helpers/fake-engine";
 
@@ -135,6 +132,18 @@ describe("what a type's schema says is held to its line", () => {
     const fromSource = engineScopedFromSource();
     if (!fromSource) return; // an export that carries Studio alone
     assert.deepEqual([...fromSource].sort(), [...ENGINE_SCOPED_COPY].sort(), "tests/helpers/fake-engine.ts: ENGINE_SCOPED_COPY is out of date");
+  });
+
+  it("the copy of the engine's platform record types in the test helper is the engine's own, when this checkout has it", () => {
+    const fromSource = enginePlatformFromSource();
+    if (!fromSource) return; // an export that carries Studio alone
+    assert.deepEqual([...fromSource].sort(), [...ENGINE_PLATFORM_COPY].sort(), "tests/helpers/fake-engine.ts: ENGINE_PLATFORM_COPY is out of date");
+  });
+
+  it("every content type is a scoped one or one of the engine's platform record types, and none is both", () => {
+    const platform = new Set(enginePlatformFromSource() ?? ENGINE_PLATFORM_COPY);
+    assert.deepEqual(MODEL.map((t) => t.uid).filter((uid) => !ENGINE_SCOPED.has(uid) && !platform.has(uid)), [], "a content type that is neither scoped by the engine's hook nor one of its platform record types");
+    assert.deepEqual([...platform].filter((uid) => ENGINE_SCOPED.has(uid)), []);
   });
 
   it("every type the engine scopes, Studio narrows itself as well, bar the three it narrows in branches of their own", () => {

@@ -91,8 +91,8 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void): 
   const usage = { promptTokens: counters.promptTokens - before.prompt, completionTokens: counters.completionTokens - before.completion };
   // Completion-time counterpart to recordAgentRunStart above — that call
   // only counts this as a metered run, since actual usage isn't known until
-  // now. This is what lets enforceAgentTokenBudget see chat-run tokens at
-  // all (previously only background jobs' own tokensUsed were counted).
+  // now. This is what lets enforceAgentTokenBudget see chat-run tokens as
+  // well as the background jobs' own tokensUsed.
   recordAgentRunUsage(input.user as any, input.runId, usage.promptTokens + usage.completionTokens).catch(() => {});
 
   return {
@@ -106,7 +106,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void): 
     stopMessage: r.stopMessage,
     // A stopped run (Stop, a closed tab, a page reload) keeps its checkpoint too:
     // it offers no Continue button, but the next message carries on from it
-    // instead of starting over (found live: a reload lost 16 steps of work).
+    // instead of starting over.
     checkpoint: r.resumable || r.stop === "aborted" ? r.checkpoint : null,
     plan: r.checkpoint.plan?.items ?? null,
     question: r.stop === "waiting_input" && r.checkpoint.waiting

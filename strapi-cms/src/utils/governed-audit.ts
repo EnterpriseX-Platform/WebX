@@ -15,7 +15,7 @@ export function sameSecret(given: string, expected: string): boolean {
  * a second row for one action.
  *
  * Studio writes its audit row itself and says so with `X-WebX-Governed: 1`. That header alone proves nothing: anyone
- * with a Strapi login can send it, and then their writes to Strapi left no audit row at all, which is exactly the
+ * with a Strapi login can send it, and then their writes to Strapi would leave no audit row at all, which is exactly the
  * writes the backstop exists for (the ones that did not go through Studio). So the claim only counts when the request
  * also carries the internal secret (`X-Internal-Secret`, the same WEBX_INTERNAL_SECRET Studio already sends on every
  * call it makes here), which only Studio and the other servers of the deployment hold.

@@ -1,6 +1,6 @@
 //! The mail the control plane owes (docs/target-architecture.md, track C5, decision D15): the acknowledgement a citizen gets
 //! for a complaint, an application or a registration, and the notice staff get of a new complaint. A port of what the four
-//! Strapi types sent from their lifecycles, with the same Thai texts.
+//! Strapi types send from their lifecycles, with the same Thai texts.
 //!
 //! A mail is first written to an outbox, then sent by a loop in the background (mailer.rs), so a slow or absent mail server
 //! never delays or fails a visitor's submission, and a mail that cannot be sent yet is retried with growing waits. The

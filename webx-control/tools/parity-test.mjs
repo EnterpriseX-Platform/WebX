@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // C2's "test that decides done": webx-control answers the tenant routes exactly
-// as the engine public-site reads them from today. Compares, for the tenant
+// as the engine that public-site reads them from does. Compares, for the tenant
 // list and for /resolve of every tenant (th and en), the reference answer (a
 // live Strapi, or any engine serving the same data) with webx-control's, as
 // JSON. Also checks the admin API: token needed, create, change, delete, and

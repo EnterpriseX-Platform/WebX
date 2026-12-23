@@ -1,6 +1,7 @@
-// The rich text's toolbar (components/RichText.tsx) is used by the entry drawer, the full-page editor and the builder. It could not be used from
-// the keyboard: the buttons did their work on a mouse press only, they were replaced whenever the page around them was drawn again (so the Tab
-// that reached one dropped the keyboard onto the page), and the box itself had no name. This pins the source; the walk in a browser is the proof.
+// The rich text's toolbar (components/RichText.tsx) is used by the entry drawer, the full-page editor and the builder. It can be used from
+// the keyboard: its buttons act on a click with no pointer behind it as well as on a mouse press, they are made outside the editor (so
+// they are not replaced whenever the page around them is drawn again, which would drop the keyboard onto the page), and the box itself
+// has a name. This pins the source; the walk in a browser is the proof.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

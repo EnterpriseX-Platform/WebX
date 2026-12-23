@@ -1,6 +1,6 @@
 // Which engines can act for a person signed in through webx-control (docs/c4-identity-plan.md, steps 6, 8 and 9). Such a person
 // has no engine credential of their own: their calls carry a service account's, and the engine holds the call to them. Strapi does
-// from step 6 (the old acting headers, checked against its roster; webx-control's signed token from step 8). WordPress does from
+// from step 6 (the acting headers, checked against its roster; webx-control's signed token from step 8). WordPress does from
 // step 9, once it checks webx-control's token itself (wordpress/mu-plugins/webx-identity.php, with WEBX_CONTROL_URL and
 // WEBX_CONTROL_ENGINE_TOKEN in its container): without that, a call on the WordPress service account would be the scheduler's,
 // unscoped, so a WordPress workspace is opened this way only when the operator says WordPress checks the token. Read each time.

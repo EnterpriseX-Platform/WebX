@@ -44,7 +44,7 @@ export default function SsoSettings() {
           setHasSecret(Boolean(j.hasSecret));
           setControl(j.managedBy === "control" ? { mode: j.mode, callbackPath: j.callbackPath } : null);
         }
-        // when this cannot be asked Save is offered, as before: the server decides at the click
+        // when this cannot be asked Save is offered: the server decides at the click
         setMayChange(j ? j.mayChange !== false : true);
       })
       .catch(() => { if (current) setMayChange(true); })

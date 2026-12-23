@@ -1,7 +1,7 @@
 // Studio's words. A word that is asked for by name has to exist, in both languages, and every action the server writes to the audit log has a
-// line of its own on the Audit log screen. A key with no word is printed as the key: the Audit log once showed "al.a_security_mfa_require_enable"
-// for a row, and the builder's assistant showed "vb.aigen" while it worked. This finds that before a person does. It reads the sources and runs
-// nothing; a key that is put together as the code runs (t("aj.st_" + status)) is not looked at here.
+// line of its own on the Audit log screen. A key with no word is printed as the key (an Audit log row would show
+// "al.a_security_mfa_require_enable", the builder's assistant "vb.aigen" while it works). This finds that before a person does. It reads
+// the sources and runs nothing; a key that is put together as the code runs (t("aj.st_" + status)) is not looked at here.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

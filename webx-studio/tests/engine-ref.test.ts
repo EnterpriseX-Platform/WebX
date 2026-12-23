@@ -1,9 +1,9 @@
 // A content type and an entry go into an engine's address as one plain segment each (lib/cms/engineRef.ts). The content, media and
 // user routes take them from the address of the request, which Next decodes a segment at a time: an entry id of
-// "../api::tenant.tenant/<id>" used to reach lib/cms/strapi.ts as one string and fold into the workspace registry's address, on a
-// credential that sees every workspace (found in the independent review of E3, 15 Dec 2026). Checked here: the two checks on their
+// "../api::tenant.tenant/<id>" would reach lib/cms/strapi.ts as one string and fold into the workspace registry's address, on a
+// credential that sees every workspace. Checked here: the two checks on their
 // own; every call of the three adapters that puts an id into an address refuses a path, a query or an escape before the engine is
-// asked, and still sends the same address for a good one; every governed content call refuses first; the role a new person is given
+// asked, and sends the address built from a good one; every governed content call refuses first; the role a new person is given
 // is the id the engine lists; and a scan keeps a new raw id out of the adapters.
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
@@ -36,6 +36,7 @@ const BAD_IDS: unknown[] = [
   "abc\n", "abc\r", "abc\u2028", "\tabc", "a".repeat(65), "%2e%2e", "%2E", "\uff11\uff12\uff13", "\u0e51\u0e52", "a\u0000b",
   -1, 1.5, NaN, Infinity, 2 ** 60, null, undefined, {}, [], ["abc"], new String("abc"), { toString: () => "abc" }, 10n, true,
 ];
+// an id that carries the address of another record: as one string it would fold into the workspace registry's address
 const CARRIER = "../api::tenant.tenant/k3s9a8b7c6d5e4f3g2h1i0j9";
 
 describe("what may stand for a content type and for an id", () => {
@@ -152,7 +153,7 @@ describe("the Strapi adapter sends an address for a plain content type and id, a
   const UID = "api::field-policy.field-policy";
   const ID = "k3s9a8b7c6d5e4f3g2h1i0j9";
 
-  it("the carrier from the review is refused for every call that names an entry, before the engine is asked", async () => {
+  it("the carrier id is refused for every call that names an entry, before the engine is asked", async () => {
     const attempts: [string, () => Promise<unknown>][] = [
       ["get", () => A().entries.get(UID, CARRIER)],
       ["update", () => A().entries.update(UID, CARRIER, { a: 1 })],
@@ -201,7 +202,7 @@ describe("the Strapi adapter sends an address for a plain content type and id, a
     assert.deepEqual(calls, []);
   });
 
-  it("a good one goes to the address it always did", async () => {
+  it("a good one goes to the address built from it", async () => {
     respond = () => ({ data: { documentId: ID } });
     await inRequest("webx_session=alpha-token", async () => {
       await A().entries.list("api::tenant.tenant", { pageSize: 5 });
@@ -248,7 +249,7 @@ describe("the WordPress adapter's media and account ids are one plain segment to
 describe("a governed content call refuses a bad content type or id first, before any rule or engine", () => {
   const G = () => lib.gov.governed;
 
-  it("each of the seven refuses the carrier and every bad name, with no call made", async () => {
+  it("each of the seven refuses the carrier id and every bad name, with no call made", async () => {
     for (const id of [CARRIER, ...BAD_IDS]) {
       const label = show(id);
       await assert.rejects(G().get("api::field-policy.field-policy", id as string), refused, "get " + label);
@@ -285,7 +286,7 @@ describe("a governed content call refuses a bad content type or id first, before
   });
 });
 
-describe("the routes answer 400 to the carrier from the review, and no engine is asked", () => {
+describe("the routes answer 400 to the carrier id, and no engine is asked", () => {
   it("entries, publish, unpublish, media and API tokens", async () => {
     const entry = await import("../app/api/cms/entries/[uid]/[id]/route");
     const list = await import("../app/api/cms/entries/[uid]/route");

@@ -13,8 +13,8 @@ export const SYS = new Set([
 const RICH = new Set(["body", "content", "contentHtml"]);
 const LONG = new Set(["excerpt", "description", "answer", "summary", "detail"]);
 const KIND_ORDER: FieldKind[] = ["input", "textarea", "rich"];
-// A bound no content type reaches: a WordPress complaint with an attachment has the most, 13, and at the old bound of 12 its
-// last one (the slug, which comes after the custom fields) was not offered.
+// A bound no content type reaches: a WordPress complaint with an attachment has the most, 13, and a bound of 12 would leave its
+// last one (the slug, which comes after the custom fields) unoffered.
 const MAX_FIELDS = 20;
 
 /**
@@ -23,7 +23,7 @@ const MAX_FIELDS = 20;
  * `tenantKey` is the WordPress adapter's own (the workspace the entry's wtenant term names, which governance checks to keep
  * workspaces apart), not a field WordPress stores, so it is offered only for a content type that declares it as an attribute
  * (`declaresTenantKey`: Strapi's page templates, page versions and so on, where it is a real field). Offered for a WordPress
- * entry, it was an input that WordPress ignored on save.
+ * entry, it would be an input that WordPress ignores on save.
  */
 export function editorFields(entry: Record<string, any>, opts: { declaresTenantKey?: boolean } = {}): EditorField[] {
   const fields = Object.keys(entry)

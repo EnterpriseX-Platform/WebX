@@ -4,11 +4,10 @@ import { rootTenantKey } from "@/lib/edition";
 
 // llms.txt (https://llmstxt.org) — a plain-text site map written for AI
 // assistants, generated at build time from the same tenant/nav data the
-// HTML pages are built from. marketing-site's compliance checklist listed
-// this alongside RSS/sitemap/robots as something the platform produces;
-// a full-codebase review (2026-09-12) found nothing actually generated it.
-// This makes the claim true rather than deleting it: static export, one
-// file, every active tenant's public site described in order.
+// HTML pages are built from. marketing-site's compliance checklist lists
+// this alongside RSS/sitemap/robots as something the platform produces:
+// static export, one file, every active tenant's public site described in
+// order.
 export const dynamic = "force-static";
 
 export async function GET() {

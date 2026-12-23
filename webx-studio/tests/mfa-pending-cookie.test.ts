@@ -1,10 +1,10 @@
 // The engine's own password sign-in for an account with a second factor (app/api/auth/login, then app/api/auth/mfa/verify-login).
 //
-// Until 15 Dec 2026 the right password for such an account was answered with a cookie that held the engine's real session token and its
-// refresh token in the clear (JSON: token, refresh, e-mail), to be "promoted" when a code came. "httpOnly" keeps that from the page's
-// scripts, not from whoever typed the password: they read it from the response and set it as the session themselves, and the code is
-// never asked for. The e-mail the code is checked against was in the same cookie, so a cookie that carried one person's token and
-// another person's e-mail passed with the second person's own code.
+// The right password for such an account is answered with a sealed cookie (lib/mfaPending.ts), not one that holds the engine's real
+// session token and refresh token in the clear (JSON: token, refresh, e-mail): "httpOnly" keeps a cookie from the page's scripts, not from
+// whoever typed the password, who would read the tokens from the response and set them as the session themselves, and the code would
+// never be asked for. The e-mail the code is checked against is sealed in the same cookie, so one person's token cannot be paired with
+// another person's e-mail and pass with the second person's own code.
 //
 // These tests drive the real route handlers against a stand-in engine (the same kind of stand-in the sign-on rules tests use) and do what
 // whoever has only the password can do. Every name is a made-up company; every password and secret is made up here.
@@ -334,14 +334,14 @@ describe("the engine's own password sign-in, for an account with a second factor
       assert.notEqual(a.jar.get(PENDING()), b.jar.get(PENDING()));
     });
 
-    it("is refused for a wrong password as before, and leaves nothing behind", async () => {
+    it("is refused for a wrong password, and leaves nothing behind", async () => {
       const r = await password("lea@acme.test", "not-it");
       assert.equal(r.status, 401);
       assert.equal(r.json.error, "Invalid email or password");
       assert.equal(r.jar.kept.size, 0);
     });
 
-    it("is, for an account with no second factor, the session at once, as before", async () => {
+    it("is, for an account with no second factor, the session at once", async () => {
       const r = await password("ann@acme.test", "ann-password");
       assert.equal(r.status, 200);
       assert.deepEqual(r.json, { ok: true, user: { email: "ann@acme.test" } });
@@ -355,7 +355,7 @@ describe("the engine's own password sign-in, for an account with a second factor
   describe("a pending sign-in the server did not make", () => {
     const legacy = (token: string, email: string, refresh: string | null = null) => JSON.stringify({ token, refresh, email });
 
-    it("is refused when it is the old cookie, the engine's token in the clear, even with the right code of the e-mail it names", async () => {
+    it("is refused when it holds the engine's token in the clear, even with the right code of the e-mail it names", async () => {
       const jar = new Jar();
       jar.set(PENDING(), legacy("tok-lea@acme.test", "lea@acme.test", "r1:lea@acme.test"));
       const r = await code(jar, rightCode("lea@acme.test"));
@@ -556,7 +556,7 @@ describe("the engine's own password sign-in, for an account with a second factor
       assert.equal(lea.jar.get(REFRESH()), "r2:lea@acme.test");
     });
 
-    it("takes a recovery code once, as it always did", async () => {
+    it("takes a recovery code once", async () => {
       const first = await password("uma@umbrella.test", "uma-password");
       const used = await code(first.jar, recovery[0]);
       assert.equal(used.status, 200, JSON.stringify(used.json));

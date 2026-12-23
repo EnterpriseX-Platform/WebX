@@ -97,7 +97,8 @@ describe("a template pack and the block catalogue", () => {
 
   // A page of the built-in template is stored as the builder holds it (toWire changes nothing: "leaves standard blocks as
   // they are", above), in the page model's `blocks`. So a type that model lacks cannot be saved, and the list must not
-  // offer one. The four shared types were in it once: they name no template, as the built-in template's own types do.
+  // offer one. The four shared types name no template, as the built-in template's own types do, and are not offered to it: the page
+  // model has no place for them.
   it("offers the built-in template nothing the page model cannot store", () => {
     const model = JSON.parse(fs.readFileSync(path.join(__dirname, "../../content-model/api/page/page/schema.json"), "utf8"));
     const stored: string[] = model.attributes.blocks.components;
@@ -136,7 +137,7 @@ describe("a template pack and the block catalogue", () => {
     assert.equal(catalog.fieldShown(accent!, "block.richtext", "sample-skin", {}), false, "named for another block");
   });
 
-  it("shows every other field as before: always, or when the block's own values say so", () => {
+  it("shows every other field: always, or when the block's own values say so", () => {
     assert.equal(catalog.fieldShown({ k: "heading" }, "block.hero", "no-such-template", {}), true);
     const gated = { k: "columns", when: (b: any) => b.layout === "cards" };
     assert.equal(catalog.fieldShown(gated, "sample.list", "sample", { layout: "cards" }), true);
@@ -178,7 +179,7 @@ describe("a page's kind and the block catalogue", () => {
     for (const [uid, list] of Object.entries(catalog.PAGE_KIND_BLOCKS)) assert.deepEqual([...list].sort(), [...modelBlocks(uid)].sort(), uid);
   });
 
-  it("offers a landing nothing its model cannot store, and a page what it was offered before", () => {
+  it("offers a landing nothing its model cannot store, and a page the types a landing cannot take", () => {
     const stored = modelBlocks(LANDING);
     const comps = catalog.typesFor(BUILT_IN_TEMPLATE, LANDING).map((t: any) => t.comp);
     assert.ok(comps.includes("block.hero"));

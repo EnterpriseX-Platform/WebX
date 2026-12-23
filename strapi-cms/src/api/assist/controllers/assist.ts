@@ -13,6 +13,7 @@ import { rank, plain, type Doc } from '../../../utils/retrieval';
 import { llmConfig, llmChat } from '../../../utils/llm';
 import { composeAnswer } from '../../../utils/answer';
 import { defaultTenantKey } from '../../../middlewares/tenant';
+import { requestedTenant } from '../../../utils/tenant-param';
 const CFG = llmConfig(process.env, 'general');
 const ASK_CFG = llmConfig(process.env, 'ask');
 const LITELLM = CFG?.url || '';
@@ -139,7 +140,8 @@ export default {
   async find(ctx: any) {
     if (!gate(ctx)) return;
     const q = String(ctx.request.body?.q || ctx.query?.q || '').slice(0, 400);
-    const tenantKey = ctx.state?.tenantKey || ctx.query?.tenant || '';
+    // the workspace the tenant middleware names for the request; where it named none, one string of ?tenant= (utils/tenant-param.ts)
+    const tenantKey = ctx.state?.tenantKey || requestedTenant(ctx.query).key;
     if (!q) { ctx.status = 400; ctx.body = { error: 'q required' }; return; }
     const strapi = (global as any).strapi;
     const tf: any = tenantKey ? { tenant: { key: tenantKey } } : {};

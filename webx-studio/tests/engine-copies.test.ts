@@ -11,7 +11,7 @@ const control = async () => ({ data: [{ documentId: "c1", createdAt: "2026-12-01
 describe("the engines' copies, switched off (C6)", () => {
   afterEach(() => { delete process.env.WEBX_CONTROL_OWNS; });
 
-  it("off by default: both are read, as before", async () => {
+  it("off by default: both are read", async () => {
     assert.equal(engineCopiesOff(), false);
     assert.deepEqual((await mergedList<any>(engine, control)).data.map((r) => r.documentId), ["c1", "e1"]);
     assert.equal((await mergedStats<any>(engine, control, undefined, true)).data[0].count, 5);

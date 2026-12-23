@@ -16,8 +16,8 @@ const nextConfig = {
   // CMS addresses): client code calls PUBLIC_CMS_URL / PUBLIC_WORDPRESS_URL,
   // which are "" — calls switched off — when the build reads a CMS on
   // localhost but the site is published elsewhere (lib/publicCmsRule.mjs).
-  // Server code reads STRAPI_URL / WORDPRESS_URL from the environment as
-  // before (lib/cms.ts).
+  // Server code reads STRAPI_URL / WORDPRESS_URL from the environment
+  // (lib/cms.ts).
   env: {
     PUBLIC_CMS_URL: publicCmsUrl(process.env),
     PUBLIC_CONTROL_URL: publicControlUrl(process.env),

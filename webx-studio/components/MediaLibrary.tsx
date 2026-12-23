@@ -1,16 +1,13 @@
 "use client";
-// Real centralized media library (gap — search/tag/reuse/crop/caption).
-// Before this, every image field in the app was a bare
-// `<input type="file">` — upload a new file every time, no way to browse or
-// reuse a previously-uploaded asset, no caption/alt-text/tag editing
-// anywhere, and (found while building this) uploads had no tenant scoping
-// at all — see lib/cms/governance.ts's media wrapper and strapi-cms/src/
-// api/media-meta for the backend half of that fix.
+// Real centralized media library (search/tag/reuse/crop/caption): browse and
+// reuse previously-uploaded assets, edit caption/alt-text/tags; uploads are
+// tenant-scoped — see lib/cms/governance.ts's media wrapper and
+// strapi-cms/src/api/media-meta for the backend half.
 //
 // Two modes from one component: standalone management page (this file's
 // own /media route) and an embeddable picker (`onPick` prop) other screens
 // can reuse for "browse library" instead of only ever uploading fresh —
-// see VisualBuilder.tsx's image block for the first such integration.
+// see VisualBuilder.tsx's image block for one such integration.
 import { useCallback, useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
 import { useLang } from "./LangProvider";

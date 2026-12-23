@@ -15,7 +15,7 @@ const TEMPLATE = "api::page-template.page-template";
 const VERSION = "api::page-version.page-version";
 
 describe("the collections", () => {
-  it("are the content types moved so far, by their control-plane names", () => {
+  it("are the content types the control plane serves, by their control-plane names", () => {
     assert.deepEqual(CONTROL_RECORD_COLLECTIONS, {
       [TEMPLATE]: "page-template", [VERSION]: "page-version", "api::agent-thread.agent-thread": "agent-thread",
       "api::review.review": "review", "api::release.release": "release",

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Hands the platform's field policies to the workspaces (15 Dec 2026). A field policy names the workspace it is for; the rows made
-// before that name none, hold every workspace, and only an operator can change them (tools/field-policy-assign.mjs says how this
+// Hands the platform's field policies to the workspaces. A field policy names the workspace it is for; a row that names none is the
+// platform's: it holds every workspace, and only an operator can change it (tools/field-policy-assign.mjs says how this
 // decides). This gives each workspace a copy of what held it, which its administrators then manage, and takes the platform's rows away
 // once every workspace holds them. Nothing is loosened: a workspace's own row for the same role and content type keeps what it has and
 // gets the platform's fields added. It is safe to run again; a second run finds nothing to do.
@@ -26,8 +26,8 @@
 // it holds, and the tool counts what it read. When it cannot show that (the registry gives no count, or the counts differ) it writes
 // nothing and says so; --keep-platform makes the copies and leaves the platform's rows where they are.
 //
-// Each row it makes is read back from the engine's answer. One kept without the workspace it was made for (an engine from before field
-// policies named one, or a proxy that cut the key) would be the platform's, and hold every workspace: the run stops there, takes that row
+// Each row it makes is read back from the engine's answer. One kept without the workspace it was made for (an engine that does not store
+// a policy's workspace, or a proxy that cut the key) would be the platform's, and hold every workspace: the run stops there, takes that row
 // away again, writes nothing more and takes no platform row away.
 //
 //   --to <keys>        hand them to these workspaces only (default: every workspace). The platform's rows are then kept, since the
@@ -207,8 +207,8 @@ export async function run(argv, env) {
     await attempt(`making ${c.role} on ${c.contentType} for ${c.tenantKey}`, async () => {
       const made = await held.create(c);
       if (String(made?.tenantKey ?? "") === c.tenantKey) return;
-      // the engine kept the row without the workspace it was made for (an engine from before field policies named one, or a proxy that cut
-      // the key): the row is the platform's now, and holds every workspace. Take it away again, and go no further
+      // the engine kept the row without the workspace it was made for (an engine that does not store a policy's workspace, or a proxy that
+      // cut the key): the row is the platform's now, and holds every workspace. Take it away again, and go no further
       let undone = "it is still there";
       if (made?.documentId) { try { await held.remove(made.documentId); undone = "it was taken away again"; } catch (e) { undone = `taking it away failed (${e.message})`; } }
       throw new Stopped(`${held.name} kept the row without its workspace (it answered ${made ? `tenantKey ${JSON.stringify(made.tenantKey ?? null)}` : "no row"}, not "${c.tenantKey}"), so it holds every workspace; ${undone}${made?.documentId ? ` (documentId ${made.documentId})` : ""}. Is the engine older than 15 Dec 2026? Nothing more was written`);

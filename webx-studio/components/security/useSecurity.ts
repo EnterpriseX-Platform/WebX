@@ -53,7 +53,7 @@ export function useSecurity(onEnabled?: () => void) {
     try {
       const r = await fetch("/api/cms/mfa/status");
       const j = await r.json().catch(() => ({}));
-      // an answer that is not one (signed out, the sign-in service down) is not "off" (C4 step 7 review)
+      // an answer that is not one (signed out, the sign-in service down) is not "off" (C4 step 7)
       if (!r.ok) { fail("unreadable", j.error); return; }
       setStep(j.enabled ? "on" : "off");
       setViaControl(j.via === "control");

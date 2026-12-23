@@ -1,10 +1,10 @@
 // What to give each workspace of the platform's field policies, and what to take away (tools/assign-field-policies.mjs reads and writes;
 // this only decides, so that it can be tested without a server).
 //
-// A field policy names the workspace it is for (`tenantKey`, 15 Dec 2026). The rows made before that name none: they are the
-// platform's, they hold every workspace, and only an operator changes them, so a workspace's administrators cannot loosen what was set
-// before the key. Handing them over is the operator's decision, workspace by workspace or all at once: the workspace gets its own copy
-// of what held it, which its administrators then manage, and the platform's row, which no one but an operator could change, goes.
+// A field policy names the workspace it is for (`tenantKey`). A row that names none is the platform's: it holds every workspace,
+// and only an operator changes it, so a workspace's administrators cannot loosen what it sets. Handing such rows over is the
+// operator's decision, workspace by workspace or all at once: the workspace gets its own copy of what held it, which its
+// administrators then manage, and the platform's row, which no one but an operator can change, goes.
 //
 // Nothing is loosened on the way. A workspace that already has a row for the same role and content type keeps it and gets the platform's
 // hidden and read-only fields added to it, never taken from it; the platform's rows are taken away only when every workspace holds

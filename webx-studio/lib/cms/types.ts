@@ -1,13 +1,12 @@
 // The CmsAdapter contract — every UI component talks to this, never to a
 // specific engine's REST conventions directly. See docs/TECHNICAL.md and the
-// Engine Adapter Blueprint for the architecture this sets up (Phase 0: this
-// interface has exactly one implementation, lib/cms/strapi.ts).
+// Engine Adapter Blueprint for the architecture this sets up (engine
+// implementations: lib/cms/strapi.ts, lib/cms/wordpress.ts, lib/cms/rust.ts).
 
-// gte/lte added for the agent's monthly run-count query (governance.ts's
+// gte/lte serve the agent's monthly run-count query (governance.ts's
 // enforceAgentRunLimit filters audit-log rows by `at >= <month start>`) —
-// lib/cms/strapi.ts's buildQuery already interpolates any op string as
-// Strapi's own `$<op>` filter operator generically, so this is a pure type
-// widening, no query-building change needed.
+// lib/cms/strapi.ts's buildQuery turns each op into Strapi's own `$<op>`
+// filter operator.
 export type FilterOp = "eq" | "ne" | "contains" | "gte" | "lte";
 
 export type EntryQuery = {
@@ -21,8 +20,8 @@ export type EntryQuery = {
   q?: string;
   /** Only meaningful against a content type with `localized: true`
    * (ContentTypeInfo) — Strapi's `find` reads this from the query string
-   * (confirmed by reading @strapi/content-manager's collection-types
-   * controller directly). Omitted entirely for non-localized types. */
+   * (see @strapi/content-manager's collection-types controller). Omitted
+   * entirely for non-localized types. */
   locale?: string;
 };
 
@@ -75,7 +74,7 @@ export type CurrentUser = {
   /** Matches Strapi's own super-admin check (role code first, name as fallback). */
   isSuperAdmin: boolean;
   /** C4 step 7, for a workspace whose people webx-control keeps: the person's custom role there as webx-control says (null: none).
-   * Left out, it comes from the engine's tenant row (customRoleAssignments), as before. */
+   * Left out, it comes from the engine's tenant row (customRoleAssignments). */
   customRole?: string | null;
   /** C4 step 7, the same: whether they may manage the workspace (D22: an admin without a custom role, or a super admin). It is the
    * word of webx-control for a session it made, and false for the engine's own sign-in where it keeps the workspace's people, even an
@@ -113,9 +112,9 @@ export type NewUserInput = {
   password?: string;
 };
 
-/** removed: the caller's workspace membership was always revoked.
+/** removed: the caller's workspace membership is always revoked.
  * accountDeleted: whether the underlying Strapi/WordPress account was also
- * deleted — only true when that email is no longer a member of ANY
+ * deleted — only true when that email has no remaining membership in ANY
  * workspace, so removing someone from one tenant never breaks their access
  * to another they're also a member of. */
 export type RemoveUserResult = { removed: boolean; accountDeleted: boolean };
@@ -141,7 +140,7 @@ export class CmsError extends Error {
 export interface BrowserCmsAdapter extends Omit<CmsAdapter, "auth"> {
   auth: {
     me(): Promise<CurrentUser | null>;
-    /** Omit tenantKey for the pre-existing unscoped behavior (Field Access's
+    /** Omit tenantKey for the unscoped behavior (Field Access's
      * role picker, which is always about Strapi's own roles regardless of
      * workspace) — pass it to get the roles of a specific workspace's own
      * engine instead (the new-user modal's role dropdown). */
@@ -168,10 +167,10 @@ export interface CmsAdapter {
     get<T = any>(uid: string, id: string, opts?: { locale?: string }): Promise<T | null>;
     /** `opts.locale` on a `localized:true` content type: creates that locale
      * directly (Strapi reads `locale` off the request body itself, same as
-     * `update` — confirmed by reading @strapi/content-manager's
-     * `createDocument`/`updateDocument` controllers directly). On a
-     * documentId that already exists in another locale this is how you add
-     * the missing one; there is no separate "create locale" endpoint. */
+     * `update` — see @strapi/content-manager's `createDocument`/
+     * `updateDocument` controllers). On a documentId that already exists in
+     * another locale this is how you add the missing one; there is no
+     * separate "create locale" endpoint. */
     create<T = any>(uid: string, data: Record<string, any>, opts?: { locale?: string }): Promise<T>;
     update<T = any>(uid: string, id: string, data: Record<string, any>, opts?: { locale?: string }): Promise<T>;
     remove(uid: string, id: string, opts?: { locale?: string }): Promise<void>;
@@ -188,9 +187,9 @@ export interface CmsAdapter {
      * resolves it once (resolveEffectiveTenant) and passes it to whichever
      * adapter is active uniformly. */
     upload(file: File, tenantKey?: string): Promise<MediaAsset>;
-    /** Real centralized media library (gap — search/tag/reuse/crop/
-     * caption): list this tenant's own previously-uploaded assets, newest
-     * first, optionally filtered by a search term against name/caption/
+    /** The centralized media library (search/tag/reuse/crop/caption):
+     * list this tenant's own previously-uploaded assets, newest first,
+     * optionally filtered by a search term against name/caption/
      * alt-text/tags. */
     list(opts?: { search?: string; page?: number; pageSize?: number; tenantKey?: string }): Promise<MediaAssetList>;
     /** Partial update — an omitted field is left untouched, an explicit

@@ -1,8 +1,8 @@
 // Strapi implementation of CmsAdapter — server-only, talks to Strapi's admin
 // content-manager API DIRECTLY (not through the browser-facing /api/strapi
-// pass-through) using the session's bearer token. As of Phase 1 this module
-// is called only from lib/cms/governance.ts, never from a browser component;
-// see docs/TECHNICAL.md and the Engine Adapter Blueprint for why.
+// pass-through) using the session's bearer token. This module is called
+// only from lib/cms/governance.ts, never from a browser component; see
+// docs/TECHNICAL.md and the Engine Adapter Blueprint for why.
 import "server-only";
 import type {
   CmsAdapter, EntryQuery, EntryList, ContentTypeInfo, MediaAsset, MediaAssetList, CurrentUser, AdminUser, NewUserInput,
@@ -26,10 +26,9 @@ async function authHeaders(extra?: Record<string, string>): Promise<Record<strin
   // which lets strapi-cms's hook scope and field-police the write as them
   // (strapi-cms/src/index.ts's actingIdentity).
   // Every call this adapter makes hits Strapi's admin content-manager
-  // surface, which admin-mfa.ts now gates behind MFA by default (a
-  // 2026-09-12 audit fix) — this exempts this trusted backend the same way
-  // lib/strapi.ts's own internalHeader() does for /admin/login. See that
-  // file's comment for why this doesn't reopen the original gap.
+  // surface, which admin-mfa.ts gates behind MFA by default — this exempts
+  // this trusted backend the same way lib/strapi.ts's own internalHeader()
+  // does for /admin/login. See that file's comment for why this is safe.
   const internalHeaders: Record<string, string> = STRAPI_INTERNAL_SECRET ? { "X-Internal-Secret": STRAPI_INTERNAL_SECRET } : {};
   return { ...engineAuthHeaders("strapi", auth), "X-WebX-Governed": "1", ...internalHeaders, ...(extra || {}) };
 }
@@ -48,15 +47,13 @@ function toMediaAsset(f: any): MediaAsset {
 }
 
 /** Exported so tests/agent-tools.test.ts can verify the "gte" filter op
- * (added for governance.ts's enforceAgentRunLimit) interpolates into
- * Strapi's own `filters[field][$gte]=value` shape correctly — this function
- * itself needed no change for that op, only FilterOp's own type widening
- * (lib/cms/types.ts), which is the thing worth directly verifying. */
+ * (used by governance.ts's enforceAgentRunLimit) interpolates into
+ * Strapi's own `filters[field][$gte]=value` shape correctly. */
 // What a query may name. The field, the operator, the sort and the status come from the request (lib/cms/route-helpers.ts
-// parseQuery takes ?filter= as JSON), and were pasted into the query string as they came: an operator such as
-// "eq]=x&filters[tenant][key][$eq]=other&filters[x][$eq" added a second workspace condition, the duplicate-filter shape that
-// returned two workspaces' rows (governance.ts, withTenantFilter), and bookkeeping reads run on the scheduler's credential.
-// Found in the C4 step 6 review (2026-12-01). Anything outside these shapes is a 400, before Strapi is asked.
+// parseQuery takes ?filter= as JSON), so they are checked before they go into the query string: an operator such as
+// "eq]=x&filters[tenant][key][$eq]=other&filters[x][$eq" would add a second workspace condition, the duplicate-filter shape that
+// returns two workspaces' rows (governance.ts, withTenantFilter), and bookkeeping reads run on the scheduler's credential.
+// Anything outside these shapes is a 400, before Strapi is asked.
 const FILTER_OPS = new Set(["eq", "ne", "contains", "gte", "lte"]);
 const NAME = /^[A-Za-z0-9_]{1,64}$/;
 const SORT = /^[A-Za-z0-9_.]{1,64}(:(asc|desc|ASC|DESC))?(,[A-Za-z0-9_.]{1,64}(:(asc|desc|ASC|DESC))?){0,4}$/;
@@ -91,7 +88,7 @@ export function buildQuery(q?: EntryQuery): string {
 }
 
 // The content type and the entry go into the engine's address as they are, so each must be one plain segment (lib/cms/engineRef.ts):
-// an id of "../api::tenant.tenant/<id>" used to fold into the workspace registry's address, on a credential that sees every workspace.
+// an id of "../api::tenant.tenant/<id>" would fold into the workspace registry's address, on a credential that sees every workspace.
 function entryUrl(uid: string, id?: string | number, opts?: { locale?: string }, suffix?: string): string {
   let url = BASE + "/content-manager/collection-types/" + contentTypeUid(uid);
   if (id !== undefined) url += "/" + engineId(id);
@@ -106,16 +103,14 @@ async function json(r: Response): Promise<any> {
 
 /** Strapi's content-manager error body is usually genuinely informative
  * (e.g. "jobId must be defined" for a missing required field, or the exact
- * enum values a field accepts) — found live via the WebX Agent: every
- * "<action> failed" throw here used to discard that body entirely, so a
- * validation 400 gave the caller (a human's catch block, or the agent's own
- * executeTool -> CmsError.message -> model feedback loop) zero signal to
- * fix the actual problem. The agent kept moving on to a different content
- * type instead of retrying with corrected fields — same "silent generic
- * failure" shape as the content-type-uid bug fixed earlier in tools.ts,
- * just one layer deeper. `errors[].message`/`details.errors[]` covers
- * Strapi 5's own validation-error shape; `.message`/`.name` covers its
- * plainer error shapes (auth, not-found, etc.). */
+ * enum values a field accepts), so a failure's message carries it: a bare
+ * "<action> failed" would give the caller (a human's catch block, or the
+ * agent's own executeTool -> CmsError.message -> model feedback loop) zero
+ * signal to fix the actual problem, and the agent would keep moving on to a
+ * different content type instead of retrying with corrected fields.
+ * `errors[].message`/`details.errors[]` covers Strapi 5's own
+ * validation-error shape; `.message`/`.name` covers its plainer error
+ * shapes (auth, not-found, etc.). */
 async function errorMessage(r: Response, fallback: string): Promise<string> {
   const j = await json(r);
   const e = j?.error;
@@ -167,14 +162,14 @@ export const strapiAdapter: CmsAdapter = {
       return (j?.data ?? j) as T;
     },
     async create<T = any>(uid: string, data: Record<string, any>, opts?: { locale?: string }): Promise<T> {
-      // Strapi reads `locale` off the request BODY for create too (confirmed
-      // by reading @strapi/content-manager's createDocument controller
-      // directly), same merge `update()` below already does. This always
-      // makes a brand-new documentId, born in this locale — to add a locale
-      // to an EXISTING documentId, call update(uid, documentId, data,
-      // {locale}) instead (Strapi's own updateDocument controller treats "no
-      // existing version in that locale, but the document exists" as "create
-      // this locale" — there is no separate "create locale" endpoint).
+      // Strapi reads `locale` off the request BODY for create too (see
+      // @strapi/content-manager's createDocument controller), same merge
+      // `update()` below does. This always makes a brand-new documentId,
+      // born in this locale — to add a locale to an EXISTING documentId,
+      // call update(uid, documentId, data, {locale}) instead (Strapi's own
+      // updateDocument controller treats "no existing version in that
+      // locale, but the document exists" as "create this locale" — there
+      // is no separate "create locale" endpoint).
       const body = opts?.locale ? { ...data, locale: opts.locale } : data;
       const r = await fetch(entryUrl(uid), {
         method: "POST",
@@ -220,13 +215,12 @@ export const strapiAdapter: CmsAdapter = {
   },
 
   media: {
-    // Media library gap (search/tag/reuse/crop/caption): uploads now
-    // ALSO get claimed for the caller's tenant immediately afterward, via
-    // strapi-cms's own custom src/api/media-meta (plugin::upload.file has
-    // no tenant scoping of its own — see that file's top comment for why).
-    // A failed claim doesn't fail the upload itself (the file still exists
-    // and is usable), it just won't show up in anyone's media library until
-    // claimed later from there.
+    // An upload is claimed for the caller's workspace straight after it is made, through strapi-cms's own src/api/media-meta (a file has
+    // no workspace of its own until then: plugin::upload.file has no tenant scoping of its own, see that file's top comment), because an
+    // entry links only the files its workspace holds, or ones its writer uploaded as themselves. For a call made for a person signed in
+    // through webx-control (their upload is the shared account's, not theirs) a claim the engine does not accept fails the upload, so that
+    // they are told at once and not when they save the entry that links the file. An operator's own session links what it chooses, and
+    // keeps an upload it could not claim (it is on no roster, which is how the engine places a claim).
     async upload(file: File): Promise<MediaAsset> {
       const fd = new FormData();
       fd.append("files", file);
@@ -236,9 +230,13 @@ export const strapiAdapter: CmsAdapter = {
       const f = Array.isArray(j) ? j[0] : j;
       if (!f?.id) throw new Error("upload response missing id");
       if (f.documentId) {
+        const forPerson = Boolean((await engineAuth())?.acting);
         try {
-          await fetch(BASE + "/api/media-meta/" + engineId(f.documentId), { method: "PUT", headers: await authHeaders({ "Content-Type": "application/json" }), body: "{}", cache: "no-store" });
-        } catch { /* see comment above */ }
+          const claim = await fetch(BASE + "/api/media-meta/" + engineId(f.documentId), { method: "PUT", headers: await authHeaders({ "Content-Type": "application/json" }), body: "{}", cache: "no-store" });
+          if (!claim.ok) throw new CmsError("the upload could not be claimed for the workspace", claim.status);
+        } catch (e) {
+          if (forPerson) throw e;
+        }
       }
       return toMediaAsset(f);
     },
@@ -319,8 +317,7 @@ export const strapiAdapter: CmsAdapter = {
     // the account is instead activated in a second call, same admin
     // session, right after — PUT /admin/users/:id accepts password+isActive
     // directly (no currentPassword required; that's only enforced on the
-    // self-service profile-update schema). Verified against the live
-    // instance during Phase 10's user-management research, not assumed.
+    // self-service profile-update schema).
     async create(input: NewUserInput): Promise<{ user: AdminUser; tempPassword: string }> {
       const createRes = await fetch(BASE + "/admin/users", {
         method: "POST", headers: await authHeaders({ "Content-Type": "application/json" }),

@@ -1,7 +1,7 @@
 // Billing checkout — creates a real Stripe Checkout Session for the Pro
 // plan. Enterprise has no self-serve checkout (sales-assisted only, per
 // product decision) — this route only ever accepts "pro". Degrades to 503
-// when Stripe isn't configured, same as before this was implemented.
+// when Stripe isn't configured.
 //
 // Deliberately writes NOTHING to the tenant here — checkout only redirects
 // the caller to Stripe; the actual plan/subscription state is set by

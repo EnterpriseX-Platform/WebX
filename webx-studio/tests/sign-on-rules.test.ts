@@ -57,7 +57,7 @@ describe("the rules: both off until somebody chooses", () => {
     assert.equal(autoCreateShown({ autoCreate: true }), true);
   });
 
-  it("makes someone new an Editor as before, the lowest role when chosen on, and refuses them when chosen off", () => {
+  it("makes someone new an Editor while nothing is chosen, the lowest role when chosen on, and refuses them when chosen off", () => {
     const stranger = { onRoster: false, hasAccount: false };
     assert.deepEqual(planSsoSignIn(SSO, stranger), { ok: true, createAccount: true, role: "editor", joinRoster: true });
     assert.deepEqual(planSsoSignIn({ ...SSO, autoCreate: true }, stranger), { ok: true, createAccount: true, role: "lowest", joinRoster: true });
@@ -372,9 +372,9 @@ let releases: any[] = [];
 let published: string[] = [];
 let customRoles: any[] = [];
 /** What the engine answers when Studio asks where it places a person (strapi-cms's /api/internal/custom-role-permissions): "whole" is
- * an engine that maps people from every workspace it holds; "first500" the one built before 18 Dec 2026, which read the first 500 and no
- * more, so it places nobody on a roster after them; the rest are an engine that is down, one that places everyone in another workspace,
- * and one that turns the shared secret away. `placementAsked` is who it was asked about. */
+ * an engine that maps people from every workspace it holds; "first500" one that reads the first 500 and no more, so it places nobody on
+ * a roster after them; the rest are an engine that is down, one that places everyone in another workspace, and one that turns the
+ * shared secret away. `placementAsked` is who it was asked about. */
 let engineMap: "whole" | "first500" | "down" | "elsewhere" | "no_secret" = "whole";
 let placementAsked: string[] = [];
 /** the engine refuses to activate the accounts it makes (as it does a password its rules do not take), after it has made them */
@@ -613,7 +613,6 @@ const PROXY_ROUTES = [
   ["GET", "content-manager/collection-types/api::icon.icon", "", undefined],
   ["GET", "api/analytics/summary", "?tenant=globex", undefined],
   ["GET", "api/analytics/report", "?tenant=globex&month=2026-11", undefined],
-  ["POST", "upload", "", undefined],
 ] as const;
 const rolesOf = (jar: Jar, tenant: string) => call(jar, "GET", `/api/cms/roles?tenant=${tenant}`, lib.roles.GET);
 const saveRole = (jar: Jar, tenant: string, body: unknown) => call(jar, "POST", `/api/cms/roles?tenant=${tenant}`, lib.roles.POST, body);
@@ -667,7 +666,7 @@ function reset() {
   audit = [];
   nextId = 500;
   tenants = [
-    // single sign-on is on and nobody ever touched the rules: what every workspace with single sign-on is today
+    // single sign-on is on and nobody ever touched the rules: what every workspace with single sign-on is until its rules are chosen
     { id: 1, documentId: "t-acme", key: "acme", name: "ACME", engine: "strapi", plan: "pro", adminEmails: ["lea@acme.test", "ann@acme.test", "cat@acme.test", "ava@acme.test"],
       customRoleAssignments: { "cat@acme.test": "reviewer" }, sso: { ...SSO } },
     // no single sign-on at all
@@ -757,7 +756,7 @@ describe("the sign-on rules where they are enforced", () => {
     });
   });
 
-  describe("a workspace that never touched the switches behaves as it did", () => {
+  describe("a workspace that never touched the switches: no rule is applied", () => {
     it("lets its members sign in with a password, and asks Strapi for the sign-in", async () => {
       const r = await passwordSignIn("ann@acme.test", "ann-password");
       assert.equal(r.status, 200, JSON.stringify(r.json));
@@ -771,7 +770,7 @@ describe("the sign-on rules where they are enforced", () => {
       assert.equal((await passwordSignIn("ops@webx.test", "ops-password")).status, 200);
     });
 
-    it("makes someone its provider vouches for an Editor and puts them on the roster, as the old single sign-on always did", async () => {
+    it("makes someone its provider vouches for an Editor and puts them on the roster", async () => {
       const made = await lib.gov.ssoLogin("acme", "New.Person@acme.test");
       assert.ok(made.token);
       const account = accountOf("new.person@acme.test");
@@ -781,14 +780,14 @@ describe("the sign-on rules where they are enforced", () => {
       assert.equal(actionsOf("sso_jit_provision").length, 1);
     });
 
-    it("signs a member in by single sign-on as before, with no account made and nothing added", async () => {
+    it("signs a member in by single sign-on, with no account made and nothing added", async () => {
       const before = accounts.length;
       assert.ok((await lib.gov.ssoLogin("acme", "lea@acme.test")).token);
       assert.equal(accounts.length, before);
       assert.deepEqual(tenantRow("acme").adminEmails, ["lea@acme.test", "ann@acme.test", "cat@acme.test", "ava@acme.test"]);
     });
 
-    it("keeps provider changes as they were, and the rules out of them", async () => {
+    it("saves provider changes, and keeps the rules out of them", async () => {
       const lea = sessionOf("lea@acme.test");
       const r = await setProvider(lea, "acme", { enabled: true, issuerUrl: SSO.issuerUrl, clientId: "webx-two" });
       assert.equal(r.status, 200, JSON.stringify(r.json));
@@ -876,7 +875,7 @@ describe("the sign-on rules where they are enforced", () => {
       assert.equal(await lib.gov.passwordSignInRequiresSso("bob@initech.test"), null);
     });
 
-    it("signs people in by password on an install with no workspace yet, as it always did", async () => {
+    it("signs people in by password on an install with no workspace yet", async () => {
       tenants = [];
       lib.gov.invalidateTenantCache();
       const r = await passwordSignIn("ops@webx.test", "ops-password");
@@ -934,7 +933,7 @@ describe("the sign-on rules where they are enforced", () => {
       assert.equal(meCalls, 1, "one workspace requires it: the session is looked at");
     });
 
-    it("renews as before when it cannot be decided: a blip signs nobody out", async () => {
+    it("renews when it cannot be decided: a blip signs nobody out", async () => {
       const jar = sessionWithRefresh("pam@hooli.test");
       tenants = [];
       lib.gov.invalidateTenantCache();
@@ -960,7 +959,7 @@ describe("the sign-on rules where they are enforced", () => {
       }
     });
 
-    it("renews as before when the engine does not answer who the session is: it waits four seconds, not for ever", async () => {
+    it("renews when the engine does not answer who the session is: it waits four seconds, not for ever", async () => {
       meHangs = true;
       const started = Date.now();
       const jar = sessionWithRefresh("pam@hooli.test");
@@ -996,7 +995,7 @@ describe("the sign-on rules where they are enforced", () => {
 
     it("takes back the second step of a password sign-in begun before it was turned on", async () => {
       const jar = new Jar();
-      // the password step's cookie as the password step makes it (lib/mfaPending.ts: sealed since 15 Dec 2026)
+      // the password step's cookie as the password step makes it (lib/mfaPending.ts: sealed)
       jar.kept.set(lib.config.MFA_PENDING_COOKIE, { value: lib.pending.sealMfaPending({ token: "tok-pam@hooli.test", refresh: null, email: "pam@hooli.test" }), path: "/" });
       const r = await call(jar, "POST", "/api/auth/mfa/verify-login", lib.verify.POST, { code: "123456" });
       assert.equal(r.status, 403);
@@ -1793,8 +1792,8 @@ describe("the sign-on rules where they are enforced", () => {
       it(`${name}: does not take over the password account of a person the workspace lists, and does not answer them as it answers a stranger`, async () => {
         useRules("acme", rules);
         const before = snapshot();
-        // ann is listed, has a password account and no single sign-on record: the engine refuses a second account for her address, as it
-        // always did; she is not told "there is no account for you here", which is what a stranger who holds an address is told
+        // ann is listed, has a password account and no single sign-on record: the engine refuses a second account for her address; she is
+        // not told "there is no account for you here", which is what a stranger who holds an address is told
         await assert.rejects(lib.gov.ssoLogin("acme", "ann@acme.test"), (e: any) => e.status === 400 && e.message !== "unknown_user");
         assert.equal(snapshot(), before, "nothing was made, changed or listed");
         assert.ok(!logins.includes("ann@acme.test"), "and no session left");
@@ -1836,7 +1835,7 @@ describe("the sign-on rules where they are enforced", () => {
     }
 
     for (const [name, rules] of MODES.slice(0, 2)) {
-      it(`${name}: someone the engine has never heard of is made an account and put on the roster, as before`, async () => {
+      it(`${name}: someone the engine has never heard of is made an account and put on the roster`, async () => {
         useRules("acme", rules);
         assert.equal((await lib.gov.ssoLogin("acme", "new@acme.test")).token, "tok-new@acme.test");
         assert.ok(tenantRow("acme").adminEmails.includes("new@acme.test"));
@@ -1950,7 +1949,7 @@ describe("the sign-on rules where they are enforced", () => {
       assert.match(String(r.json?.error), /already a member of another workspace: an operator adds them/);
       assert.equal(snapshot2(), before);
       assert.ok(!tenantRow("acme").adminEmails.includes(LISTED));
-      // an address nobody lists is added as before
+      // an address nobody lists is added
       const ok = await addMember(lea, "acme", { email: "zed@acme.test", firstname: "Zed", lastname: "Acme", roleId: 3 });
       assert.equal(ok.status, 200, JSON.stringify(ok.json));
       assert.ok(tenantRow("acme").adminEmails.includes("zed@acme.test"));
@@ -2091,7 +2090,7 @@ describe("the sign-on rules where they are enforced", () => {
 
     it("does not let in an address because a roster holds it with a no-break space after it: that is another address", async () => {
       // the engine takes "kim@elsewhere.test" plus a no-break space for a new person's address, and JavaScript's trim() strips it
-      tenantRow("acme").adminEmails.push("kim@elsewhere.test\u00A0"); // however it got there: the engine's own console, an old Add
+      tenantRow("acme").adminEmails.push("kim@elsewhere.test\u00A0"); // however it got there: the engine's own console, for one
       lib.gov.invalidateTenantCache();
       const before = snapshot2();
       await assert.rejects(lib.gov.ssoLogin("acme", "kim@elsewhere.test"), (e: any) => e.status === 403 && e.message === "unknown_user");
@@ -2561,8 +2560,8 @@ describe("the sign-on rules where they are enforced", () => {
 
     it("leaves in the shared copy what a read that began later put there, for the read every request makes too (not only a question's own)", async () => {
       // a request's read of the list began first and is held back with the roster as it was; the address is listed since, a newer read goes by
-      // and lands; then the older read lands. Every request reads the list this way (resolveEffectiveTenant), and the older one used to take the
-      // shared copy back to the roster before the change, for as long as the copy lived
+      // and lands; then the older read lands. Every request reads the list this way (resolveEffectiveTenant), and the older one must not take
+      // the shared copy back to the roster before the change, for as long as the copy lives
       await lib.gov.resolveEffectiveTenant("lea@acme.test"); // warm
       lib.gov.invalidateTenantCache();
       const base = tenantListReads;
@@ -2637,9 +2636,9 @@ describe("the sign-on rules where they are enforced", () => {
     });
   });
 
-  // The engine mapped a person to a workspace from the first 500 workspaces it held and applied no workspace at all to an account it could
-  // not place (third independent read, 18 Dec 2026, finding 1). Studio reads every workspace, so for a person on a roster after the 500th it
-  // would have sent the engine their own session and had nothing narrow it there. Until the engine reads to the end, Studio asks it.
+  // Studio reads every workspace, so a person on a roster after the 500th is placed by Studio, and the engine is asked where it places them
+  // before their own session is sent: an engine that cannot place them (one that reads fewer workspaces) leaves the person in no workspace,
+  // and they are told so.
   describe("a person on the roster of a workspace past the first 500 (the engine's own map)", () => {
     const EDITOR = { id: 2, name: "Editor" };
     /** 520 workspaces nobody is on, then LATE, which lists zoe */
@@ -2700,8 +2699,7 @@ describe("the sign-on rules where they are enforced", () => {
 
   // A provider vouches for an address on behalf of one workspace; the account behind it is the person's in every workspace that lists them,
   // and Studio places them in the last roster that does. The session the provider's callback leaves carries its workspace, sealed with the
-  // token (lib/providerSession.ts), and is held to it: refused once the person is placed elsewhere, and not renewed (third independent read,
-  // 18 Dec 2026, finding 2).
+  // token (lib/providerSession.ts), and is held to it: refused once the person is placed elsewhere, and not renewed.
   describe("a session a workspace's provider opened acts in that workspace only", () => {
     const DUAL = "dual@dual.test";
     /** an account acme's provider made (its machine password), which acme lists and hooli, the newer, lists too: hooli is where they land */
@@ -2785,7 +2783,7 @@ describe("the sign-on rules where they are enforced", () => {
       assert.equal(stillSignedIn(jar), false);
     });
 
-    it("ends where the person is on no roster any more: the account is gone, or it stays and belongs to no workspace, as before", async () => {
+    it("ends where the person is on no roster any more: the account is gone, or it stays and belongs to no workspace", async () => {
       const solo = "solo@hooli.test";
       accounts.push({ id: 92, email: solo, password: "machine-solo", isActive: true, roles: [ROLES[1]] });
       tenantRow("hooli").adminEmails.push(solo);
@@ -2796,7 +2794,7 @@ describe("the sign-on rules where they are enforced", () => {
       assert.equal((await removeMember(sessionOf("gil@hooli.test"), "hooli", solo)).status, 200);
       assert.equal(accountOf(solo), undefined, "the account went with the person");
       assert.equal((await accessOf(removed, "hooli")).status, 401);
-      // the address taken off by hand (the engine's own admin): the account stays, and is refused as an account on no roster always was
+      // the address taken off by hand (the engine's own admin): the account stays, and is refused as an account on no roster is
       accounts.push({ id: 93, email: solo, password: "machine-solo", isActive: true, roles: [ROLES[1]] });
       tenantRow("hooli").adminEmails.push(solo);
       lib.gov.invalidateTenantCache();
@@ -2890,7 +2888,7 @@ describe("the sign-on rules where they are enforced", () => {
 
   // The engine proxy (app/api/strapi) forwards a few routes with the person's own engine token. The engine narrows that token to the one
   // workspace it places the person in, so who the person is, and where they are placed, is decided before anything is sent, as every
-  // governed route decides it (independent read of the fourth round, 18 Dec 2026, N1 and P1).
+  // governed route decides it.
   describe("the engine proxy is held to who the person is and where they are placed", () => {
     const sentTo = () => proxied.map((c) => c.method + " " + c.path + c.search);
     const tenantOf = (call: { search: string }) => new URLSearchParams(call.search).get("tenant");
@@ -2906,7 +2904,7 @@ describe("the sign-on rules where they are enforced", () => {
         assert.equal(tenantOf(c), "acme", `${c.path}: their own workspace, not the one the request named`);
         assert.equal(c.auth, "Bearer tok-lea@acme.test", "with their own token");
       }
-      assert.equal(new URLSearchParams(proxied[0].search).get("other"), "1", "and the rest of the query as it was");
+      assert.equal(proxied[0].search, "?tenant=acme", "and what the summary takes of the rest, which is nothing: the query is built, not passed on");
       // what the engine narrows by the account alone is sent as it comes
       proxied = [];
       assert.equal((await viaProxy(lea, "GET", "content-manager/collection-types/api::block-type.block-type", "?pageSize=100")).status, 200);
@@ -2919,7 +2917,40 @@ describe("the sign-on rules where they are enforced", () => {
       assert.equal((await viaProxy(nan, "GET", "api/analytics/summary", "")).status, 200);
       assert.equal((await viaProxy(nan, "GET", "api/analytics/report", "?month=2026-11")).status, 200);
       assert.deepEqual(proxied.map(tenantOf), ["globex", "globex"], "globex's, though nothing named it");
-      assert.equal(new URLSearchParams(proxied[1].search).get("month"), "2026-11", "and the rest of the query as it was");
+      assert.equal(proxied[1].search, "?tenant=globex&month=2026-11", "and the month the report takes");
+    });
+
+    it("builds the query the same for however it writes another workspace, and refuses one of more parameters than a screen sends", async () => {
+      const lea = sessionOf("lea@acme.test");
+      const padding = Array.from({ length: 998 }, (_, i) => `p${i}=`).join("&");
+      // a list, an object, a second ?tenant= and the key in capitals: none of them is passed on, and the workspace is the person's
+      for (const query of ["?tenant[]=globex", "?tenant[0]=globex&tenant[1]=hooli", "?tenant[k]=globex", "?tenant=globex&tenant=hooli", "?Tenant=globex&TENANT=hooli"]) {
+        proxied = [];
+        assert.equal((await viaProxy(lea, "GET", "api/analytics/summary", query)).status, 200, query);
+        assert.deepEqual(sentTo(), ["GET /api/analytics/summary?tenant=acme"], query);
+      }
+      // a query of more than 50 parameters is refused before anything is asked or sent
+      proxied = [];
+      const asked = meCalls;
+      for (const route of ["api/analytics/summary", "api/analytics/report", "api/console/context", "api/search", "api/ai/answer"]) {
+        const answer = await viaProxy(lea, "GET", route, "?" + padding);
+        assert.equal(answer.status, 400, route);
+      }
+      assert.equal(proxied.length, 0);
+      assert.equal(meCalls, asked, "the engine was not asked who they are either");
+    });
+
+    it("has no upload route: nobody's file goes through the proxy, an operator's and a placed person's alike", async () => {
+      for (const who of ["ops@webx.test", "lea@acme.test", "kim@elsewhere.test"]) {
+        for (const method of ["POST", "PUT"] as const) {
+          for (const query of ["", "?id=7"]) {
+            const answer = await viaProxy(sessionOf(who), method, "upload", query, "x");
+            assert.equal(answer.status, 403, `${who} ${method} upload${query}`);
+            assert.match(answer.json.error, /Not allowed through this proxy/);
+          }
+        }
+      }
+      assert.equal(proxied.length, 0, "nothing was sent to the engine's upload plugin");
     });
 
     it("names the workspace the person lands in when two list them: the newest, as the engine places them", async () => {
@@ -2980,7 +3011,8 @@ describe("the sign-on rules where they are enforced", () => {
     });
 
     it("is not given a person's session the engine cannot place where Studio does: refused, as the governed routes refuse it", async () => {
-      // 520 workspaces nobody is on, then LATE, which lists zoe: past the first 500, which the engine before 18 Dec 2026 read and no more
+      // 520 workspaces nobody is on, then LATE, which lists zoe: past the first 500, so an engine that reads only the first 500 cannot
+      // place them
       for (let i = 0; i < 520; i++) tenants.push({ id: 1000 + i, documentId: "t-fill" + i, key: "fill" + i, name: "F" + i, engine: "strapi", plan: "free", adminEmails: [] });
       tenants.push({ id: 3000, documentId: "t-late", key: "late", name: "LATE", engine: "strapi", plan: "free", adminEmails: ["zoe@late.test"] });
       accounts.push({ id: 90, email: "zoe@late.test", password: "zoe-password", isActive: true, roles: [ROLES[1]] });
@@ -3130,13 +3162,13 @@ describe("the sign-on rules where they are enforced", () => {
       assert.ok(!accountOf("zed@hooli.test"));
     });
 
-    it("adds people as before while nothing is required, while the requirement is saved but not in force, and once it is turned off", async () => {
+    it("adds people while nothing is required, while the requirement is saved but not in force, and once it is turned off", async () => {
       const lea = sessionOf("lea@acme.test");
       const plain = await addMember(lea, "acme", { email: "zed@acme.test", firstname: "Zed", lastname: "Acme", roleId: 2 });
       assert.equal(plain.status, 200, JSON.stringify(plain.json));
       assert.ok(accountOf("zed@acme.test"));
       assert.ok(tenantRow("acme").adminEmails.includes("zed@acme.test"));
-      // the provider switched off by hand, in the record: the requirement sleeps, and people are added as they always were
+      // the provider switched off by hand, in the record: the requirement sleeps, and people are added
       tenantRow("hooli").sso = { ...SSO, enabled: false, requireSso: true };
       lib.gov.invalidateTenantCache();
       const sleeping = await addMember(sessionOf("pam@hooli.test"), "hooli", { email: "yan@hooli.test", firstname: "Yan", lastname: "Hooli", roleId: 2 });
@@ -3320,7 +3352,7 @@ describe("the sign-on rules where they are enforced", () => {
       assert.deepEqual(tenantRow("hooli").adminEmails, ["gil@hooli.test", "pam@hooli.test"]);
     });
 
-    it("removes anyone as before while nothing is required", async () => {
+    it("removes anyone while nothing is required", async () => {
       const lea = sessionOf("lea@acme.test");
       assert.equal((await removeMember(lea, "acme", "ann@acme.test")).status, 200);
       assert.equal((await removeMember(lea, "acme", "lea@acme.test")).status, 200, "nothing here stops a workspace's last person but what always did");

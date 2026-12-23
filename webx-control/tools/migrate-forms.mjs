@@ -17,10 +17,11 @@
 //   --move      after a row is safely in the control plane, delete it from Strapi (and, with it, its file reference).
 //               Without this, Strapi's rows stay and a list that reads both places shows a migrated row twice until they are deleted.
 //
-// A copy whose original Strapi keeps is marked as one (`engineCopy: "strapi"`, records.rs), and so is a row an earlier run copied
-// without the mark: Strapi's analytics and its Excel export count Strapi's own table and leave the marked rows out of webx-control's
-// numbers, so a submission is counted once before WEBX_CONTROL_OWNS=1, after it (Strapi's table then a frozen copy) and after a
-// rollback. With --move the mark is taken off just before the row is deleted from Strapi (if the delete then fails, run it again).
+// A copy whose original Strapi keeps is marked as one (`engineCopy: "strapi"`, records.rs), and a copy already here without the mark
+// gets it when the tool meets it again: Strapi's analytics and its Excel export count Strapi's own table and leave the marked rows out
+// of webx-control's numbers, so a submission is counted once before WEBX_CONTROL_OWNS=1, after it (Strapi's table then a frozen copy)
+// and after a rollback. With --move the mark is taken off just before the row is deleted from Strapi (if the delete then fails, run
+// it again).
 //
 // Exit code: 0 done, 1 something failed (what is said on stderr), 2 a setting is missing or the flags do not fit.
 
@@ -97,7 +98,7 @@ async function main() {
       const there = await control(`/records/${collection}/${encodeURIComponent(id)}`);
       if (there.ok) {
         skipped++;
-        // copied by a run from before the mark: Strapi still has it, so it is a copy
+        // a copy without the mark: Strapi still has the original, so it is marked
         const held = (await there.json().catch(() => null))?.data;
         if (!dry && !move && held && held.engineCopy !== "strapi") { await mark(id, true); marked++; }
       } else if (!dry) {

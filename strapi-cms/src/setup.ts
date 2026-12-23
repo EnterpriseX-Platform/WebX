@@ -7,6 +7,7 @@
    ===================================================================== */
 import { PUBLIC_DEFAULT_SCHEDULER_PASSWORD, schedulerSeedPassword } from "./utils/scheduler-credentials";
 import { defaultTenant } from "./utils/default-tenant";
+import { PLATFORM_TYPES } from "./utils/platform-types";
 
 export async function ensureThaiLocale(strapi: any) {
   const locales = strapi.plugin("i18n").service("locales");
@@ -125,16 +126,15 @@ export async function grantLocalesToEditorRoles(strapi: any) {
   if (!locales.length) return;
 
   // content type ที่เปิด i18n (ต้องมี dimension locale ใน permission)
-  // api::page.page / api::landing.landing joined 2026-09-14 when Visual
-  // Builder pages became i18n-enabled — WITHOUT this, the exact same bug
-  // ensureEditorPublishPermissions' own comment documents (an i18n subject's
-  // permission with no `locales` key is an EMPTY allow-list, not
-  // "unrestricted") would lock every tenant editor out of Page/Landing
-  // ENTIRELY, not just the new English locale: ensurePageBuilderEditorPermissions
-  // already created their create/read/update/delete/publish rows with
-  // `properties: {}` back when these types weren't localized, and this is
-  // the only function that goes back and merges `locales` onto an EXISTING
-  // permission row rather than skipping it as already-present.
+  // api::page.page / api::landing.landing (Visual Builder pages) are
+  // localized, so they are listed here: an i18n subject's permission with no
+  // `locales` key is an EMPTY allow-list, not "unrestricted" (see
+  // ensureEditorPublishPermissions' own comment), which would lock every
+  // tenant editor out of Page/Landing ENTIRELY, not just a new locale. A
+  // create/read/update/delete/publish row that exists with `properties: {}`
+  // is repaired by this function alone: it goes back and merges `locales`
+  // onto an EXISTING permission row, where the other ensure*Permissions
+  // functions skip a row as already-present.
   const I18N_SUBJECTS = new Set([
     "api::home-page.home-page", "api::article.article", "api::service.service", "api::faq.faq",
     "api::job.job", "api::banner.banner", "api::video.video", "api::award.award",
@@ -159,14 +159,13 @@ export async function grantLocalesToEditorRoles(strapi: any) {
   }
 }
 
-/** ปิดช่องโหว่: content type ที่เปิด i18n (I18N_SUBJECTS ด้านบน) ไม่เคยได้รับสิทธิ์
- * publish (Editor) / delete (Editor, Author) มาตั้งแต่แรก — ต่างจาก content type
- * อื่นที่มีสิทธิ์เต็มทุกตัว (พบตอนทดสอบ publish ของ Phase 6 ที่ editor ของ workspace แก้ไข/สร้าง
- * ได้ปกติแต่ publish ไม่ได้เลย, 403 จาก Strapi เอง ไม่ใช่จาก governance.ts). Needs
+/** เติมสิทธิ์ publish (Editor) / delete (Editor, Author) ที่ขาดอยู่ของ content type ที่เปิด i18n
+ * (I18N_SUBJECTS) ซึ่งต่างจาก content type อื่นที่มีสิทธิ์เต็มทุกตัว: ถ้าไม่เติม editor ของ workspace
+ * จะแก้ไข/สร้างได้ปกติแต่ publish ไม่ได้เลย (403 จาก Strapi เอง ไม่ใช่จาก governance.ts). Needs
  * properties.locales populated same as create/read/update — an i18n-enabled
  * subject's permission with no locales key means an EMPTY allow-list (deny
- * all), not "unrestricted"; confirmed by testing: an empty-properties row
- * still 403'd until locales were added here too. */
+ * all), not "unrestricted": a row with empty properties is still refused
+ * (403) until locales are added here too. */
 export async function ensureEditorPublishPermissions(strapi: any) {
   let locales: string[] = [];
   try {
@@ -205,35 +204,33 @@ export async function ensureEditorPublishPermissions(strapi: any) {
   }
 }
 
-/** ปิดช่องโหว่อีกจุด: api::page.page และ api::landing.landing (หน้า Visual
- * Builder no-code) ไม่เคยได้รับสิทธิ์ Editor เลยสักตัว (create/read/update/
- * delete/publish) — ต่างจาก api::home-page.home-page ที่มีสิทธิ์เต็มมาตั้งแต่
- * seed แรก. คาดว่าเป็นเพราะสองตัวนี้ถูกเพิ่มเข้ามาทีหลัง หลัง Strapi sync
- * default permission ให้ role Editor ไปแล้วครั้งเดียวตอน bootstrap แรกสุด —
- * content type ใหม่ที่เพิ่มมาทีหลังไม่ได้ sync ย้อนหลังให้อัตโนมัติ. พบตอน
- * ทดสอบ editor ของ workspace สร้างหน้าใหม่ใน Visual Builder ไม่ได้เลย (403 ตั้งแต่ create). */
+/** ให้สิทธิ์ Editor (create/read/update/delete/publish) แก่ api::page.page และ
+ * api::landing.landing (หน้า Visual Builder no-code) — ต่างจาก
+ * api::home-page.home-page ที่มีสิทธิ์เต็มจาก seed แรก. น่าจะเป็นเพราะ Strapi sync
+ * default permission ให้ role Editor ครั้งเดียวตอน bootstrap แรกสุด —
+ * content type ที่เพิ่มมาทีหลังไม่ถูก sync ให้อัตโนมัติ. ถ้าไม่เติม editor ของ
+ * workspace จะสร้างหน้าใหม่ใน Visual Builder ไม่ได้เลย (403 ตั้งแต่ create). */
 export async function ensurePageBuilderEditorPermissions(strapi: any) {
-  // api::page-template.page-template joins this list for exactly the same
-  // reason the two above are here: it was added long after the one-time
-  // bootstrap sync, so an Editor would get a silent 403 the first time they
-  // opened the Builder's Templates tab or hit "Save as template". Authors
-  // are deliberately NOT granted — templates are a page-building action, and
-  // widening this function's role coverage would also silently hand authors
-  // page/landing rights they don't have today.
-  // api::icon.icon is here for the same reason, found by stress-testing the
-  // Builder as a seeded Editor: the Icon Manager's own content-manager fetch
-  // (webx-studio's loadIcons) returned 403 for every non-super-admin, so the
-  // icon picker silently showed nothing. api::icon.icon HAD been granted to
-  // the PUBLIC role (ensurePublicPermissions' find/findOne, for the public
-  // REST API) — but never to the admin Editor role, which is what the
-  // content-manager endpoint actually checks.
+  // Authors are deliberately NOT granted — building a page is an Editor's
+  // action, and widening this function's role coverage would also silently
+  // hand authors page/landing rights they don't have. The Builder's saved
+  // page templates are not granted to anyone: they are one of the platform's
+  // own record types (utils/platform-types.ts), which Studio reads and writes
+  // with the shared account, and removePlatformTypeAccessFromPersonRoles
+  // takes any grant of them off the Editor and Author roles.
+  // api::icon.icon is here for the same reason: the Icon Manager's own
+  // content-manager fetch (webx-studio's loadIcons) is refused (403) for
+  // every non-super-admin without it, so the icon picker would silently show
+  // nothing. api::icon.icon is granted to the PUBLIC role
+  // (ensurePublicPermissions' find/findOne, for the public REST API), but
+  // that is not the admin Editor role, which is what the content-manager
+  // endpoint actually checks.
   // Only the types this build has: Strapi deletes a missing type's permissions
-  // at every start, so granting them would write at each one (api::icon.icon
-  // was missing until its folder was added to the repository).
-  const SUBJECTS = ["api::page.page", "api::landing.landing", "api::page-template.page-template", "api::icon.icon"]
+  // at every start, so granting them would write at each one.
+  const SUBJECTS = ["api::page.page", "api::landing.landing", "api::icon.icon"]
     .filter((uid) => strapi.contentTypes[uid]);
   const ACTIONS = ["create", "read", "update", "delete", "publish"];
-  // page.page/landing.landing became i18n-enabled 2026-09-14 — an i18n
+  // page.page/landing.landing are i18n-enabled — an i18n
   // subject's permission with no `locales` key is an EMPTY allow-list (deny
   // all), same gotcha ensureEditorPublishPermissions' own comment documents.
   // This function runs AFTER grantLocalesToEditorRoles in the bootstrap
@@ -269,19 +266,13 @@ export async function ensurePageBuilderEditorPermissions(strapi: any) {
   if (created) strapi.log.info(`[seed] granted ${created} missing page-builder perms (page/landing) to role ${role.code}`);
 }
 
-/** Same recurring bug class as ensurePageBuilderEditorPermissions above —
- * api::breaking-news.breaking-news had ZERO admin permissions for either
- * Editor or Author (confirmed empirically against a real running instance
- * during a full-codebase audit, 2026-09-12; a static schema/permission
- * cross-reference had flagged 14 candidate content types missing from
- * every ensure*Permissions function, but only this one turned out to
- * actually be missing anything live — the other 13 already had full
- * permissions, likely added early enough to catch Strapi's one-time
- * default-role sync). Editor/Author on a Strapi-engine tenant
- * could not create, edit, or publish a breaking-news alert at all — a
- * silent 403 from the very first attempt, same shape as the page/landing
- * bug this function's neighbor already fixed. Same role split as every
- * other content type here: Editor gets publish, Author doesn't. */
+/** Same class as ensurePageBuilderEditorPermissions above —
+ * api::breaking-news.breaking-news carries no admin permissions for Editor
+ * or Author unless they are granted here, so without them an Editor/Author
+ * on a Strapi-engine tenant cannot create, edit, or publish a breaking-news
+ * alert at all — a silent 403 from the very first attempt, same shape as
+ * the page/landing case this function's neighbor handles. Same role split
+ * as every other content type here: Editor gets publish, Author doesn't. */
 export async function ensureBreakingNewsPermissions(strapi: any) {
   const SUBJECT = "api::breaking-news.breaking-news";
   const WANT: Record<string, string[]> = {
@@ -305,19 +296,19 @@ export async function ensureBreakingNewsPermissions(strapi: any) {
   }
 }
 
-/** ปิดช่องโหว่อีกจุด: create/read/update ของ api::block-type.block-type สำหรับ
- * role Editor/Author ถูก seed ไว้ตั้งแต่แรกด้วย properties.fields แบบ allowlist
- * ตายตัว (["key","name","icon","fieldsSchema","template","tenant"]) — เมื่อเพิ่ม
+/** เติม visualElements ใน properties.fields ของ create/read/update ของ
+ * api::block-type.block-type สำหรับ role Editor/Author — สิทธิ์เหล่านี้ถูก seed
+ * ด้วย properties.fields แบบ allowlist ตายตัว
+ * (["key","name","icon","fieldsSchema","template","tenant"]) เมื่อมี
  * attribute ใหม่ (visualElements, ใช้กับ Visual-mode composer ของ
- * BlockTypeEditor.tsx) เข้าไปใน schema.json แล้ว role strapi-super-admin เอง
+ * BlockTypeEditor.tsx) ใน schema.json role strapi-super-admin เอง
  * sync fields list ให้อัตโนมัติทุกครั้งที่ Strapi boot (ผ่าน content-manager
  * plugin's syncConfigurations) แต่ role ที่กำหนด properties.fields เองแบบนี้
  * (Editor/Author) ไม่ถูก sync ตามไปด้วย — เขียน/อ่านฟิลด์ใหม่ผ่าน role เหล่านี้
- * จึงถูก Strapi เงียบ ๆ ตัดทิ้งทั้งขาเขียนและขาอ่าน (ไม่ error, แค่หายไป) พบตอน
- * ทดสอบบันทึก block type ที่สร้างด้วย Visual-mode composer — fieldsSchema/
- * template บันทึกได้ปกติ (อยู่ใน allowlist เดิม) แต่ visualElements หายทุกครั้ง
- * ไม่ว่าจะ restart Strapi กี่รอบก็ตาม เพราะ allowlist ไม่เคยถูกอัปเดต ไม่ใช่
- * ปัญหา cache/timing */
+ * จึงถูก Strapi เงียบ ๆ ตัดทิ้งทั้งขาเขียนและขาอ่าน (ไม่ error, แค่หายไป):
+ * fieldsSchema/template บันทึกได้ปกติ (อยู่ใน allowlist) แต่ visualElements
+ * หายทุกครั้ง ไม่ว่าจะ restart Strapi กี่รอบก็ตาม เพราะ allowlist ไม่ถูกอัปเดต
+ * เอง ไม่ใช่ปัญหา cache/timing */
 export async function ensureBlockTypeFieldPermissions(strapi: any) {
   const SUBJECT = "api::block-type.block-type";
   const ACTIONS = new Set(["plugin::content-manager.explorer.create", "plugin::content-manager.explorer.read", "plugin::content-manager.explorer.update"]);
@@ -338,25 +329,44 @@ export async function ensureBlockTypeFieldPermissions(strapi: any) {
   }
 }
 
+/** The content-manager actions on the platform's own record types (utils/platform-types.ts) are taken off the Editor and Author roles at every
+ * start, so the admin panel does not offer them: Studio's server keeps those rows with the shared account, and the hook (src/index.ts) refuses a
+ * person's own session whatever its role holds. Strapi gives its default roles a type's actions only at the very first start, so a database whose
+ * roles are older than a type holds none of that type's, and there is nothing to take off. A role the operator made is the operator's. Returns how
+ * many permissions were taken off. */
+export async function removePlatformTypeAccessFromPersonRoles(strapi: any): Promise<number> {
+  const subjects = new Set(Object.keys(PLATFORM_TYPES));
+  const roles = await strapi.db.query("admin::role").findMany({ where: { code: { $in: ["strapi-editor", "strapi-author"] } } });
+  let removed = 0;
+  for (const role of roles) {
+    const perms = await strapi.db.query("admin::permission").findMany({ where: { role: role.id } });
+    const drop = perms.filter((p: any) => subjects.has(p.subject) && typeof p.action === "string" && p.action.startsWith("plugin::content-manager.explorer."));
+    for (const p of drop) await strapi.db.query("admin::permission").delete({ where: { id: p.id } });
+    if (drop.length) strapi.log.info(`[seed] took ${drop.length} content-manager permissions on the platform's own record types off role ${role.code}`);
+    removed += drop.length;
+  }
+  return removed;
+}
+
 /* ---------- Scheduler service account (Phase 5) ----------
  * webx-studio's release scheduler (lib/cms/governance.ts's
  * processDueReleases, triggered via POST /api/internal/releases/process-due)
  * runs with no browser session to read a token from, so it logs in as this
  * dedicated account instead. Needs Super Admin so effectiveTenant() resolves
  * it as unscoped (sees/publishes across every tenant) — the same "unscoped
- * system caller" convention this file's own effectiveTenant() already uses
+ * system caller" convention this file's own effectiveTenant() uses
  * for seeding. Set STRAPI_SCHEDULER_EMAIL/PASSWORD in webx-studio's env to
  * match whatever this seeds. The password falls back to a fixed dev value
  * only when STRAPI_SCHEDULER_PASSWORD isn't set AND this isn't production
  * (utils/scheduler-credentials.ts): in production the account is NOT created
  * without a real password, since every instance would otherwise ship the same
  * well-known super-admin credential (this repo is public). docker-compose.yml's
- * `strapi` service already requires the variable. */
+ * `strapi` service requires the variable. */
 export async function seedScheduler(strapi: any) {
   const email = 'scheduler@webx.local';
   const existing = await strapi.db.query('admin::user').findOne({ where: { email } });
   if (existing) {
-    // An account made earlier, while the public default was the fallback, still has it: say so loudly at every boot.
+    // An existing account that still has the public default password: say so loudly at every boot.
     if (process.env.NODE_ENV === 'production') {
       try {
         const stillPublic = await strapi.service('admin::auth').validatePassword(PUBLIC_DEFAULT_SCHEDULER_PASSWORD, existing.password);

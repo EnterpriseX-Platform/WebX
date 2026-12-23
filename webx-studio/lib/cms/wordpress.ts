@@ -1,10 +1,10 @@
-// WordPress implementation of CmsAdapter — server-only. Started deliberately
-// narrow in Phase 2 (native `post` only) to prove the CmsAdapter contract
-// against a structurally different engine; Phase 8 adds two real custom post
-// types (service, publication — see POST_TYPES below) for tenants whose
-// content genuinely needs them. Every registered type has WordPress's own
-// title and, of its excerpt and body (`content`), the ones its registration
-// gives it (POST_TYPES); Phase 10 adds ACF fields on top.
+// WordPress implementation of CmsAdapter — server-only, a structurally
+// different engine from Strapi behind the same contract. It serves the types
+// of the POST_TYPES registry below (the native `post` and `page`, and the
+// real custom post types a tenant's content genuinely needs). Every
+// registered type has WordPress's own title and, of its excerpt and body
+// (`content`), the ones its registration gives it (POST_TYPES); ACF fields
+// (ACF_FIELDS below) go on top.
 //
 // Two real shape differences worth calling out, both handled here so nothing
 // upstream (governance.ts, the 21 UI components) needs to know about them:
@@ -37,7 +37,7 @@ const BASE = WORDPRESS_URL;
 const PII_ALGO = "aes-256-gcm";
 /** Exactly what webx_pii_encrypt() writes: a 12-byte IV (16 base64 characters), the ciphertext, a 16-byte tag (22 and "==").
  * WordPress's own test before encrypting is looser (any three base64-looking parts), so a plain value such as the phone number
- * 02.123.4567 passed it and was stored as sent, unencrypted: read as plain here, where trying to decrypt it would fail the
+ * 02.123.4567 passes it and is stored as sent, unencrypted: read as plain here, where trying to decrypt it would fail the
  * whole list. A value of this exact shape that does not decrypt (the wrong key, damaged data) still throws. */
 function looksEncrypted(v: unknown): v is string {
   if (typeof v !== "string") return false;
@@ -59,7 +59,7 @@ function decryptPii(value: string): string {
 const PII_FIELDS: Record<string, string[]> = {
   "wp:complaint": ["name", "email", "phone"],
   "wp:application": ["name", "email", "phone"],
-  // the sender's name is the post title, kept plain; e-mail and phone are encrypted (they were shown as ciphertext until 2026-11-28)
+  // the sender's name is the post title, kept plain; e-mail and phone are encrypted
   "wp:contact-message": ["email", "phone"],
 };
 function decryptPiiFields(uid: string, entry: any): any {
@@ -71,10 +71,10 @@ function decryptPiiFields(uid: string, entry: any): any {
   return entry;
 }
 
-// Phase 8 — was hardcoded to exactly one type (wp:post); services and
+// Phase 8 — the registry of post types: services and
 // publications for the WordPress tenants are real WordPress
 // custom post types, registered via the custom-post-types mu-plugin. Every
-// method below resolves its uid through this registry instead of a single
+// method below resolves its uid through this registry, not a single
 // hardcoded REST path.
 //
 // `text` is which of WordPress's own text fields the type has, as its
@@ -84,8 +84,8 @@ function decryptPiiFields(uid: string, entry: any): any {
 // excerpt, and a body (`content`, a type with an `editor`). WordPress's
 // answer has no `excerpt` for a type with none and no `content` for one
 // with no editor, and it takes either in a write without keeping it, so a
-// field the type does not have, offered to an editor, lost what was typed
-// there on save with "saved" shown. The conformance suite's WordPress run
+// field the type does not have, offered to an editor, would lose what was
+// typed there on save with "saved" shown. The conformance suite's WordPress run
 // checks this table against WordPress's own schema.
 type TextFields = { excerpt: boolean; content: boolean };
 const TITLE_BODY_EXCERPT: TextFields = { excerpt: true, content: true };
@@ -95,7 +95,7 @@ const POST_TYPES: Record<string, { restBase: string; name: string; text: TextFie
   "wp:post": { restBase: "posts", name: "Post", text: TITLE_BODY_EXCERPT },
   "wp:service": { restBase: "service", name: "Service", text: TITLE_BODY_EXCERPT },
   "wp:publication": { restBase: "publication", name: "Publication", text: TITLE_BODY_EXCERPT },
-  // Phase 9 — faq/resource are new custom post types; page reuses WP's
+  // Phase 9 — faq/resource are custom post types; page reuses WP's
   // native `page` type (rest base "pages") for hero/About narrative prose.
   "wp:faq": { restBase: "faq", name: "FAQ", text: TITLE_BODY_EXCERPT },
   "wp:resource": { restBase: "resource", name: "Resource", text: TITLE_BODY_EXCERPT },
@@ -108,15 +108,13 @@ const POST_TYPES: Record<string, { restBase: string; name: string; text: TextFie
   "wp:mission": { restBase: "mission-item", name: "Mission Item", text: TITLE_BODY },
   "wp:org-unit": { restBase: "org-unit", name: "Org Unit", text: TITLE_BODY },
   "wp:document": { restBase: "document", name: "Document", text: TITLE_BODY },
-  // Phase 3 gap — event/member exist as real WP post types (see
-  // custom-post-types.php) but were never registered here, so webx-studio's
-  // generic content browser couldn't manage them. Closed in passing while
-  // adding Phase 7's own new types below (same one-line-per-type cost).
+  // event/member are real WP post types (see custom-post-types.php),
+  // registered here so webx-studio's generic content browser can manage them.
   "wp:event": { restBase: "event", name: "Event", text: TITLE_BODY_EXCERPT },
   "wp:member": { restBase: "member", name: "Member", text: TITLE_BODY_EXCERPT },
   // Phase 7 — native WordPress polls/complaints/applications/breaking-news,
-  // replacing the Strapi-backed shared-service layer these previously ran
-  // on for WordPress workspaces (see the WordPress engine's public-forms mu-plugins).
+  // not the Strapi-backed shared-service layer (see the WordPress engine's
+  // public-forms mu-plugins).
   "wp:poll": { restBase: "poll", name: "Poll", text: TITLE_ONLY },
   "wp:complaint": { restBase: "complaint", name: "Complaint", text: TITLE_ONLY },
   "wp:contact-message": { restBase: "contact-message", name: "Contact Message", text: TITLE_ONLY },
@@ -131,7 +129,7 @@ function resolvePostType(uid: string): { restBase: string; name: string; text: T
 }
 
 /** Refuses text for a field the type has none of. WordPress takes such a field in a write (answering 200 or 201) and keeps
- * nothing, so whoever wrote one, an editor on a page from before this check or the agent on a guess, would be told it was saved. */
+ * nothing, so whoever writes one, an editor on a page that carries one or the agent on a guess, would be told it was saved. */
 function refuseUnkept(uid: string, data: Record<string, any>, verb: "create" | "update"): void {
   const { name, text } = resolvePostType(uid);
   for (const field of ["excerpt", "content"] as const) {
@@ -157,11 +155,10 @@ const ACF_FIELDS: Record<string, string[]> = {
   "wp:publication": ["icon"],
   "wp:resource": ["icon"],
   "wp:faq": ["icon"],
-  // "blocks_en" already existed as an orphaned ACF field (acf-fields.php's
-  // group_page_layout) — public-site's getWpPage() has read it for a while,
-  // but nothing here could write or even see it, so only a one-off seed
-  // script (wordpress/seed-en-content-blocks.mjs) ever populated it. This
-  // registers it as a normal second top-level field so Visual Builder's
+  // "blocks_en" is an ACF field of its own (acf-fields.php's
+  // group_page_layout) that public-site's getWpPage() reads (the seed script
+  // wordpress/seed-en-content-blocks.mjs populates it too). It is registered
+  // here as a normal second top-level field so Visual Builder's
   // locale switcher (and the Agent) can read/write it like any other field.
   "wp:page": ["blocks", "blocks_en"],
   // Phase 7 — field names match each CPT's ACF group 1:1 (see
@@ -282,18 +279,17 @@ async function wtenantTerms(): Promise<typeof wtenantCache> {
   return wtenantCache;
 }
 
-// Phase 10 — the other half of "create a new WordPress-backed tenant":
-// NewWorkspace.tsx only ever created the Strapi Tenant record; nothing made
-// the matching wtenant TERM this shared WordPress instance actually scopes
-// content by, so every new WordPress tenant needed that created by hand
-// before any of its content could be tagged correctly. Called from
-// governance.ts's create() right after a new tenant with engine:"wordpress"
-// is created, under the scheduler's service credentials (see
-// withServiceToken there) since there's no ambient admin session for a
+// Phase 10 — the other half of "create a new WordPress-backed tenant": the
+// Strapi Tenant record alone does not give the matching wtenant TERM this
+// shared WordPress instance actually scopes content by, which a new
+// WordPress tenant's content needs before it can be tagged correctly.
+// Called from governance.ts's create() right after a new tenant with
+// engine:"wordpress" is created, under the scheduler's service credentials
+// (see withServiceToken there) since there's no ambient admin session for a
 // brand-new workspace to author WordPress content with yet.
 // Idempotent (checks for an existing term with this slug first) and safe to
 // call speculatively — if it fails, tenant creation itself must not fail;
-// the term can still be created by hand exactly as before this existed.
+// the term can still be created by hand.
 export async function ensureWtenantTerm(key: string): Promise<void> {
   const existing = await fetch(BASE + "/wp/v2/wtenant?slug=" + encodeURIComponent(key), { headers: await authHeaders(), cache: "no-store" });
   if (existing.ok) {
@@ -313,7 +309,7 @@ export async function ensureWtenantTerm(key: string): Promise<void> {
 function normalizePost(p: any, terms?: typeof wtenantCache, uid?: string): any {
   const published = p.status === "publish";
   const wtenantId: number | undefined = Array.isArray(p.wtenant) ? p.wtenant[0] : undefined;
-  const text = (uid && POST_TYPES[uid]?.text) || TITLE_BODY_EXCERPT; // a uid this adapter does not know gets both, as it did
+  const text = (uid && POST_TYPES[uid]?.text) || TITLE_BODY_EXCERPT; // a uid this adapter does not know gets both
   return decryptPiiFields(uid || "", decodeJsonFields(uid || "", {
     // Phase 10 — spread ACF values in first so the fixed fields below always
     // win on key collision, and so EntryEditor's plain value-shape heuristic
@@ -403,7 +399,7 @@ export const wordpressAdapter: CmsAdapter = {
       // taxonomy's native ?wtenant=<termId> REST filter. Every other filter
       // goes as webx_filter: wordpress/mu-plugins/webx-list-filters.php
       // applies those on the title and the type's ACF fields and ignores the
-      // rest (as WordPress ignored them all before it, 2026-11-27).
+      // rest.
       const tf = (query?.filter || []).find((f) => f.field === "tenant.key" && f.op === "eq");
       if (tf) {
         const id = terms.byKey.get(String(tf.value));
@@ -478,9 +474,7 @@ export const wordpressAdapter: CmsAdapter = {
   },
 
   media: {
-    // Media library gap (search/tag/reuse/crop/caption) — media had
-    // no tenant scoping at all before this (governance.ts's media.upload
-    // wrapper called straight through, no tenant involved); now stamped
+    // Media library (search/tag/reuse/crop/caption) — media is stamped
     // with the SAME wtenant taxonomy every other WP-hosted type here uses.
     // `tenantKey` is required here (unlike the Strapi adapter, WordPress
     // has no admin-session-to-tenant resolution of its own) — governance.ts
@@ -574,8 +568,7 @@ export const wordpressAdapter: CmsAdapter = {
     // WordPress, unlike Strapi, supports a real single-call "create with
     // password" — POST /wp/v2/users with a password in the body creates a
     // login-ready account immediately (wp_insert_user() under the hood;
-    // core sends no email/notification for a REST-created user, confirmed
-    // against the live instance during Phase 10's research). Needs
+    // core sends no email/notification for a REST-created user). Needs
     // create_users capability (administrator) on the calling credential.
     async create(input: NewUserInput): Promise<{ user: AdminUser; tempPassword: string }> {
       const tempPassword = genTempPassword();
@@ -601,12 +594,12 @@ export const wordpressAdapter: CmsAdapter = {
     },
     // WordPress core doesn't support trashing a user, only a hard delete —
     // and its REST endpoint outright rejects the request without a
-    // `reassign` target (confirmed live: 400 rest_missing_callback_param),
-    // even for a brand-new account with nothing to reassign. Reassigns to
-    // whichever credential is making this call (the scheduler service
-    // account under withEngineAdapter — see governance.ts), since that's
-    // always a valid, always-present WordPress user unlike trying to guess
-    // the acting admin's own WP id.
+    // `reassign` target (400 rest_missing_callback_param), even for a
+    // brand-new account with nothing to reassign. Reassigns to whichever
+    // credential is making this call (the scheduler service account under
+    // withEngineAdapter — see governance.ts), since that's always a valid,
+    // always-present WordPress user unlike trying to guess the acting
+    // admin's own WP id.
     async remove(id: string | number): Promise<void> {
       const meR = await fetch(BASE + "/wp/v2/users/me", { headers: await authHeaders(), cache: "no-store" });
       const me = await json(meR);

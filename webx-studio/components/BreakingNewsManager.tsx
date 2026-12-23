@@ -20,7 +20,7 @@ import { cms, CmsError } from "@/lib/cms";
 import BannerPreview from "@edition/BannerPreview";
 
 // Phase 7 — native WordPress for WordPress-engine workspaces (wp:breaking-news);
-// Strapi-engine ones keep using the original Strapi uid, unchanged. See
+// Strapi-engine ones use the Strapi uid. See
 // governance.ts's BREAKING_NEWS_UID/WP_SCOPED comments for the routing this
 // depends on.
 function uidFor(engine: "strapi" | "wordpress") {

@@ -191,7 +191,7 @@ describe("Strapi believes who is acting only from webx-control's signed token (C
     assert.ok(r.status === 200 || r.status === 201, JSON.stringify(r.json));
     made.push(r.json?.data?.documentId);
     assert.ok(questions(await list(acting(token()), svc)).includes(`${prefix} through acme's own account`));
-    // workspace A's credential with workspace B's token: refused (the leak test)
+    // workspace A's credential with workspace B's token: refused
     assert.equal((await list(acting(token({ tid: "initech", sub: INITECH_EDITOR })), svc)).status, 403, "another workspace's token");
     assert.equal((await cm("POST", `api::faq.faq?locale=th`, acting(token({ tid: "initech", sub: INITECH_EDITOR })), { question: `${prefix} into initech`, answer: "a", order: 1, locale: "th" }, svc)).status, 403);
     // on its own, nothing; nor with the old headers, which are not for it

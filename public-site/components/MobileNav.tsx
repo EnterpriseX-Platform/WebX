@@ -1,10 +1,9 @@
 "use client";
-// Mobile menu for the gov-portal header (≤960px). home.css has always carried
-// the full drawer design (.nav-toggle, .nav-backdrop, .drawer…, and it hides
-// .main-nav and the header's .lang-switch at this width), but Header.tsx
-// never rendered it — so on a phone a gov-portal site had no menu and no
-// language switch at all. Keyboard: Esc closes, focus moves into the drawer
-// on open and back to the toggle on close.
+// Mobile menu for the gov-portal header (≤960px): the drawer that home.css
+// styles (.nav-toggle, .nav-backdrop, .drawer…; at this width home.css hides
+// .main-nav and the header's .lang-switch), so on a phone this is the
+// gov-portal site's menu and language switch. Keyboard: Esc closes, focus
+// moves into the drawer on open and back to the toggle on close.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./IconSprite";

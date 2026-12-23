@@ -138,7 +138,7 @@ async function stand(kind, rows, opts = {}) {
       if (req.method === "GET") return paged(rows, rows.length);
       if (req.method === "POST") {
         if (opts.refuse?.(json)) return reply(500, { error: "no" });
-        // opts.dropKey: an engine that keeps the row without the workspace it names (one from before policies named one)
+        // opts.dropKey: an engine that keeps the row without the workspace it names (one that does not store a policy's workspace)
         const { tenantKey, ...kept } = json;
         rows.push({ id: ++next, documentId: `n${next}`, ...(opts.dropKey ? kept : json) });
         return reply(200, { data: rows.at(-1) });

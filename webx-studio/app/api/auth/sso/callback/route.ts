@@ -62,7 +62,7 @@ export async function GET(req: NextRequest) {
   // `next.startsWith("/")` alone lets a protocol-relative value through —
   // "//evil.com" passes that check but new URL("//evil.com", req.url)
   // resolves to https://evil.com, an open redirect at the end of a real
-  // login flow. Found in a full-codebase audit (2026-09-12). safeNext checks
-  // the path as resolved ("/.//evil.com" resolves to "//evil.com": C4 step 6 review).
+  // login flow. safeNext checks the path as resolved ("/.//evil.com"
+  // resolves to "//evil.com").
   return NextResponse.redirect(new URL(safeNext(pending.next, req.url), req.url));
 }

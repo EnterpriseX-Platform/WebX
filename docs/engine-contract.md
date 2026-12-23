@@ -12,8 +12,8 @@ it and tested for conformance. Derived from the code as of November 2026:
 
 Where this document and the code disagree, the code wins; fix the document.
 
-**Rewritten for C6 (decision D4, 2026-12-01).** An engine is a content engine only. What it used to host beside the content now
-belongs to the WebX control plane (`webx-control`): the workspaces and who belongs to them, sign-in, sessions, second factors and
+**An engine is a content engine only (C6, decision D4).** What it does not host beside the content belongs to the WebX control
+plane (`webx-control`): the workspaces and who belongs to them, sign-in, sessions, second factors and
 roles (C2, C4); the bookkeeping (audit log, page templates and versions, reviews, releases, the agent's threads, custom roles, field
 policies, menu items: C3); the visitors' runtime routes and form inboxes, the job queue (C5); and the rebuild trigger (C6). With
 `WEBX_CONTROL_OWNS=1` an engine's own copies of those answer 410 (Strapi: `src/middlewares/control-owns.ts`; WordPress: the form
@@ -24,7 +24,7 @@ locales, media, the read API, and checking who a write is for (section 8a).
 
 | Consumer | When | Surface | Auth |
 |---|---|---|---|
-| WebX Studio (server side, BFF) | Editing | **Write API**: `CmsAdapter` (schema, entries, publish, media) | The workspace's own service account (C4 step 10; the shared one where a workspace has none) **plus** webx-control's signed acting token for the person or job (section 8a). Before C4, the editor's own engine session token, kept server-side in an httpOnly cookie: the way a workspace on `legacy` still signs in |
+| WebX Studio (server side, BFF) | Editing | **Write API**: `CmsAdapter` (schema, entries, publish, media) | The workspace's own service account (C4 step 10; the shared one where a workspace has none) **plus** webx-control's signed acting token for the person or job (section 8a). A workspace on `legacy` signs in with the editor's own engine session token, kept server-side in an httpOnly cookie |
 | public-site build | `next build` (static export) | **Read API**: public REST, published content only | None (public read); the workspace list, identity and menus from webx-control (`WEBX_CONTROL_URL`, C2 and C3) |
 | Visitor's browser | Run time | **Public runtime API**: assistant, forms, consent, search analytics, tenant contact | None; rate-limited per IP. Served by webx-control (`PUBLIC_CONTROL_URL`, C5); an engine's own copies are switched off with `WEBX_CONTROL_OWNS=1` (C6) |
 
@@ -57,7 +57,7 @@ Rules every engine must keep:
   `X-Tenant`, or the Host). Studio requests are scoped by the editor's
   membership (`adminEmails`); super admins are unscoped and must filter
   explicitly (`filter: [{ field: "tenant.key", op: "eq", value }]`).
-- **Unknown or missing tenant (decision D9, since 2026-11-27).** A request
+- **Unknown or missing tenant (decision D9).** A request
   that names a tenant (`?tenant=<key>`, or `X-Tenant`; keys are matched
   lower-cased) gets that tenant or nothing. For a key that no active tenant
   has, a list is empty, one document or any write is a 404, and the tenant
@@ -183,10 +183,10 @@ level deep, media expanded). WordPress tenants are read through
 
 ## 7. Public runtime API (visitor's browser)
 
-**Not an engine's any more (C5, C6):** webx-control serves these routes (`visitors.rs`, `forms.rs`, `captcha.rs`, `assist.rs`) and the
+**Not an engine's (C5, C6):** webx-control serves these routes (`visitors.rs`, `forms.rs`, `captcha.rs`, `assist.rs`) and the
 public sites call it with `PUBLIC_CONTROL_URL`. The table stays as the contract webx-control keeps; an engine that still has its own
-copies switches them off with `WEBX_CONTROL_OWNS=1`. Before that: called with `PUBLIC_CMS_URL` (empty means switched off, see
-`public-site/lib/publicCms.ts`). All take `?tenant=<key>`, are anonymous and
+copies switches them off with `WEBX_CONTROL_OWNS=1`. Where `PUBLIC_CONTROL_URL` is not set the browser calls the engine with
+`PUBLIC_CMS_URL` (empty means switched off, see `public-site/lib/publicCms.ts`). All take `?tenant=<key>`, are anonymous and
 rate-limited per IP. WordPress tenants call their own routes through
 `PUBLIC_WORDPRESS_URL` under the same rule (`lib/publicCmsRule.mjs`).
 
@@ -235,10 +235,10 @@ across entries of the same type, tenant and locale: `create` and `update` fail
 with 400 `ValidationError`, message `This attribute must be unique`, and
 `error.details.errors[]` of `{path: [field], message, name, value}` (Strapi's
 shape; null values are not compared). Every publish/unpublish must trigger a public-site
-rebuild. Since C6 the trigger is the control plane's: Studio tells it (`POST /internal/rebuilds`, the service credential, with
-`WEBX_CONTROL_REBUILDS=1`) and it calls its build hook once things are quiet (`WEBX_REBUILD_HOOK`; webx-control's
-`src/rebuilds.rs`). An engine whose own editor saves outside Studio (WordPress's block editor) asks Studio, which passes it on.
-Before that: `webx-studio/lib/publicSiteBuild.ts` built the site itself (see `docs/hosting-plan.md`).
+rebuild. The trigger is the control plane's: with `WEBX_CONTROL_REBUILDS=1` Studio tells it (`POST /internal/rebuilds`, the
+service credential) and it calls its build hook once things are quiet (`WEBX_REBUILD_HOOK`; webx-control's `src/rebuilds.rs`).
+An engine whose own editor saves outside Studio (WordPress's block editor) asks Studio, which passes it on. Without
+`WEBX_CONTROL_REBUILDS=1`, `webx-studio/lib/publicSiteBuild.ts` builds the site itself (see `docs/hosting-plan.md`).
 
 Auth for a workspace still on the engines' own sign-in (`legacy`; section 8a is the way for the others): Studio signs in against the engine (`/admin/login` for Strapi; MFA and
 SSO are layered in Studio), keeps the token server-side, and sends
@@ -308,17 +308,17 @@ An engine conforms when, for the same content:
    nobody has (section 2) and the media library). It passes on the in-memory reference engine, on Strapi (in CI, the
    `e2e-cross-tenant-isolation` job runs it against that job's freshly seeded
    Strapi) and on the Rust engine (`rust-engine/tools/conformance.mjs`, in
-   CI). An engine that does not meet a case yet names it as a gap in its
+   CI). An engine that does not meet a case names it as a gap in its
    harness, with the reason: the case still runs and is reported as a TODO, so
    a gap that closes shows up as a pass. WordPress runs in CI too (the
    `conformance-wordpress` job: WordPress built from `wordpress/`, with the
    Strapi it asks which tenant an editor belongs to) and meets every case but
    one, which its harness names: an edit of a published post goes live at
-   once (WordPress keeps one copy of a post). Since 2026-11-27 its media
+   once (WordPress keeps one copy of a post). Its media
    writes are scoped by tenant like its content (`custom-role-enforcement.php`),
    its lists apply field filters and sorts (`webx-list-filters.php`), and a
    post needs a title to be published (`webx-content-rules.php`). Users and roles are not engine
-   cases: they move to webx-control (C4), whose step 8 adds the acting-token
-   cases to this suite.
+   cases: webx-control holds them (C4), and the suite has the acting-token
+   cases (step 8).
 4. **Isolation:** a cross-tenant request returns nothing (e2e
    `cross-tenant-isolation`).

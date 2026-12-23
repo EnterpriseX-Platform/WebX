@@ -115,7 +115,7 @@ describe("page versions, as a person signed in through the control plane", () =>
     assert.equal(world.tables[VERSION].find((r) => r.documentId === "pv-globex-1")?.label, "Published");
   });
 
-  it("has no more of the other record types than before: the A/B counters, the search index and the payment ledger are not theirs at all", async () => {
+  it("has no access to the other record types: the A/B counters, the search index and the payment ledger are not theirs at all", async () => {
     for (const uid of ["api::doc-embedding.doc-embedding", "api::stripe-webhook-event.stripe-webhook-event", "api::ab-event.ab-event"]) {
       for (const who of ["cora", "cal", "vic", "gina"]) {
         assert.equal((await api.list(who, uid)).status, 403, who + " " + uid);
@@ -222,7 +222,7 @@ describe("page versions, as an Author uses the Visual Builder's History and rest
     assert.equal(again.status, 200);
     assert.deepEqual(again.json.data.blocks, [{ type: "text", text: "Fresh text from abe" }]);
     assert.deepEqual(history.json.data.find((r: any) => r.documentId === "pv-old-1").data.blocks, [{ type: "text", text: "ACME old text" }]);
-    // a page of her workspace that she did not make is not one she reads: its versions that carry the workspace's key are hers to list, as before
+    // a page of her workspace that she did not make is not one she reads: its versions that carry the workspace's key are hers to list
     world.tables[LANDING][0].createdBy = 99;
     const others = await api.list("abe", VERSION, historyOf("land-acme-1"));
     assert.deepEqual(idsOf(others).sort(), [id, "pv-acme-1", "pv-acme-2"].sort());

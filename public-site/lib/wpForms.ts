@@ -1,6 +1,6 @@
 // The forms of a WordPress tenant: contact messages, complaints and job applications. Decision D6
 // moves them to the WebX control plane: with PUBLIC_CONTROL_URL set they go to webx-control's form routes (forms.rs), as every
-// other tenant's forms do (components/blocks/FormBlock.tsx); without it, to WordPress's own routes, as before
+// other tenant's forms do (components/blocks/FormBlock.tsx); without it, to WordPress's own routes
 // (wordpress/mu-plugins/public-forms-api.php). Both take the same fields, in different envelopes, and name a wrong captcha
 // differently; this file is the one place that knows both. The captcha must come from where the form goes, so it is here too.
 //

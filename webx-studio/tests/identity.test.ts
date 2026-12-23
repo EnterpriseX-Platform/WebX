@@ -421,7 +421,7 @@ describe("a request signed in through webx-control", () => {
   it("a session that may only set up a second factor is nobody to the rest of Studio, and has no engine credential", async () => {
     live("S17", { scope: "enroll" });
     await inRequest(cookie(mint(claims({ sid: "S17", scope: "enroll" }))), async () => {
-      // C4 step 7: refused outright (what webx-control holds does not go through the engine, so a missing credential was not enough)
+      // C4 step 7: refused outright (what webx-control holds does not go through the engine, so a missing credential is not enough)
       await assert.rejects(lib.gov.requireUser(), (e: any) => e.status === 403 && /second factor/.test(e.message));
       await assert.rejects(lib.gov.governed.list("api::faq.faq"), (e: any) => e.status === 403);
       assert.equal(await lib.auth.engineAuth(), null);
@@ -487,23 +487,49 @@ describe("a request signed in through webx-control", () => {
 // ---- the Strapi proxy ------------------------------------------------------------------------------------------------
 
 describe("the Strapi proxy, for a session made by webx-control", () => {
-  const call = (cookie: string, method: string, path: string[], search = "", body?: string) =>
+  const call = (cookie: string, method: string, path: string[], search = "", body?: string, headers: Record<string, string> = {}) =>
     inRequest(cookie, async () => {
-      const req = new lib.NextRequest(`http://studio.test/api/strapi/${path.join("/")}${search}`, { method, headers: { cookie }, body });
+      const req = new lib.NextRequest(`http://studio.test/api/strapi/${path.join("/")}${search}`, { method, headers: { cookie, ...headers }, body });
       const handler = (lib.proxy as any)[method] as (r: any, ctx: any) => Promise<Response>;
       return handler(req, { params: Promise.resolve({ path }) });
     });
 
-  it("pins a route that takes ?tenant= to the session's workspace", async () => {
+  /** the dashboard's summary as the engine answers the scheduler's credential: the switcher lists every workspace, and the counts are `scope`'s */
+  const summaryOf = (scope: string) => (c: Call) => (c.url.startsWith(`${STRAPI}/api/analytics/summary`)
+    ? jsonRes({ scope, generatedAt: "2026-12-19T00:00:00.000Z", tenants: TENANTS.map((t) => ({ key: t.key, name: t.name })), content: { articles: 3 } })
+    : null);
+
+  it("pins a route that takes ?tenant= to the session's workspace, and sends on nothing of the query that the route does not take", async () => {
     live("S30");
+    extra = summaryOf("acme");
     const r = await call(`webx_cs=${mint(claims({ sid: "S30" }))}`, "GET", ["api", "analytics", "summary"], "?tenant=initech&range=30");
     assert.equal(r.status, 200);
     const sent = calls.find((c) => c.url.startsWith(`${STRAPI}/api/analytics/summary`));
     assert.ok(sent);
-    const q = new URL(sent!.url).searchParams;
-    assert.equal(q.get("tenant"), "acme");
-    assert.equal(q.get("range"), "30");
+    assert.equal(sent!.url, `${STRAPI}/api/analytics/summary?tenant=acme`, "the workspace, and no other parameter: the summary takes none");
     assert.equal(sent!.headers["X-WebX-Acting-Tenant"], "acme");
+  });
+
+  it("passes on only the session's own workspace from the summary's switcher, and an answer that is for another workspace not at all", async () => {
+    live("S37");
+    const cookie = `webx_cs=${mint(claims({ sid: "S37" }))}`;
+    extra = summaryOf("acme");
+    const ok = await call(cookie, "GET", ["api", "analytics", "summary"]);
+    assert.equal(ok.status, 200);
+    const j = await ok.json();
+    assert.deepEqual(j.tenants, [{ key: "acme", name: "ACME" }], "acme's alone: not initech's, hooli's or globex's");
+    assert.equal(j.scope, "acme");
+    assert.equal(j.content.articles, 3, "and the counts as they came");
+    // an engine that answers for another workspace, or for all of them, has the answer withheld, whole
+    for (const scope of ["initech", "all", undefined]) {
+      extra = (c) => (c.url.startsWith(`${STRAPI}/api/analytics/summary`) ? jsonRes({ ...(scope ? { scope } : {}), tenants: TENANTS.map((t) => ({ key: t.key, name: t.name })), content: { articles: 99 } }) : null);
+      const wrong = await call(cookie, "GET", ["api", "analytics", "summary"]);
+      assert.equal(wrong.status, 502, String(scope));
+      assert.ok(!JSON.stringify(await wrong.json()).includes("initech"), `${scope}: nothing of it was passed on`);
+    }
+    // and the report, a file, has no list to cut
+    extra = null;
+    assert.equal((await call(cookie, "GET", ["api", "analytics", "report"], "?month=2026-11")).status, 200);
   });
 
   it("passes on only the session's own workspace from console/context, and the person, not the scheduler", async () => {
@@ -528,7 +554,7 @@ describe("the Strapi proxy, for a session made by webx-control", () => {
     assert.ok(!calls.some((c) => c.method === "PUT" || c.url.endsWith("/upload")), "nothing reached Strapi");
   });
 
-  it("an engine session's request goes on with the person's own token and the rest of its query as sent: the workspace is the person's own, and an operator names the one they want", async () => {
+  it("an engine session's request goes on with the person's own token, the workspace theirs and what the route takes of the rest; an operator's goes as sent, naming the workspace they want", async () => {
     // who the engine says the two tokens are (the proxy asks, as every governed route does, before it sends anything on)
     const who = (token: string) => (c: Call) => {
       if (!c.url.startsWith(`${STRAPI}/admin/users/me`)) return null;
@@ -541,15 +567,173 @@ describe("the Strapi proxy, for a session made by webx-control", () => {
     const r = await call("webx_session=person-token", "GET", ["api", "analytics", "summary"], "?tenant=initech&range=30");
     assert.equal(r.status, 200);
     const sent = calls.find((c) => c.url.startsWith(`${STRAPI}/api/analytics/summary`));
-    assert.equal(sent?.url, `${STRAPI}/api/analytics/summary?tenant=acme&range=30`, "ann is acme's: the workspace she named is replaced by hers, the rest is as sent");
+    assert.equal(sent?.url, `${STRAPI}/api/analytics/summary?tenant=acme`, "ann is acme's: the workspace she named is replaced by hers, and the summary takes nothing else");
     assert.equal(sent?.headers.Authorization, "Bearer person-token");
     calls = [];
     extra = who("operator-token");
-    const op = await call("webx_session=operator-token", "GET", ["api", "analytics", "summary"], "?tenant=initech");
+    const op = await call("webx_session=operator-token", "GET", ["api", "analytics", "summary"], "?tenant=initech&range=30");
     assert.equal(op.status, 200);
     const sentOp = calls.find((c) => c.url.startsWith(`${STRAPI}/api/analytics/summary`));
-    assert.equal(sentOp?.url, `${STRAPI}/api/analytics/summary?tenant=initech`, "an operator is on no roster and names the workspace");
+    assert.equal(sentOp?.url, `${STRAPI}/api/analytics/summary?tenant=initech&range=30`, "an operator is on no roster and names the workspace, and the query is as sent");
     assert.equal(sentOp?.headers.Authorization, "Bearer operator-token");
+  });
+
+  // The engine's own admin routes (strapi-cms/src/policies/admin-only.ts) ask a request, with the engine's MFA gate on (its default), for what
+  // the gate asks of the admin panel: the internal secret, which only Studio's server holds.
+  const GATED: [string, string[], string, string | undefined][] = [
+    ["GET", ["api", "analytics", "summary"], "", undefined], ["GET", ["api", "analytics", "report"], "?month=2026-11", undefined],
+    ["GET", ["api", "console", "context"], "", undefined], ["PUT", ["api", "console", "branding"], "", "{}"],
+  ];
+  const THE_BROWSERS = { "x-internal-secret": "what the browser sent" };
+
+  it("sends the internal secret to the engine's admin routes it passes on, as the server's own and never as the browser's", async () => {
+    live("S34");
+    // console/context and the summary are cut down to the session's workspace on their way back, which needs the shape the engine gives them
+    extra = (c) => (c.url.startsWith(`${STRAPI}/api/console/context`)
+      ? jsonRes({ admin: { email: "scheduler@webx.local", isSuper: true }, tenants: TENANTS.map((t) => ({ key: t.key, name: t.name, brand: {} })) })
+      : summaryOf("acme")(c));
+    for (const [method, path, search, body] of GATED) {
+      calls = [];
+      const r = await call(`webx_cs=${mint(claims({ sid: "S34" }))}`, method, path, search, body, THE_BROWSERS);
+      assert.equal(r.status, 200, path.join("/"));
+      const sent = calls.find((c) => c.url.startsWith(`${STRAPI}/${path.join("/")}`));
+      assert.ok(sent, path.join("/"));
+      assert.equal(sent!.headers["X-Internal-Secret"], "internal-secret", `${path.join("/")}: the server's own secret`);
+      assert.equal(sent!.headers["x-internal-secret"], undefined, `${path.join("/")}: and not a second one, the browser's`);
+      assert.ok(!Object.values(sent!.headers).includes("what the browser sent"), path.join("/"));
+    }
+  });
+
+  it("sends it on no other path of the proxy, and never the one the browser sent", async () => {
+    live("S36");
+    const others = [["api", "search"], ["api", "ai", "answer"], ["sitemap.xml"], ["robots.txt"], ["llms.txt"], ["uploads", "a.png"],
+      ["content-manager", "collection-types", "api::block-type.block-type"], ["content-manager", "collection-types", "api::icon.icon"]];
+    for (const path of others) {
+      calls = [];
+      await call(`webx_cs=${mint(claims({ sid: "S36" }))}`, "GET", path, "", undefined, THE_BROWSERS);
+      const sent = calls.find((c) => c.url.startsWith(`${STRAPI}/${path.join("/")}`));
+      assert.ok(sent, path.join("/"));
+      assert.equal(sent!.headers["X-Internal-Secret"], undefined, path.join("/"));
+      assert.ok(!Object.keys(sent!.headers).some((k) => k.toLowerCase() === "x-internal-secret"), `${path.join("/")}: no header of the secret at all`);
+    }
+  });
+
+  it("does the same for a session of the engine's own, with the person's token beside it", async () => {
+    extra = (c) => {
+      if (!c.url.startsWith(`${STRAPI}/admin/users/me`)) return null;
+      return (c.headers.Authorization === "Bearer person-token")
+        ? jsonRes({ data: { id: 41, email: "ann@acme.local", isActive: true, roles: [{ name: "Editor", code: "strapi-editor" }] } }) : null;
+    };
+    for (const [method, path, search, body] of GATED) {
+      calls = [];
+      const r = await call("webx_session=person-token", method, path, search, body, THE_BROWSERS);
+      assert.equal(r.status, 200, path.join("/"));
+      const sent = calls.find((c) => c.url.startsWith(`${STRAPI}/${path.join("/")}`));
+      assert.equal(sent?.headers.Authorization, "Bearer person-token", path.join("/"));
+      assert.equal(sent?.headers["X-Internal-Secret"], "internal-secret", path.join("/"));
+      assert.ok(!Object.values(sent!.headers).includes("what the browser sent"), path.join("/"));
+    }
+  });
+
+  // A route that is for the session's own workspace is sent the workspace and what the route takes, and nothing else: the query is built,
+  // not edited, so the workspace is named once and as one string (the engine's parser reads ?tenant[]=x as a list, and reads no more than
+  // 1,000 parameters of a query), and a request of more parameters than a screen sends is refused whole.
+  const strapiParses = (search: string) => require("qs").parse(search.replace(/^\?/, ""), { strictNullHandling: true, arrayLimit: 100, depth: 20 });
+  const parameters = (n: number, prefix = "p") => Array.from({ length: n }, (_, i) => `${prefix}${i}=`).join("&");
+  const SCREENS: [string[], string, string][] = [
+    // the route, what a screen sends, and what is passed on
+    [["api", "analytics", "summary"], "", "?tenant=acme"],
+    [["api", "analytics", "report"], "?month=2026-11", "?tenant=acme&month=2026-11"],
+    [["api", "console", "context"], "", "?tenant=acme"],
+    [["api", "console", "branding"], "", "?tenant=acme"],
+    [["api", "ai", "answer"], "?q=opening%20hours&locale=th", "?tenant=acme&q=opening+hours&locale=th"],
+    [["api", "search"], "?q=opening%20hours&limit=10", "?tenant=acme&q=opening+hours&limit=10"],
+    [["sitemap.xml"], "", "?tenant=acme"], [["robots.txt"], "", "?tenant=acme"], [["llms.txt"], "", "?tenant=acme"],
+  ];
+  const contextOrSummary = (c: Call) => (c.url.startsWith(`${STRAPI}/api/console/context`)
+    ? jsonRes({ admin: { email: "scheduler@webx.local", isSuper: true }, tenants: TENANTS.map((t) => ({ key: t.key, name: t.name, brand: {} })) })
+    : summaryOf("acme")(c));
+
+  it("is for one workspace however the query writes another: the pin is not one parameter of many", async () => {
+    // the engine's own parser reads a repeated or bracketed key as a list or an object, which is why the query is built here
+    assert.deepEqual(strapiParses("tenant[]=initech&tenant=acme").tenant, ["initech", "acme"]);
+    assert.deepEqual(strapiParses("tenant[x]=initech").tenant, { x: "initech" });
+    live("S38");
+    extra = contextOrSummary;
+    const hostile = "tenant[]=initech&tenant[0]=initech&tenant[x]=initech&tenant=initech&tenant=hooli&Tenant=initech&other=1&" + parameters(30);
+    for (const [path, sends, passes] of SCREENS) {
+      calls = [];
+      const r = await call(`webx_cs=${mint(claims({ sid: "S38" }))}`, "GET", path, "?" + hostile + (sends ? "&" + sends.slice(1) : ""));
+      assert.equal(r.status, 200, path.join("/"));
+      const sent = calls.find((c) => c.url.startsWith(`${STRAPI}/${path.join("/")}`));
+      assert.ok(sent, path.join("/"));
+      assert.equal(sent!.url, `${STRAPI}/${path.join("/")}${passes}`, `${path.join("/")}: the workspace and what the route takes`);
+      assert.equal(strapiParses(new URL(sent!.url).search).tenant, "acme", `${path.join("/")}: one string, as the engine reads it`);
+      assert.equal(sent!.headers["X-WebX-Acting-Tenant"], "acme", path.join("/"));
+    }
+  });
+
+  it("passes a name a route takes once, as the first value sent: a second value would reach the engine as a list", async () => {
+    live("S43");
+    extra = contextOrSummary;
+    const cookie = `webx_cs=${mint(claims({ sid: "S43" }))}`;
+    for (const [path, sends, passes] of [
+      [["api", "analytics", "report"], "?month=2026-11&month=2026-12&month[]=2026-10", "?tenant=acme&month=2026-11"],
+      [["api", "search"], "?q=one&q=two&limit=5&limit=500&types[]=a", "?tenant=acme&q=one&limit=5"],
+    ] as [string[], string, string][]) {
+      calls = [];
+      assert.equal((await call(cookie, "GET", path, sends)).status, 200, path.join("/"));
+      const sent = calls.find((c) => c.url.startsWith(`${STRAPI}/${path.join("/")}`));
+      assert.equal(sent?.url, `${STRAPI}/${path.join("/")}${passes}`, path.join("/"));
+      for (const value of Object.values(strapiParses(new URL(sent!.url).search))) assert.equal(typeof value, "string", `${path.join("/")}: every value is one string`);
+    }
+  });
+
+  it("refuses a query of more parameters than any screen sends, before anything is read of it or sent on: 50 are passed, 51 are not", async () => {
+    live("S39");
+    extra = contextOrSummary;
+    const cookie = `webx_cs=${mint(claims({ sid: "S39" }))}`;
+    for (const [path] of SCREENS) {
+      for (const [what, n, status] of [["50 parameters", 50, 200], ["51", 51, 400], ["1,000", 1000, 400], ["10,000", 10_000, 400]] as const) {
+        calls = [];
+        const r = await call(cookie, "GET", path, "?tenant[]=initech&" + parameters(n - 1));
+        assert.equal(r.status, status, `${path.join("/")}: ${what}`);
+        if (status === 400) {
+          assert.equal(calls.length, 0, `${path.join("/")}: ${what}: nothing was asked of anyone`);
+        } else {
+          const sent = calls.find((c) => c.url.startsWith(`${STRAPI}/${path.join("/")}`));
+          assert.equal(strapiParses(new URL(sent!.url).search).tenant, "acme", `${path.join("/")}: ${what}`);
+        }
+      }
+    }
+    // a repeated name counts each time, and a route that is not pinned is held to it too
+    calls = [];
+    assert.equal((await call(cookie, "GET", ["uploads", "a.png"], "?" + parameters(51))).status, 400);
+    assert.equal((await call(cookie, "GET", ["api", "analytics", "summary"], "?" + Array.from({ length: 51 }, () => "tenant=initech").join("&"))).status, 400);
+    assert.equal(calls.length, 0);
+  });
+
+  it("has no route to upload through: a file goes up by the media library, which says whose it is", async () => {
+    live("S40");
+    const cookie = `webx_cs=${mint(claims({ sid: "S40" }))}`;
+    for (const method of ["POST", "PUT", "DELETE", "GET"]) {
+      for (const search of ["", "?id=7"]) {
+        const r = await call(cookie, method, ["upload"], search, method === "GET" ? undefined : "x");
+        assert.equal(r.status, 403, `${method} upload${search}`);
+      }
+    }
+    assert.ok(!calls.some((c) => c.url.startsWith(`${STRAPI}/upload`)), "nothing reached the engine's upload plugin");
+  });
+
+  it("counts a workspace's items for the plan with the scheduler's token and the internal secret, which the dashboard route asks for", async () => {
+    live("S35");
+    calls = [];
+    await inRequest(`webx_cs=${mint(claims({ sid: "S35" }))}`, () => lib.gov.contentUsageFor("acme"));
+    const sent = calls.find((c) => c.url.startsWith(`${STRAPI}/api/analytics/summary`));
+    assert.ok(sent, "the count asked the dashboard");
+    assert.equal(sent!.url, `${STRAPI}/api/analytics/summary?tenant=acme`);
+    assert.equal(sent!.headers.Authorization, "Bearer scheduler-token");
+    assert.equal(sent!.headers["X-Internal-Secret"], "internal-secret");
   });
 });
 
@@ -577,9 +761,9 @@ describe("where a sign-in goes back to", () => {
   });
 });
 
-// ---- the fixes from the step 6 review (2026-12-01): each test fails without its fix ------------------------------------------------
+// ---- queries, redirects, tokens, and what a session made by webx-control may reach -------------------------------------------------
 
-describe("the step 6 review: queries, redirects and tokens", () => {
+describe("queries, redirects and tokens", () => {
   it("a list query names fields and operators from a fixed set, and refuses anything that would change the query", () => {
     const bq = lib.cms.buildQuery;
     assert.equal(bq({ filter: [{ field: "tenant.key", op: "eq", value: "a b&c" }], sort: "updatedAt:desc", status: "published", page: 2 }),
@@ -658,7 +842,7 @@ describe("the step 6 review: queries, redirects and tokens", () => {
   });
 });
 
-describe("the step 6 review: what a session made by webx-control may reach", () => {
+describe("what a session made by webx-control may reach", () => {
   const cookie = (token: string) => `webx_cs=${token}`;
   const sent = (part: string) => calls.filter((c) => c.url.includes(part));
 
@@ -720,7 +904,7 @@ describe("the step 6 review: what a session made by webx-control may reach", () 
     }
     assert.equal(calls.filter((c) => c.url.startsWith(STRAPI)).length, 0, "nothing reached Strapi");
     assert.equal((await proxy(cookie(mint(claims({ sid: "S53" }))), ["uploads", "image_1a2b.png"])).status, 200);
-    // a name the table of allowed paths does not hold is refused, whatever an object's own names are (they used to be a 500)
+    // a name the table of allowed paths does not hold is refused (403), whatever an object's own names are
     calls = [];
     for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
       assert.equal((await proxy(cookie(mint(claims({ sid: "S53" }))), [name])).status, 403, name);

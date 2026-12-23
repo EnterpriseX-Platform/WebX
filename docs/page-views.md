@@ -1,7 +1,7 @@
 # Page views: one total for each workspace and day
 
 Status: built, and **off**. A site counts nothing until its own build switches the counter on (section 2), and nothing in WebX
-switches it on for any site. A site that never does behaves exactly as it did.
+switches it on for any site. A site that never does sends nothing to the control plane.
 
 A public site built with the counter on reports each page load to the control plane (`webx-control`), which adds one to that
 workspace's total for the day. The total is all it keeps. This page says what that means, what is stored and what is not, who is

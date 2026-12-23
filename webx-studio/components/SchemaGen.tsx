@@ -10,9 +10,8 @@ import { cms, CmsError } from "@/lib/cms";
 // AI-write the meta description / answer block, preview, and copy.
 type Entry = { documentId?: string; id?: number; title?: string; name?: string; question?: string; slug?: string; excerpt?: string; description?: string; answer?: string; body?: string; updatedAt?: string; publishDate?: string; categoryLabel?: string };
 const TEN = "api::tenant.tenant";
-// Strapi and WordPress use different content-type uids for the same concepts
-// (found live: this whole feature 400'd for every WordPress-engine tenant,
-// since it only ever queried Strapi's own uids).
+// Strapi and WordPress use different content-type uids for the same concepts,
+// so the list follows the session's engine.
 const STRAPI_TYPES = [
   { uid: "api::article.article", label: "Article → NewsArticle", schema: "NewsArticle" },
   { uid: "api::service.service", label: "Service → GovernmentService", schema: "GovernmentService" },
@@ -33,11 +32,9 @@ export default function SchemaGen() {
   const [uid, setUid] = useState(TYPES[0].uid);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [sel, setSel] = useState<string>("");
-  // No hardcoded org/URL default — these used to be one organisation's own,
-  // regardless of which tenant was editing, so an unwary editor of another
-  // workspace could publish JSON-LD schema markup claiming to be a different
-  // real organisation.
-  // Prefilled below from the actual current tenant's own record instead.
+  // No hardcoded org/URL default: they are prefilled below from the actual
+  // current tenant's own record, so the form never starts out naming a
+  // different real organisation.
   const [base, setBase] = useState("");
   const [org, setOrg] = useState("");
   const [jsonld, setJsonld] = useState("");
@@ -57,9 +54,9 @@ export default function SchemaGen() {
         setOrg(tn.brand?.orgName?.th || tn.name || "");
         // domains commonly lists dev entries (localhost, 127.0.0.1, x.localhost)
         // alongside the real public one — prefer a real-looking domain over
-        // picking domains[0] blindly (found live: one workspace's list put
-        // "localhost" first, so this schema markup would have claimed
-        // https://localhost as the article's own site).
+        // picking domains[0] blindly (a workspace's list may put "localhost"
+        // first, and this schema markup would then claim https://localhost as
+        // the article's own site).
         const list = Array.isArray(tn.domains) ? tn.domains : tn.domains ? [tn.domains] : [];
         const domain = list.find((d: string) => d && !/localhost|^127\.|^0\.0\.0\.0/i.test(d)) || list[0];
         if (domain) setBase("https://" + String(domain).replace(/^https?:\/\//, ""));

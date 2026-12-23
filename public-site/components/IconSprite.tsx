@@ -1,6 +1,5 @@
-// Ported verbatim from the original site's inline <svg><defs> icon
-// sprite — same symbol ids, so the untouched CSS/section markup referencing
-// <use href="#i-..."> keeps working unchanged.
+// The inline <svg><defs> icon sprite — the symbol ids are the ones the
+// CSS/section markup references as <use href="#i-...">.
 export default function IconSprite() {
   return (
     <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" focusable="false">

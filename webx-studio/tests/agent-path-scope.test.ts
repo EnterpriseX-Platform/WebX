@@ -1,11 +1,11 @@
 // The WebX Agent's tools take a content type from a model and call governed.* with it, in the signed-in person's own session (or a
-// background job's). With no list of allowed types for the workspace (the default) the one check of the type was its shape, so a model,
-// or text it had been given to read, could name any uid the content model has: Studio's own records among them (page versions, the
-// search index, the A/B counters, the payment ledger, the workspace registry, sign-in records, ...). governed.* scopes or refuses each of
-// those for the caller, and tests/generic-route-coverage.test.ts asks it of the generic routes, but the agent has no use for them, so its
-// tools refuse them before any call is made (lib/agent/tools.ts, assertContentTypeAllowed), and these tests ask that through the tools
-// themselves, with no stub of the content store behind them: a person of a made-up workspace, an engine faked by tables of rows
-// (tests/helpers/fake-engine.ts), nothing that reaches a network or a key.
+// background job's). With no list of allowed types for the workspace (the default) a model, or text it has been given to read, can name
+// any uid the content model has: Studio's own records among them (page versions, the search index, the A/B counters, the payment ledger,
+// the workspace registry, sign-in records, ...). governed.* scopes or refuses each of those for the caller, and
+// tests/generic-route-coverage.test.ts asks it of the generic routes, but the agent has no use for them, so its tools refuse them before
+// any call is made (lib/agent/tools.ts, assertContentTypeAllowed), and these tests ask that through the tools themselves, with no stub
+// of the content store behind them: a person of a made-up workspace, an engine faked by tables of rows (tests/helpers/fake-engine.ts),
+// nothing that reaches a network or a key.
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import type { AgentRunContext } from "../lib/agent/types";

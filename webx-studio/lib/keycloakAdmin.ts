@@ -35,9 +35,9 @@ const REQUEST_TIMEOUT_MS = 15_000;
 /** Lowercased emails of every currently-enabled user in one realm, or a THROW when that cannot be known.
  *
  * The only caller deprovisions (deactivates) everyone it does not find on this list, so a list that is wrong is worse
- * than none: it used to return what it had, and a failed request, a bad answer or a realm that served no one all came
- * back as an empty set, which read as "nobody is enabled any more" and deactivated every SSO admin of the workspace.
- * It also stopped at one page of 1000, so in a larger realm everyone after them was deactivated as well. Now:
+ * than none: a failed request, a bad answer or a realm that served no one must not come back as an empty set, which would
+ * read as "nobody is enabled any more" and deactivate every SSO admin of the workspace. Nor may it stop at one page of 1000, or in
+ * a larger realm everyone after them would be deactivated as well. So:
  *  - every page is read (offset by `first`, on until an empty page);
  *  - any failed request, any answer that is not a list, a page that adds no new user (the server ignoring `first`), a
  *    realm too large to read within the bound, or no enabled user with an e-mail at all, is an error, never a set.
@@ -80,9 +80,9 @@ export async function listEnabledKeycloakEmails(adminToken: string, realm: strin
 }
 
 /** Extracts the realm name from a tenant's own issuerUrl (Keycloak's own URL
- * convention: .../realms/<realm>) — sso.realm exists on the type but was
- * never actually populated by the settings UI (no realm input field), so
- * this is the only reliable source. Null too when what stands there is not one
+ * convention: .../realms/<realm>) — sso.realm exists on the type but the
+ * settings UI does not populate it (no realm input field), so this is the
+ * only reliable source. Null too when what stands there is not one
  * plain segment (".", "..", or with a "?", "#", "%" or "\" in it): the caller
  * then reports "no realm resolvable" and Keycloak is not asked, not even for
  * the admin token. */

@@ -9,7 +9,7 @@ use std::net::{IpAddr, SocketAddr};
 /// The address a request counts against for the rate limits. `proxies` reverse proxies of ours sit in front of this service, and
 /// each adds the address it received the request from to X-Forwarded-For; the entry that can be trusted is the one the outermost
 /// of them added, `proxies` places from the right. Everything to its left was written by the caller, who can put anything there:
-/// the first entry (which this once used) let a caller choose their own address and so have no limit at all. With no proxies, too
+/// the first entry would let a caller choose their own address and so have no limit at all. With no proxies, too
 /// few entries (the request did not pass through all of them) or an entry that is not an address, the connecting address is used.
 /// An IPv6 address counts as its /64, the smallest block one customer is given, so rotating the rest of it buys nothing.
 pub fn client_ip(peer: IpAddr, forwarded: &[&str], proxies: usize) -> String {

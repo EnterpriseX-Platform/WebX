@@ -1,7 +1,6 @@
 // Which workspace is a person's, in the engine (src/utils/custom-role.ts adminTenantFor) and what the hook in src/index.ts does with a
-// request when it finds none. The engine read the first 500 workspaces only, so a person on the roster of the 501st was placed in no
-// workspace, and for such an account the hook applied none: no filter, no stamp, no ownership check, so they read and wrote every
-// workspace's rows (third independent read of the sign-in closure, 18 Dec 2026, finding 1).
+// request when it finds none. The engine reads the list of workspaces to its end, so a person on the roster of the 501st is placed in
+// it, and an admin account the map has no workspace for is refused by the hook, not left to read and write every workspace's rows.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { adminTenantFor, invalidateAdminTenants } from '../src/utils/custom-role';
@@ -45,8 +44,8 @@ test('the two readers of the list read it to its end, a page at a time', async (
   assert.equal(active[1199].key, 'w1201');
 });
 
-// What reads the list is the console and the public sites; they are what stopped at 200 and at 500 workspaces, so each is asked here, with
-// the workspace it must find as the 1201st (a test of the two readers above leaves any of them on a read of its own green).
+// What reads the list is the console and the public sites; each is asked here, with the workspace it must find as the 1201st (a test of
+// the two readers above leaves any of them on a read of its own green).
 
 test('the console reaches the 1201st workspace: an operator lists every workspace and writes the one it names; an editor, theirs', async () => {
   const f = fakeStrapi(registry(1201), { accounts: { 1: ['strapi-super-admin'], 2: ['strapi-editor'] } });
@@ -110,7 +109,7 @@ test('an admin account that is no Super Admin and that no workspace lists is ref
   await assert.rejects(hook({ uid: 'api::page.page', action: 'findMany', params: {} }, async () => []), /belongs to no workspace/);
 });
 
-test('a Super Admin on no roster acts on every workspace, as before: the scheduler and an operator', async () => {
+test('a Super Admin on no roster acts on every workspace: the scheduler and an operator', async () => {
   const f = fakeStrapi(registry(1300));
   f.setRequest(person('scheduler@webx.local', SUPER));
   const ctx: any = { uid: 'api::page.page', action: 'findMany', params: {} };
@@ -131,7 +130,7 @@ test('what is not an admin account is not asked: a visitor, a request that names
   const visitor: any = { uid: 'api::article.article', action: 'findMany', params: {} };
   await hook(visitor, async () => []);
   assert.ok(JSON.stringify(visitor.params.filters).includes('"w4"'), 'that workspace and no other');
-  // a site's own login (no admin roles): not an admin account, as it never was
+  // a site's own login (no admin roles): not an admin account
   f.setRequest({ state: { user: { email: 'v@x.test', role: { type: 'authenticated' } }, tenantKey: 'w4', tenantId: 4 }, get: header() });
   await hook({ uid: 'api::article.article', action: 'findMany', params: {} }, async () => []);
   // no request at all (the engine's own work at start)

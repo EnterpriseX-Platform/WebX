@@ -120,10 +120,10 @@ try {
   check("the summary counts them by default, and not when Strapi asks without its copies", all.complaint === 2 && all.application === 1 && own.complaint === 0 && own.application === 0 && own.registration === 0 && own["contact-message"] === 0, JSON.stringify([all, own]));
   check("only an engine the control plane knows can be left out", (await control("GET", "/forms/summary?exceptEngineCopies=drupal")).status === 400);
 
-  // a row an earlier run copied without the mark (simulated by taking it off) is marked when the tool meets it again
+  // a copy without the mark (made here by taking it off) is marked when the tool meets it again
   check("the mark can be taken off on its own", (await control("DELETE", "/records/complaint/cmp00000000000000000001a/engine-copy")).status === 200 && (await read("complaint", "cmp00000000000000000001a")).engineCopy === undefined);
   const again = (await run());
-  check("run again it skips what is there, marks what an older run left unmarked, and carries no file twice", again.code === 0 && /complaint: read 2: 0 added, 2 already there \(1 of them now marked as Strapi's copies\), 0 file\(s\) carried/.test(again.out) && /application: read 1: 0 added, 1 already there, 0 file\(s\) carried/.test(again.out) && (await read("complaint", "cmp00000000000000000001a")).engineCopy === "strapi", again.out + again.err);
+  check("run again it skips what is there, marks a copy that lacks the mark, and carries no file twice", again.code === 0 && /complaint: read 2: 0 added, 2 already there \(1 of them now marked as Strapi's copies\), 0 file\(s\) carried/.test(again.out) && /application: read 1: 0 added, 1 already there, 0 file\(s\) carried/.test(again.out) && (await read("complaint", "cmp00000000000000000001a")).engineCopy === "strapi", again.out + again.err);
   check("marking changes nothing else of the row", (await read("complaint", "cmp00000000000000000001a")).updatedAt === "2025-01-05T01:00:00.000Z");
 
   const filed = (await run("--default-tenant", "acme"));

@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
 
 // A single shared /privacy route — every tenant links here identically (the
-// contact form's required PDPA consent checkbox, the cookie banner) and none
-// of them had a page behind the link at all. Written to describe what this
-// codebase actually collects and where it actually goes (contact-message
-// rows via the contact form; consent-log rows via the cookie banner — see
-// a template's contact form and components/CookieConsent.tsx),
+// contact form's required PDPA consent checkbox, the cookie banner). It
+// describes what this codebase actually collects and where it actually goes
+// (contact-message rows via the contact form; consent-log rows via the cookie
+// banner — see a template's contact form and components/CookieConsent.tsx),
 // not generic filler — a citizen ticking a "collected per this policy" box
 // deserves a policy that describes the real system, not placeholder text.
 export const metadata: Metadata = {

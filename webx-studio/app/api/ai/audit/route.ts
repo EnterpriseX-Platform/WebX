@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { engineAuth, engineAuthHeaders } from "@/lib/engineAuth";
 import { structured, llmConfigured } from "@/lib/llm";
 import { STRAPI_URL } from "@/lib/config";
-import { resolveRequestTenantKey } from "@/lib/cms/governance";
+import { resolveRequestTenantKey, workspaceBrand } from "@/lib/cms/governance";
 import { CmsError } from "@/lib/cms/types";
 
 const TYPES = ["api::article.article", "api::service.service", "api::faq.faq", "api::landing.landing", "api::blog.blog"];
@@ -87,21 +87,18 @@ export async function POST(req: NextRequest) {
   let brandContrast: { ratio: number; ok: boolean } | null = null;
   if (tenant) {
     try {
-      const r = await fetch(STRAPI_URL + "/content-manager/collection-types/api::tenant.tenant?filters[key][$eq]=" + encodeURIComponent(tenant) + "&pageSize=1", { headers, cache: "no-store" });
-      if (r.ok) {
-        const j = await r.json();
-        const hex = (j.results ?? j.data ?? [])[0]?.brand?.primaryColor;
-        if (hex) {
-          const ratio = contrastRatio(hex, "#ffffff");
-          if (ratio != null) {
-            brandContrast = { ratio: Math.round(ratio * 100) / 100, ok: ratio >= 3 };
-            if (!brandContrast.ok) {
-              findings.push({
-                docId: "brand-color", contentType: "branding", title: "Brand accent color",
-                dimension: "WCAG", severity: "med",
-                message: `Accent color contrast too low (${brandContrast.ratio}:1 against white, needs 3:1)`,
-              });
-            }
+      // the workspace's own record is Studio's to read (its registry), not the caller's session's
+      const hex = (await workspaceBrand(tenant))?.primaryColor;
+      if (typeof hex === "string" && hex) {
+        const ratio = contrastRatio(hex, "#ffffff");
+        if (ratio != null) {
+          brandContrast = { ratio: Math.round(ratio * 100) / 100, ok: ratio >= 3 };
+          if (!brandContrast.ok) {
+            findings.push({
+              docId: "brand-color", contentType: "branding", title: "Brand accent color",
+              dimension: "WCAG", severity: "med",
+              message: `Accent color contrast too low (${brandContrast.ratio}:1 against white, needs 3:1)`,
+            });
           }
         }
       }

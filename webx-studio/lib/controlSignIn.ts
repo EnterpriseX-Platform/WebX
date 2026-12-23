@@ -2,10 +2,10 @@
 // decides whether they may sign in to the workspace, and how. Shared by the callback routes.
 //
 // Each workspace has its own callback address, /api/auth/sso/callback/<key>, registered at its provider, and a response is taken
-// only on the address of the workspace the sign-in was started for. Found in the C4 step 6 review (2026-12-01): with one address
-// for every workspace and both ways in, a workspace whose provider an attacker controls could have a member's code for another
-// workspace sent to Studio's callback, Studio would exchange it at the attacker's token endpoint (the sign-in in progress was the
-// attacker's workspace's), and the attacker could then finish that member's sign-in in their own browser (an OIDC mix-up).
+// only on the address of the workspace the sign-in was started for. With one address for every workspace and both ways in, a
+// workspace whose provider someone else controls could have a member's code for another workspace sent to Studio's callback,
+// Studio would exchange it at that provider's token endpoint (the sign-in in progress would be that workspace's), and the other
+// party could then finish that member's sign-in in their own browser (an OIDC mix-up).
 import "server-only";
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";

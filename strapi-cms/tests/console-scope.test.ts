@@ -1,10 +1,9 @@
 // The console's routes (src/api/console): which workspace an admin account acts on, and who may change a workspace's branding.
 //
 // A person who is no Super Admin acts in the one workspace the engine places them in: the newest roster that lists them (the map the hook
-// in src/index.ts scopes their content by, and Studio's). The console took the OLDEST roster that listed them, so for a person two
-// workspaces list the Branding screen wrote a different workspace from the one Studio showed (independent read of 18 Dec 2026, N1); and
-// it let any admin account change the branding, an Author included (Studio holds a person signed in through webx-control to an
-// administrator or an Editor).
+// in src/index.ts scopes their content by, and Studio's), so for a person two workspaces list the Branding screen writes the workspace
+// Studio shows. Who may change the branding is held to an administrator or an Editor, as Studio holds a person signed in through
+// webx-control to; an Author may not.
 import { test, beforeEach, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import consoleController from '../src/api/console/controllers/console';
@@ -84,7 +83,7 @@ test('a workspace named in the request is no choice for anyone but a Super Admin
   });
 });
 
-test('a Super Admin names the workspace, as before: one that is named, and a refusal for none', async () => {
+test('a Super Admin names the workspace: one that is named, and a refusal for none', async () => {
   const f = world();
   await asGlobal(f.strapi, async () => {
     const named = adminCtx(SUPER, 'ops@x.test', { query: { tenant: 'acme' }, body: { contact: { phone: '5' } } });
@@ -115,7 +114,7 @@ test('an Author does not change the branding; an Editor does', async () => {
   });
 });
 
-test('an account no workspace lists acts in none, and one taken off the roster in the last half minute is no longer served', async () => {
+test('an account no workspace lists acts in none, and one taken off the roster in the last half minute is not served', async () => {
   const f = world();
   await asGlobal(f.strapi, async () => {
     const stranger = adminCtx(EDITOR, 'stranger@x.test', { body: { contact: { phone: '7' } } });
@@ -138,9 +137,9 @@ test('an account no workspace lists acts in none, and one taken off the roster i
   });
 });
 
-// ---- a workspace's own service account (C4 step 10, independent read of 18 Dec 2026, E4): it is on no roster, so the routes placed it in
-// none, and a person signed in through webx-control in a workspace with a credential of its own had no Branding and no footer screen.
-// It acts in the workspace webx-control's signed token names, when that is its own, for the person and the role the token names.
+// ---- a workspace's own service account (C4 step 10): it is on no roster, so it acts in the workspace webx-control's signed token names,
+// when that is its own, for the person and the role the token names: a person signed in through webx-control in a workspace with a
+// credential of its own has the Branding and the footer screens.
 
 const throughAccount = (account: number, email: string, header: Record<string, string>, extra: Record<string, any> = {}) =>
   adminCtx(account, email, { header, ...extra });
@@ -216,7 +215,7 @@ test("its export is the workspace's for a role that reads all of its content, an
   });
 });
 
-test("a person the roster places is placed as before, with or without a token beside it", async () => {
+test("a person the roster places is placed by the roster, with or without a token beside it", async () => {
   const f = world();
   await asGlobal(f.strapi, async () => {
     const ctx = adminCtx(EDITOR, 'ann@acme.test', { header: actingHeaders('globex', 'author'), body: { contact: { phone: 'r' } } });

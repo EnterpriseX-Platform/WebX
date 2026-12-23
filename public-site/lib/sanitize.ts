@@ -1,13 +1,11 @@
 // Sanitizes CMS-authored HTML before it reaches dangerouslySetInnerHTML.
-// Found in a full-codebase audit (2026-09-12): no sanitizer existed anywhere
-// in this app's rendering chain — every rich-text/custom-block-template
-// field flowed straight from Strapi/WordPress into the DOM unescaped. A
-// content editor is a semi-trusted actor, but this is still the single
+// Every rich-text/custom-block-template field comes from Strapi/WordPress,
+// and a content editor is a semi-trusted actor: this is the single
 // biggest stored-XSS surface against citizens visiting these government
 // sites (one over-permissioned custom role, or one compromised editor
-// account, becomes site-wide script execution with no second layer of
-// defense). Applied at every actual dangerouslySetInnerHTML call site for
-// genuine CMS body/rich-text/custom-block content — NOT at EmbedBlock,
+// account, would otherwise become site-wide script execution with no second
+// layer of defense). Applied at every actual dangerouslySetInnerHTML call
+// site for genuine CMS body/rich-text/custom-block content — NOT at EmbedBlock,
 // which deliberately executes admin-authored <script> content by design
 // (gated server-side by governance.ts's embedCode permission instead).
 import sanitizeHtml from "sanitize-html";
@@ -51,7 +49,7 @@ const OPTIONS: sanitizeHtml.IOptions = {
   // A crafted href like "  javascript:..." (leading whitespace/control
   // chars) can slip past some naive scheme checks — this library already
   // guards against that internally, but transformTags below adds a second,
-  // independent belt-and-suspenders check on every anchor's own href.
+  // separate belt-and-suspenders check on every anchor's own href.
   transformTags: {
     a: (tagName, attribs) => {
       const href = String(attribs.href || "");
@@ -63,9 +61,8 @@ const OPTIONS: sanitizeHtml.IOptions = {
     },
     // sanitize-html's allowedAttributes only checks attribute NAMES, not
     // values — allowing `style` globally (for custom block templates' own
-    // inline styling) also let a CSS-based script vector through
-    // unfiltered: `style="background:url(javascript:alert(1))"` survived
-    // testing during the same audit this sanitizer was added for. Largely
+    // inline styling) would let a CSS-based script vector through
+    // unfiltered: `style="background:url(javascript:alert(1))"`. Largely
     // dead in current browsers (modern engines don't execute javascript:
     // from CSS url()), but cheap to close outright rather than leave a
     // known-bad value sitting in a hardened allowlist.
@@ -87,10 +84,9 @@ export function sanitizeCmsHtml(html: unknown): string {
 /** JSON.stringify() does not escape "<", so a CMS-authored string (e.g. an
  * FAQ answer) containing a literal "</script>" breaks out of a
  * `<script type="application/ld+json">` tag and lets an attacker-controlled
- * sibling tag execute — a well-known JSON-in-HTML injection vector, found
- * live in FaqBlock.tsx/Faqs.tsx's JSON-LD output during the same audit that
- * added sanitizeCmsHtml above. Use for any JSON.stringify() output going
- * into dangerouslySetInnerHTML inside a <script> tag. */
+ * sibling tag execute — a well-known JSON-in-HTML injection vector. Use for
+ * any JSON.stringify() output going into dangerouslySetInnerHTML inside a
+ * <script> tag (FaqBlock.tsx/Faqs.tsx's JSON-LD output, for one). */
 export function jsonForScript(value: unknown): string {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }

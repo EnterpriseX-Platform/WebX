@@ -2,16 +2,15 @@
    backup-db.js — สำรองฐานข้อมูล (Backup Data + DR RPO)
    • SQLite: คัดลอกไฟล์ .tmp/data.db → backups/data-YYYYMMDD-HHmmss.db
    • PostgreSQL: เรียก pg_dump (อ่านค่าจาก env DATABASE_*)
-   • MySQL: เรียก mysqldump (เพิ่มเข้ามาสำหรับ wp-db-backup service —
-     WordPress ใช้ MySQL ไม่ใช่ Postgres; เดิมสคริปต์นี้สำรองเฉพาะฐานข้อมูล
-     Strapi เท่านั้น ทำให้เนื้อหาจริงของ workspace ที่ใช้ WordPress (อยู่ใน WordPress
-     ทั้งหมด) ไม่มีการสำรองข้อมูลเลย — gap audit)
+   • MySQL: เรียก mysqldump (สำหรับ wp-db-backup service — WordPress ใช้
+     MySQL ไม่ใช่ Postgres; เนื้อหาจริงของ workspace ที่ใช้ WordPress อยู่ใน
+     WordPress ทั้งหมด จึงสำรองฐานข้อมูล WordPress ด้วย ไม่ใช่เฉพาะฐานข้อมูล Strapi)
    • ไฟล์อัปโหลด (uploads): ถ้าตั้ง env UPLOADS_SRC ไว้ (docker-compose.yml
      mount volume strapi-uploads หรือ wp-content-data ไว้ที่เส้นทางนี้) จะ
      tar.gz สำรองไว้ด้วย — ครบตาม DEPLOY.md checklist "Backups: nightly
      pg_dump/mysqldump + the uploads volume". UPLOAD_PREFIX แยกชื่อไฟล์เมื่อ
      สคริปต์เดียวกันนี้รันเป็นหลาย service เขียนลง backup dir เดียวกัน
-     (db-backup ใช้ค่าเดิม "uploads", wp-db-backup ตั้งเป็น "wp-content")
+     (db-backup ใช้ค่าเริ่มต้น "uploads", wp-db-backup ตั้งเป็น "wp-content")
    เก็บย้อนหลัง KEEP ชุดล่าสุด (ลบที่เก่ากว่า) — รองรับตั้ง cron รายวัน/ราย ชม.
    ใช้: node scripts/backup-db.js
    ============================================================ */
@@ -44,8 +43,8 @@ try {
     // already is) — same "don't block the live site for a backup" goal
     // pg_dump gets for free. --no-tablespaces: the wp-db-backup service's
     // own DB user is deliberately non-root/least-privilege (same
-    // WORDPRESS_DB_USER wordpress itself connects with) — confirmed live,
-    // without this flag mysqldump still succeeds but prints "Access denied
+    // WORDPRESS_DB_USER wordpress itself connects with) — without this
+    // flag mysqldump still succeeds but prints "Access denied
     // ... PROCESS privilege" to stderr on every run trying to dump
     // tablespace metadata no restore of THIS database actually needs.
     const cmd = `mysqldump -h ${process.env.DATABASE_HOST || 'localhost'} -P ${process.env.DATABASE_PORT || 3306} -u ${process.env.DATABASE_USERNAME} --single-transaction --no-tablespaces ${process.env.DATABASE_NAME} > "${out}"`;

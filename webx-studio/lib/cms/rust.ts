@@ -29,8 +29,8 @@ function withoutTenant<T>(data: T): T {
 }
 
 // What a list query may name. The field, the operator, the sort and the status come from the request (lib/cms/route-helpers.ts parseQuery
-// takes ?filter= as JSON) and went into the query string as they came, as the Strapi adapter's once did (strapi.ts buildQuery, the C4 step 6
-// review): a sort of "title&status=draft" added a parameter of its own. What the engine's list route takes is in rust-engine/src/main.rs
+// takes ?filter= as JSON), so they are checked before they go into the query string, as strapi.ts buildQuery's are (C4 step 6): a sort of
+// "title&status=draft" would add a parameter of its own. What the engine's list route takes is in rust-engine/src/main.rs
 // (write_api) and query.rs: any field name, a sort on a field with no dot, a status of draft, published or modified, and the operators
 // $eq, $ne, $contains, $startsWith, $null and $notNull. Studio's FilterOp has no word for the last three, and the two it has that the
 // engine does not know ($gte, $lte) get a 400 there ("unsupported filter operator"). So what passes here is what Studio can ask and the

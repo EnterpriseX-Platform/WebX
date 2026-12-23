@@ -230,8 +230,8 @@ pub fn load_drafts(conn: &Connection) -> Result<Vec<(String, String, String, Val
     Ok(out)
 }
 
-/// Save a draft. As SQLite's INSERT OR REPLACE did, a draft saved again is written anew, so it comes last in
-/// `load_drafts`' order (the order the engine lists drafts in after a restart).
+/// Save a draft. A draft saved again is written anew (deleted, then inserted: what INSERT OR REPLACE does in SQLite), so it comes
+/// last in `load_drafts`' order (the order the engine lists drafts in after a restart).
 pub fn save_draft(conn: &Connection, plural: &str, tenant: &str, locale: &str, doc_id: &str, data: &Value) -> Result<(), String> {
     let tx = conn.transaction().map_err(e)?;
     tx.execute("DELETE FROM drafts WHERE type=?1 AND tenant=?2 AND locale=?3 AND document_id=?4", params![plural, tenant, locale, doc_id]).map_err(e)?;

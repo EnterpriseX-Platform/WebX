@@ -263,7 +263,7 @@ describe("a pending sign-in", () => {
     }
   });
 
-  it("is not the old cookie, the engine's token and e-mail as JSON", () => {
+  it("is not a value that holds the engine's token and e-mail as JSON", () => {
     assert.equal(pending.openMfaPending(JSON.stringify(state), { now: T0 }), null);
     assert.equal(pending.openMfaPending(encodeURIComponent(JSON.stringify(state)), { now: T0 }), null);
   });

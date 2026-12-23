@@ -1,10 +1,10 @@
 // A page's saved versions (api::page-version.page-version: the whole page, as an editor saw it, saved by the Visual Builder before each
 // save and by the WebX Agent before each edit) are bookkeeping rows. They carry their workspace's key as a plain string, the engine's tenant
-// hook does not look at it, and Studio reads and writes them on the scheduler's credential, so what scoped them was Studio's own rules, and
-// the generic content routes had none for this type: any member of any workspace, a plain Author included, listed, read, changed and deleted
-// every workspace's page snapshots. Called here as members of two made-up workspaces, in this process, against an engine faked by tables of
-// rows (tests/helpers/fake-engine.ts) and, for the second half, against a control plane that holds the rows instead (the two stores are
-// asked the same questions); nothing here reaches a network or a key.
+// hook does not look at it, and Studio reads and writes them on the scheduler's credential, so what keeps one workspace's versions from
+// another's is Studio's own rules (lib/cms/governance.ts, versionIsMine): a member lists, reads, changes and deletes the versions of their
+// own workspace only. Called here as members of two made-up workspaces, in this process, against an engine faked by tables of rows
+// (tests/helpers/fake-engine.ts) and, for the second half, against a control plane that holds the rows instead (the two stores are asked
+// the same questions); nothing here reaches a network or a key.
 import { describe, it, before, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { SECRET, STRAPI, api, callsFor, idsOf, installFakeEngine, onFetch, removeFakeEngine, resetWorld, show, world } from "./helpers/fake-engine";
@@ -32,7 +32,8 @@ beforeEach(() => {
     // from before Studio stamped the key: the page's workspace's, and a page that is gone leaves it nobody's
     { documentId: "pv-old-1", documentRef: "land-acme-1", contentType: LANDING, label: "from before the key was stamped", data: page("ACME home", "ACME old text"), createdAt: "2026-06-01T09:00:00.000Z" },
     { documentId: "pv-old-2", documentRef: "land-gone", contentType: LANDING, label: "of a page that was deleted", data: page("Gone", "GONE old text"), createdAt: "2026-05-01T09:00:00.000Z" },
-    // made since, with no key: not made by Studio (it has stamped one since 2026-09-06), so nobody's, whatever page it names
+    // made after the cutoff (VERSIONS_KEYED_FROM in lib/cms/governance.ts) with no key: Studio stamps one on every version it makes, so
+    // this was not made by Studio and is nobody's, whatever page it names
     { documentId: "pv-keyless-new", documentRef: "land-acme-1", contentType: LANDING, label: "made through the route with no key", data: page("ACME home", "PLANTED text"), createdAt: "2026-12-01T09:00:00.000Z" },
   ];
 });
@@ -69,16 +70,17 @@ function controlPlane(url: string, init?: RequestInit): Response {
   return json({ data: row });
 }
 
-describe("the fake engine answers as the measured engine did", () => {
-  it("hands an Editor every workspace's page versions, and answers an Author with none (but Studio reads them on its own credential)", async () => {
+describe("the fake engine answers as the measured engine does", () => {
+  it("answers an Editor and an Author none of the page versions, as rows or as a list (Studio reads them on its own credential)", async () => {
     const raw = async (who: string, id = "") => {
       const r = await fetch(`${STRAPI}/content-manager/collection-types/${VERSION}${id ? "/" + id : ""}`, { headers: { authorization: "Bearer legacy-" + who, "x-internal-secret": SECRET } });
       return { status: r.status, json: await r.json() };
     };
-    assert.equal((await raw("ann")).json.results.length, ALL_VERSIONS.length);
-    assert.equal((await raw("ann", "pv-globex-1")).status, 200);
-    assert.equal((await raw("abe")).json.results.length, 0);
-    assert.equal((await raw("abe", "pv-acme-1")).status, 403);
+    for (const who of ["ann", "abe", "nan"]) {
+      assert.equal((await raw(who)).status, 403, who + " list");
+      assert.equal((await raw(who, "pv-globex-1")).status, 403, who + " row");
+    }
+    assert.equal((await raw("scheduler")).json.results.length, ALL_VERSIONS.length, "the shared account reads them all");
   });
 });
 
@@ -150,7 +152,7 @@ for (const held of [false, true]) {
       assert.equal(plainly.status, 200, show(plainly.json));
       assert.equal(world.tables[VERSION].find((r) => r.label === "planted")?.tenantKey, "acme");
       assert.equal(world.tables[VERSION].find((r) => r.label === "no key sent")?.tenantKey, "acme");
-      // so the other workspace's History panel for that page shows what it always showed
+      // so the other workspace's History panel for that page shows only its own versions
       const history = await api.list("nan", VERSION, { filter: [{ field: "documentRef", op: "eq", value: "land-globex-1" }, { field: "contentType", op: "eq", value: LANDING }] });
       assert.deepEqual(idsOf(history), ["pv-globex-1"]);
     });
@@ -211,7 +213,7 @@ for (const held of [false, true]) {
       const history = (who: string, page: string, more: { sort?: string; pageSize?: number } = {}) =>
         api.list(who, VERSION, { sort: "createdAt:DESC", pageSize: 50, ...more, filter: [{ field: "documentRef", op: "eq", value: page }, { field: "contentType", op: "eq", value: LANDING }] });
       // the Editor of the page's workspace: the versions that carry its key, and (where the engine holds them) the one from before it; never
-      // the one that names the page and was made since without a key, which is not Studio's
+      // the one that names the page and has no key though it was made after the cutoff (VERSIONS_KEYED_FROM), which is not Studio's
       const ann = await history("ann", "land-acme-1");
       assert.equal(ann.status, 200, show(ann.json));
       // (the control plane faked here does not sort: for rows it holds the ids are compared as a set)
@@ -258,12 +260,12 @@ for (const held of [false, true]) {
       assert.deepEqual(idsOf(other), []);
     });
 
-    it("are all reached by the platform's own administrator, who is in no workspace, as before", async () => {
+    it("are all reached by the platform's own administrator, who is in no workspace", async () => {
       assert.deepEqual(idsOf(await api.list("root", VERSION)).sort(), ALL_VERSIONS);
       for (const id of ["pv-old-1", "pv-old-2", "pv-keyless-new", "pv-globex-1"]) assert.equal((await api.get("root", VERSION, id)).status, 200, id);
     });
 
-    it("are refused to an account that is on no workspace's roster, as before", async () => {
+    it("are refused to an account that is on no workspace's roster", async () => {
       assert.equal((await api.list("dan", VERSION)).status, 403);
       assert.equal((await api.get("dan", VERSION, "pv-globex-1")).status, 403);
       assert.equal((await api.post("dan", VERSION, { documentRef: "x", contentType: LANDING, data: {} })).status, 403);

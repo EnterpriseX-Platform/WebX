@@ -42,7 +42,7 @@ export function contentActionOf(action: string): ContentAction {
   return 'update';
 }
 
-/** The Strapi role name field policies are written for, for a base role: field policies still match Strapi's role names
+/** The Strapi role name field policies are written for, for a base role: field policies match Strapi's role names
  * (api::field-policy.field-policy), so a person acting on a token is policed as the Strapi role their base role stands for. */
 export function policyRoleName(role: string | null): string | null {
   if (role === 'admin' || role === 'editor') return 'Editor';

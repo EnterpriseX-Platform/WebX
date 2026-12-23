@@ -11,9 +11,7 @@
 // at all when the visitor prefers reduced motion — hides it first. If this
 // component never mounts (JS blocked, an error, whatever), content already
 // rendered at full opacity simply stays that way; there's no failure mode
-// where a real visitor sees permanently-invisible content, the same
-// constraint an earlier revision of this exact codebase already documented
-// for both tenants' now-superseded inert ".reveal" hook.
+// where a real visitor sees permanently-invisible content.
 import { useEffect } from "react";
 
 export default function ScrollReveal() {

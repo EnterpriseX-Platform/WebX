@@ -13,8 +13,8 @@ type Dim = { key: string; status: "pass" | "warn"; detail: string; href: string 
 export default function Compliance() {
   const { t } = useLang();
   const { currentKey } = useTenant();
-  // no fixed-workspace fallback — silently scored a DIFFERENT real tenant's
-  // compliance posture for any session whose own tenant hasn't resolved yet.
+  // no fixed-workspace fallback — a session whose own tenant hasn't resolved
+  // yet gets an empty key, never a DIFFERENT real tenant's compliance posture.
   const tenant = currentKey && currentKey !== "workspace" ? currentKey : "";
   const [dims, setDims] = useState<Dim[]>([]);
   const [scanned, setScanned] = useState<number | null>(null);

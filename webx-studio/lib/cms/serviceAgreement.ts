@@ -192,7 +192,7 @@ export function toStored(figures: AgreementFigures, savedAt: string): StoredAgre
 }
 
 /** What the row holds, read back with every figure checked again as it was on the way in: anything the row holds that is not a
- * figure (a hand-edited row, an older version) is not set rather than shown. */
+ * figure (a hand-edited row, say) is not set rather than shown. */
 export function readStored(raw: unknown): { figures: AgreementFigures; updatedAt: string | null } {
   let value: unknown = raw;
   if (typeof value === "string") { try { value = JSON.parse(value); } catch { value = null; } }

@@ -1,11 +1,13 @@
 /**
  * สร้างหมายเลขอ้างอิง REF-JOB-<พ.ศ.>-<6 หลัก> (คำนำหน้า: WEBX_REF_PREFIX) ฝั่งเซิร์ฟเวอร์ + ส่งอีเมลยืนยันรับสมัคร
- * + เข้ารหัส PII (name/email/phone) ก่อนบันทึก, ถอดรหัสตอนอ่าน — เดิม field
- * เหล่านี้เก็บเป็น plaintext ทั้งหมด (audit gap, เหมือน complaint's own fix —
+ * + เข้ารหัส PII (name/email/phone) ก่อนบันทึก, ถอดรหัสตอนอ่าน (PDPA:
+ * encryption at rest, เหมือน complaint —
  * ดู content-types/complaint/lifecycles.ts's comment สำหรับรายละเอียด)
  */
 import { encryptFields, decryptFields } from '../../../../utils/pii-crypto';
 import { refPrefix } from '../../../../utils/default-tenant';
+import { errors } from '@strapi/utils';
+import { addressRefusal, isPlainAddress } from '../../../../utils/email-message';
 
 const PII_FIELDS = ['name', 'email', 'phone'];
 
@@ -18,6 +20,11 @@ function genRef(): string {
 export default {
   async beforeCreate(event: any) {
     const { data } = event.params;
+    // the confirmation goes to this address: one plain address or none, refused here where the entry is made and checked again where the
+    // mail is sent (utils/email-message.ts)
+    if (typeof data.email === 'string') data.email = data.email.trim();
+    const refused = addressRefusal(data.email);
+    if (refused) throw new errors.ValidationError(refused);
     if (!data.ref) data.ref = genRef();
     if (data.stage == null) data.stage = 0;
     encryptFields(data, PII_FIELDS);
@@ -30,6 +37,8 @@ export default {
     // ถอดรหัสก่อนใช้ result.email ด้านล่าง (ถูกเข้ารหัสไปแล้วตอน beforeCreate)
     decryptFields(result, PII_FIELDS);
     if (!result?.email) return;
+    // one plain address and no more: an entry made some other way than the form may hold another sort of text, and the mail goes to no list
+    if (!isPlainAddress(result.email)) { strapi.log.warn('[application] confirmation email not sent: the e-mail address is not one plain address'); return; }
     try {
       await (strapi as any).plugin('email').service('email').send({
         to: result.email,

@@ -237,7 +237,7 @@ test("someone whose Strapi account is inactive but whose WordPress account signs
   const { users, notes } = mapUsers(strapiPeople, ts, { wordpressUsers: wpUsers, isServiceAccount: isService, promote: ["umbrella:shop@example.org"] });
   assert.deepEqual(byEmail(users, "bob@example.org").body, { name: "Bob", disabled: false, superAdmin: false, memberships: [{ tenantKey: "hooli", role: "editor", customRole: null }] });
   assert.ok(notes.some((n) => n.includes("bob@example.org: the Strapi account is inactive or blocked, so acme is left out; the WordPress workspaces (hooli) are kept")));
-  // without WordPress's users the same person is disabled, as before
+  // without WordPress's users the same person is disabled, like any inactive or blocked Strapi account
   assert.equal(byEmail(mapUsers(strapiPeople, ts).users, "bob@example.org").body.disabled, true);
 });
 

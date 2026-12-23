@@ -1,4 +1,6 @@
 import { factories } from '@strapi/strapi';
+import { markFilesMadeHere } from '../../../utils/media-links';
+import { addressRefusal } from '../../../utils/email-message';
 
 /**
  * Complaint controller — เพิ่ม endpoint ติดตามสถานะแบบปลอดภัย (ค้นด้วย ref เท่านั้น)
@@ -17,6 +19,10 @@ export default factories.createCoreController('api::complaint.complaint', ({ str
     else if (body.data && typeof body.data === 'object') data = body.data;
     else data = { type: body.type, subject: body.subject, detail: body.detail, anonymous: body.anonymous === 'true' || body.anonymous === true, name: body.name, email: body.email, phone: body.phone, date: body.date };
 
+    // the acknowledgement goes to this address: one plain address or none, refused before a file is stored for an entry that is not made
+    const refused = data.anonymous ? null : addressRefusal(data.email);
+    if (refused) { ctx.status = 400; ctx.body = { error: { status: 400, name: 'ValidationError', message: refused } }; return; }
+
     const files = ctx.request.files || {};
     const file = files['files.attachment'] || files.attachment || files.file;
     let attachmentId: number | null = null;
@@ -26,6 +32,7 @@ export default factories.createCoreController('api::complaint.complaint', ({ str
       try {
         const uploaded = await strapi.plugin('upload').service('upload').upload({ data: {}, files: f });
         attachmentId = uploaded?.[0]?.id ?? null;
+        markFilesMadeHere(ctx, [attachmentId]); // the entry below links what this request made (utils/media-links.ts)
       } catch (e) { /* อัปโหลดล้มเหลว → บันทึกเรื่องต่อไปโดยไม่มีไฟล์ */ }
     }
 

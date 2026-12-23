@@ -8,11 +8,10 @@
 // This is a REAL, standing credential, not a display-only placeholder — it
 // becomes the actual login for every admin-created account, and (via
 // selfServeSignup/ssoLogin) the never-seen-by-a-human password behind every
-// SSO JIT-provisioned shadow Strapi admin account. Used to be generated with
-// Math.random(), which is not cryptographically secure — found in a
-// full-codebase audit (2026-09-12); contrast lib/totp.ts's own recovery-code
-// generator in the same codebase, which already used crypto.randomInt
-// correctly. Switched to crypto.randomInt throughout.
+// SSO JIT-provisioned shadow Strapi admin account. So it is drawn with
+// crypto.randomInt throughout, never Math.random(), which is not
+// cryptographically secure (as lib/totp.ts's own recovery-code generator
+// also does).
 import { randomInt } from "crypto";
 
 const LOWER = "abcdefghjkmnpqrstuvwxyz"; // no i/l/o — avoid visual ambiguity when shown once

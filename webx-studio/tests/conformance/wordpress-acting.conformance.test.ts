@@ -227,7 +227,7 @@ describe("WordPress believes who is acting only from webx-control's signed token
     assert.equal(post.status, 201, JSON.stringify(post.json));
     made.push({ type: "posts", id: post.json.id });
     assert.equal((await wp("GET", `/wp/v2/posts/${post.json.id}/revisions`, editor())).status, 403, "an entry's revisions");
-    // without a token the account is the scheduler's own, as before (step 10 scopes that)
+    // without a token the account is the scheduler's own (step 10 scopes that)
     assert.equal((await wp("GET", "/wp/v2/users/me?context=edit")).status, 200);
   });
 
@@ -246,7 +246,7 @@ describe("WordPress believes who is acting only from webx-control's signed token
     // with its own workspace's token it works for the person the token names
     const r = await create(editor(), `${prefix} through the workspace's own account`, {}, svc);
     assert.equal(r.status, 201, JSON.stringify(r.json));
-    // workspace A's credential with workspace B's token: refused (the leak test)
+    // workspace A's credential with workspace B's token: refused
     assert.equal((await list2(otherEditor(), svc)).status, 403, "another workspace's token");
     assert.equal((await create(otherEditor(), `${prefix} svc elsewhere`, { wtenant: [terms[OTHER]] }, svc)).status, 403);
     // on its own, nothing

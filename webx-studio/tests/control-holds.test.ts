@@ -1,4 +1,4 @@
-// C3's rest (2026-12-01): field policies, menu items and the workspaces' own records move to webx-control one at a time, once the
+// C3's rest: field policies, menu items and the workspaces' own records move to webx-control one at a time, once the
 // operator names each in WEBX_CONTROL_HOLDS. A menu item is published there by having a publishedAt; a workspace's record is read
 // from there and written to Strapi first (the engines still scope their content by it), then copied whole, with Strapi's id.
 import { describe, it, before, after, beforeEach } from "node:test";
@@ -79,7 +79,7 @@ describe("what webx-control holds of C3's rest is named by the operator", () => 
 });
 
 describe("a workspace's record held by webx-control (WEBX_CONTROL_HOLDS=tenant)", () => {
-  it("without the switch it is Strapi's, as before", async () => {
+  it("without the switch it is Strapi's", async () => {
     delete process.env.WEBX_CONTROL_HOLDS;
     const { strapiAdapter } = await import("../lib/cms/strapi");
     assert.equal(lib.gov.tenantStore(), strapiAdapter);

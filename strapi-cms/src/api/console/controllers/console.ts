@@ -8,15 +8,16 @@
 import { controlConfig, controlRecords } from '../../../utils/control-plane';
 import { CONTROL_COLLECTION, mergeExportRows } from '../../../utils/form-export';
 import { allTenantRows } from '../../../utils/tenants';
-import { accountsOf, actsAsSuperAdmin, isAdministrator, mayChangeBranding, mayExport, placedFor, roleCodes } from '../../../utils/admin-scope';
+import { accountsOf, actingHold, actsAsSuperAdmin, isAdministrator, mayChangeBranding, mayExport, placedFor, roleCodes, type Held } from '../../../utils/admin-scope';
 import { isServiceAccount } from '../../../utils/service-accounts';
+import { keyOf, tenantParam } from '../../../utils/tenant-param';
 
 const lc = (s: any) => String(s || '').toLowerCase();
 
 /** Why one of a workspace's administrators may not put these addresses on its roster, or null. The refusals of Studio's Add, one answer
  * whichever it is: an address another workspace lists, an address the engine already has an account for (an operator's, the scheduler's, a
  * person's whom no roster lists) and a service account's address by name are an operator's to add, since the engine places whoever a roster
- * lists in that workspace and no other (independent read of 18 Dec 2026, E3 and N3). */
+ * lists in that workspace and no other. */
 async function refusalToAdd(strapi: any, target: any, added: string[]): Promise<{ status: number; error: string } | null> {
   const operators = { status: 409, error: 'ไม่สามารถเพิ่มบัญชีนี้ได้: เป็นสมาชิกของหน่วยงานอื่นอยู่แล้ว หรือเป็นบัญชีของผู้ดูแลระบบหรือบัญชีบริการ ต้องให้ผู้ดูแลระบบส่วนกลางเป็นผู้เพิ่ม' };
   if (added.some((a) => isServiceAccount(a))) return operators;
@@ -33,12 +34,23 @@ async function refusalToAdd(strapi: any, target: any, added: string[]): Promise<
 
 const isSuperAdmin = (strapi: any, admin: any) => actsAsSuperAdmin(strapi, admin);
 
-/* Which workspace a request acts on. A Super Admin names it (?tenant=), as the routes always had it. Anyone else acts in the one the engine
- * places them in, the newest roster that lists them (utils/admin-scope.ts placedTenant, the map the hook scopes their content by): these
- * routes took the OLDEST roster that listed them, so for a person two workspaces list the Branding screen wrote another workspace from the
- * one Studio showed (independent read of 18 Dec 2026, N1). A workspace's own service account is on no roster: it acts in the workspace that
+/** The workspace a Super Admin's request acts on: the one it names (?tenant=, one string), or, for a request made for a person (webx-control's
+ * acting headers), the one those headers hold it to (utils/admin-scope.ts). `named` is false for a request that names none; `row` is the
+ * workspace's record, undefined where it names one nobody has (a name that is not one string is one). */
+async function actedOn(strapi: any, ctx: any, columns: string[]): Promise<{ refused?: string; held?: Held; named?: boolean; row?: any }> {
+  const hold = await actingHold(ctx);
+  if (hold?.refused) return { refused: hold.refused };
+  const asked = tenantParam(ctx.query);
+  const key = hold ? hold.held.key : keyOf(asked);
+  const row = key ? (await allTenantRows(strapi, columns).catch(() => [])).find((t: any) => t.key === key) : undefined;
+  return { held: hold?.held, named: Boolean(hold) || Boolean(asked.key) || asked.malformed, row };
+}
+
+/* Which workspace a request acts on. A Super Admin names it (?tenant=). Anyone else acts in the one the engine
+ * places them in, the newest roster that lists them (utils/admin-scope.ts placedTenant, the map the hook scopes their content by), which
+ * is the one Studio shows for a person two workspaces list. A workspace's own service account is on no roster: it acts in the workspace that
  * webx-control's token names, for the person the token names (placedFor), which is how a person signed in through webx-control in such a
- * workspace reaches the context, the branding and the export (E4: these refused the account, and so did main). */
+ * workspace reaches the context, the branding and the export. */
 
 export default {
   /**
@@ -74,13 +86,19 @@ location.replace(redirect);
     const strapi = (global as any).strapi;
     const admin = ctx.state.adminUser || {};
     const sup = await isSuperAdmin(strapi, admin);
+    // a request made for a person (webx-control's acting headers) is for the one workspace they name, and is shown no other
+    const hold = sup ? await actingHold(ctx) : null;
+    if (hold?.refused) { ctx.status = 403; ctx.body = { error: hold.refused }; return; }
 
-    // a Super Admin's: every workspace, read to the end (utils/tenants.ts: the first 200 were all this saw); anyone else's: the one the engine
+    // a Super Admin's: every workspace, read to the end (utils/tenants.ts); anyone else's: the one the engine
     // places them in, and no other, whatever else lists them
     const columns = ['key', 'name', 'adminEmails', 'brand', 'template', 'watermark', 'liveChat', 'footerColumns', 'contact', 'engine'];
     let visible: any[];
     let person = { email: admin.email, firstname: admin.firstname || '' };
-    if (sup) visible = await allTenantRows(strapi, columns).catch(() => []);
+    if (hold) {
+      visible = (await allTenantRows(strapi, columns).catch(() => [])).filter((t: any) => t.key === hold.held.key);
+      person = { email: hold.held.email || admin.email, firstname: '' };
+    } else if (sup) visible = await allTenantRows(strapi, columns).catch(() => []);
     else {
       const placed = await placedFor(strapi, ctx, columns).catch(() => undefined);
       visible = placed ? [placed.row] : [];
@@ -93,7 +111,7 @@ location.replace(redirect);
     const allowed = visible.filter((t: any) => (t.engine || 'strapi') !== 'wordpress');
 
     ctx.body = {
-      admin: { email: person.email, firstname: person.firstname, isSuper: sup },
+      admin: { email: person.email, firstname: person.firstname, isSuper: sup && !hold },
       tenants: allowed.map((t: any) => ({ key: t.key, name: t.name, brand: t.brand || {}, template: t.template || {}, watermark: t.watermark || {}, liveChat: t.liveChat || {}, footerColumns: t.footerColumns || [], contact: t.contact || {} })),
     };
   },
@@ -107,11 +125,14 @@ location.replace(redirect);
     const body = ctx.request.body || {};
     const columns = ['id', 'key', 'adminEmails', 'brand', 'template', 'watermark', 'liveChat', 'footerColumns', 'contact'];
     let target: any;
-    if (sup) { const k = lc(ctx.query.tenant); target = (await allTenantRows(strapi, columns).catch(() => [])).find((t: any) => t.key === k); }
-    else {
+    if (sup) {
+      const a = await actedOn(strapi, ctx, columns);
+      if (a.refused) { ctx.status = 403; ctx.body = { error: a.refused }; return; }
+      target = a.row;
+    } else {
       const placed = await placedFor(strapi, ctx, columns).catch(() => undefined);
       // as Studio holds a person signed in through webx-control (webx-studio/app/api/strapi): an administrator or an Editor changes a
-      // workspace's branding, an Author does not (this route took any admin account, whatever its role)
+      // workspace's branding, an Author does not
       if (!(placed ? mayChangeBranding(placed, codes) : codes.includes('strapi-editor'))) { ctx.status = 403; ctx.body = { error: 'บทบาทของคุณไม่มีสิทธิ์แก้ไขแบรนด์ของหน่วยงาน' }; return; }
       target = placed?.row;
     }
@@ -130,17 +151,14 @@ location.replace(redirect);
 
   /** ส่งออกข้อมูลฟอร์มเป็น Excel — admin-only, scope ตาม tenant
    *
-   * Was resolving its tenant from ctx.state.tenantId — the public,
-   * client-suppliable `?tenant=`/X-Tenant/Host resolution the global::tenant
-   * middleware sets for EVERY request, not the caller's own admin
-   * membership. Every sibling action in this file (updateBranding, users,
-   * updateUsers) already resolves tenant correctly (adminEmails membership
+   * Its tenant is the caller's own admin membership (adminEmails membership
    * for a non-super-admin, ?tenant= honored only for a confirmed super
-   * admin) — this was the one that wasn't, letting any tenant's editor
+   * admin), the same as every sibling action in this file (updateBranding,
+   * users, updateUsers) — not ctx.state.tenantId, the public,
+   * client-suppliable `?tenant=`/X-Tenant/Host resolution the global::tenant
+   * middleware sets for EVERY request, which would let any tenant's editor
    * export another tenant's complaints/applications/registrations/contact
-   * messages (PII) by just naming it in the query string. Found in a
-   * full-codebase audit (2026-09-12). Fixed to match the pattern already
-   * used by every other action here. */
+   * messages (PII) by just naming it in the query string. */
   async exportData(ctx: any) {
     const strapi = (global as any).strapi;
     const XLSX = require('xlsx');
@@ -157,8 +175,12 @@ location.replace(redirect);
     const admin = ctx.state.adminUser || {};
     const sup = await isSuperAdmin(strapi, admin);
     let target: any;
-    if (sup) { const k = lc(ctx.query.tenant); target = k ? (await allTenantRows(strapi, ['id', 'key', 'adminEmails']).catch(() => [])).find((t: any) => t.key === k) : null; }
-    else {
+    let named = false;
+    if (sup) {
+      const a = await actedOn(strapi, ctx, ['id', 'key', 'adminEmails']);
+      if (a.refused) { ctx.status = 403; ctx.body = { error: a.refused }; return; }
+      target = a.row ?? null; named = a.named;
+    } else {
       const placed = await placedFor(strapi, ctx, ['id', 'key', 'adminEmails']).catch(() => undefined);
       if (placed && !mayExport(placed)) { ctx.status = 403; ctx.body = { error: 'บทบาทของคุณไม่มีสิทธิ์ส่งออกข้อมูลของหน่วยงาน' }; return; }
       target = placed?.row;
@@ -168,7 +190,7 @@ location.replace(redirect);
     // "unscoped sees all" convention used elsewhere in this file/system);
     // one with an unrecognized ?tenant= gets an explicit error rather than
     // silently falling through to that same "export everything" behavior.
-    if (sup && ctx.query.tenant && !target) { ctx.status = 404; ctx.body = { error: 'ไม่พบหน่วยงานที่ระบุ' }; return; }
+    if (sup && named && !target) { ctx.status = 404; ctx.body = { error: 'ไม่พบหน่วยงานที่ระบุ' }; return; }
     const tenantId = target?.id;
     const tenantKey = target?.key;
 
@@ -204,12 +226,17 @@ location.replace(redirect);
     const admin = ctx.state.adminUser || {};
     const sup = await isSuperAdmin(strapi, admin);
     let target: any;
-    if (sup) { const k = lc(ctx.query.tenant); target = (await allTenantRows(strapi, ['key', 'name', 'adminEmails']).catch(() => [])).find((t: any) => t.key === k); }
-    else { target = (await placedFor(strapi, ctx, ['name']).catch(() => undefined))?.row; }
+    let held: Held | undefined;
+    if (sup) {
+      const a = await actedOn(strapi, ctx, ['key', 'name', 'adminEmails']);
+      if (a.refused) { ctx.status = 403; ctx.body = { error: a.refused }; return; }
+      target = a.row; held = a.held;
+    } else { target = (await placedFor(strapi, ctx, ['name']).catch(() => undefined))?.row; }
     if (!target) { ctx.status = 403; ctx.body = { error: 'ไม่พบหน่วยงานที่มีสิทธิ์' }; return; }
     // a Super Admin sees every account the engine has; anyone else the people their workspace's roster lists, and no other account (the
-    // engine's accounts are every workspace's, an operator's and the scheduler's: not theirs to list)
-    const users = sup
+    // engine's accounts are every workspace's, an operator's and the scheduler's: not theirs to list); so does a request made for a person
+    const wide = sup && !held;
+    const users = wide
       ? await strapi.db.query('admin::user').findMany({
         select: ['id', 'firstname', 'lastname', 'email', 'isActive', 'blocked'],
         populate: { roles: { select: ['name', 'code'] } }, limit: 500,
@@ -217,7 +244,7 @@ location.replace(redirect);
       : await accountsOf(strapi, target.adminEmails || []).catch(() => []);
     ctx.body = {
       tenant: { key: target.key, name: target.name, adminEmails: target.adminEmails || [] },
-      isSuper: sup,
+      isSuper: wide,
       users: users.map((u: any) => ({
         email: u.email, name: ((u.firstname || '') + ' ' + (u.lastname || '')).trim(),
         active: u.isActive !== false && u.blocked !== true,
@@ -237,13 +264,16 @@ location.replace(redirect);
     if (!Array.isArray(body.adminEmails)) { ctx.status = 400; ctx.body = { error: 'adminEmails ต้องเป็นรายการ' }; return; }
     let target: any;
     let placed: any;
-    if (sup) { const k = lc(ctx.query.tenant); target = (await allTenantRows(strapi, ['id', 'key', 'adminEmails']).catch(() => [])).find((t: any) => t.key === k); }
-    else { placed = await placedFor(strapi, ctx, ['customRoleAssignments']).catch(() => undefined); target = placed?.row; }
+    if (sup) {
+      const a = await actedOn(strapi, ctx, ['id', 'key', 'adminEmails']);
+      if (a.refused) { ctx.status = 403; ctx.body = { error: a.refused }; return; }
+      target = a.row;
+    } else { placed = await placedFor(strapi, ctx, ['customRoleAssignments']).catch(() => undefined); target = placed?.row; }
     if (!target) { ctx.status = 403; ctx.body = { error: 'ไม่พบหน่วยงานที่มีสิทธิ์แก้ไข' }; return; }
     // who is in a workspace is an administrator's to set, as Studio holds Add and Remove (a Super Admin names the workspace and sets it)
     if (!sup && !isAdministrator(placed, codes, admin.email)) { ctx.status = 403; ctx.body = { error: 'บทบาทของคุณไม่มีสิทธิ์แก้ไขรายชื่อผู้ดูแลของหน่วยงาน' }; return; }
     const clean = Array.from(new Set(body.adminEmails.map((e: any) => String(e).trim()).filter(Boolean)));
-    // and an administrator adds no one an operator adds (a Super Admin's list is as before): only the addresses that are new are asked
+    // and an administrator adds no one an operator adds (a Super Admin sets any list): only the addresses that are new are asked
     if (!sup) {
       const have = new Set((target.adminEmails || []).map(lc));
       const added = clean.filter((e: any) => !have.has(lc(e))) as string[];

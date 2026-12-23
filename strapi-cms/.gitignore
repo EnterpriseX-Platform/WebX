@@ -5,8 +5,8 @@
 .DS_Store
 .AppleDouble
 .LSOverride
-# macOS folder-icon resource file. Its name ends in a carriage return. Written bare, this pattern matched any
-# path called icon, which kept src/api/icon/ (the Icon content type) out of the repository.
+# macOS folder-icon resource file. Its name ends in a carriage return. Written bare, this pattern would match any
+# path called icon, which would keep src/api/icon/ (the Icon content type) out of the repository.
 Icon[]
 .Spotlight-V100
 .Trashes

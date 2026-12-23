@@ -2,10 +2,10 @@
 // AES-256-GCM, under a key this server derives (HKDF-SHA256) from STRAPI_INTERNAL_SECRET, the secret every install already has (the
 // compose file refuses to start without it, and it is never sent to a browser). Node's crypto only; no key of its own to set.
 //
-// First use: the password step of an engine sign-in whose account has a second factor (lib/mfaPending.ts). Until 15 Dec 2026 that step was
+// Used for the password step of an engine sign-in whose account has a second factor (lib/mfaPending.ts), which would otherwise be
 // answered with the engine's session token and refresh token in the clear, in an httpOnly cookie, to be promoted when a code came.
-// httpOnly keeps a cookie from the page's scripts, not from whoever typed the password: they read it from the response and set it as the
-// session themselves, and the code was never asked for.
+// httpOnly keeps a cookie from the page's scripts, not from whoever typed the password: they would read it from the response and set
+// it as the session themselves, and the code would never be asked for.
 //
 // A sealed value is "1." + base64url(iv ‖ ciphertext ‖ tag). The ciphertext is JSON {v, id, expiresAt, data}: a random id, the moment it
 // stops being good (the server's own clock, not the browser's cookie lifetime), and what the caller sealed. The purpose is a label the

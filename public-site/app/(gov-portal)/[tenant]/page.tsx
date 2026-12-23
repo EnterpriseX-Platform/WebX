@@ -4,11 +4,10 @@ import { listTenants } from "@/lib/cms";
 import { rootTenantKey } from "@/lib/edition";
 
 // One static page per gov-portal-template tenant, generated at build time —
-// this is what replaces the old client-side tenant-detect-then-rebrand-
-// after-load hack: the right tenant's HTML is served directly, nothing
-// re-brands after paint. Tenants of other templates (Phase 8) have their own
-// distinct design and their own literal routes instead of going through this
-// dynamic segment.
+// the right tenant's HTML is served directly, nothing re-brands after paint
+// (no client-side tenant-detect-then-rebrand-after-load). Tenants of other
+// templates (Phase 8) have their own distinct design and their own literal
+// routes instead of going through this dynamic segment.
 export async function generateStaticParams() {
   const tenants = await listTenants();
   const params = tenants

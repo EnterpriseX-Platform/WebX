@@ -14,8 +14,8 @@ type PubStatus = { building: boolean; lastBuiltAt: string | null; lastError: str
 export default function Status() {
   const { t } = useLang();
   const { currentKey } = useTenant();
-  // no fixed-workspace fallback — silently showed a DIFFERENT real tenant's audit
-  // feed for any session whose own tenant hasn't resolved yet.
+  // no fixed-workspace fallback — a session whose own tenant hasn't resolved
+  // yet gets an empty key, never a DIFFERENT real tenant's audit feed.
   const tenant = currentKey && currentKey !== "workspace" ? currentKey : "";
   const [svc, setSvc] = useState<{ k: string; up: boolean }[]>([]);
   const [activity, setActivity] = useState<any[]>([]);

@@ -26,7 +26,7 @@ const CORE_RULE_COUNT = 3;
 const WORKFLOW_EN = [
   "For a task that takes more than three steps, call set_plan first with a short checklist, then keep it current with update_plan: done with a short result such as the entry id, or blocked or skipped with the reason.",
   "Use ask_user only when you cannot continue without the user's decision, never to confirm work they already asked for.",
-  // Found live: one reply batching 15 drafts with full content never finished generating.
+  // One reply that batches many drafts with full content may never finish generating.
   "Send at most five tool calls in one reply, and keep draft content short (a title and a few sentences) unless the user asks for more. For bulk work, do a few items per turn.",
 ] as const;
 

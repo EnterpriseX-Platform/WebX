@@ -14,15 +14,13 @@ FROM node:24-slim AS run
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=1337
 # carry the fully-built app (dist/build/admin + native node_modules), owned
-# by the base image's own non-root `node` user (uid 1000) instead of root —
-# found running as root in a full-codebase audit (2026-09-12): the one
-# Dockerfile in this repo with no USER stanza (webx-studio's own already
-# has one, same pattern). Strapi's only writable path in production is
-# public/uploads (the strapi-uploads volume mounted there in
-# docker-compose.yml) — --chown here means that directory's ownership
-# inside the image is `node`, which the volume then inherits on first
-# creation (Docker copies a fresh named volume's mount point in from the
-# image, ownership included).
+# by the base image's own non-root `node` user (uid 1000) instead of root
+# (webx-studio's own Dockerfile has a USER stanza too, same pattern).
+# Strapi's only writable path in production is public/uploads (the
+# strapi-uploads volume mounted there in docker-compose.yml) — --chown here
+# means that directory's ownership inside the image is `node`, which the
+# volume then inherits on first creation (Docker copies a fresh named
+# volume's mount point in from the image, ownership included).
 COPY --from=build --chown=node:node /app ./
 USER node
 EXPOSE 1337

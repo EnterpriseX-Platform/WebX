@@ -6,8 +6,7 @@
 // needs to resolve their OWN runtime AgentPolicy (governance.ts's
 // resolveAgentPolicy — level/tools/contentTypes/model, AND `reason`, which
 // the empty state needs to explain itself) regardless of whether they
-// administer this workspace. Found live while wiring AgentProvider: it had
-// been calling the settings route by mistake, which omits `reason`.
+// administer this workspace.
 // Also says whether background jobs are available (`background`), for the
 // Jobs tab, the jobs indicator and "Continue in background", and whether
 // this person is one of the workspace's administrators (`admin`), so a

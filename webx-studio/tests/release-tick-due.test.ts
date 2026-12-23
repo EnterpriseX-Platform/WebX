@@ -1,7 +1,6 @@
-// The scheduler's tick used to read ONE page of 50 releases whose state is "scheduled", due or not, in no order. Anyone who writes
-// releases can file 50 of them dated far ahead; then no other workspace's due release was ever read, and scheduled publishing stopped
-// for every workspace (found by the independent read of 2dbbf79..9426cf7). The tick now asks for the releases that are due, the oldest
-// first, page after page, up to what one tick takes. And a release's time is kept as the one text that orders as the time does,
+// The scheduler's tick asks for the releases that are due, the oldest first, page after page, up to what one tick takes, and not for one
+// page of 50 whose state is "scheduled", due or not: anyone who writes releases can file 50 of them dated far ahead, and the due releases
+// of every workspace would then never be read. And a release's time is kept as the one text that orders as the time does,
 // which is what the control plane compares: a time written another way would stand at the wrong place in the line.
 //
 // Real Studio code and routes (tests/helpers/fake-engine.ts), the engine faked. Made-up workspaces only.
@@ -67,7 +66,7 @@ describe("the tick reaches a due release behind releases that are not due", () =
     assert.deepEqual(world.tables[RELEASE].map((r) => [r.documentId, r.state]), [["rel-ahead", "scheduled"], ["rel-no-time", "scheduled"], ["rel-draft", "draft"], ["rel-due", "done"]]);
   });
 
-  it("leaves alone a release whose time sorts as due but is not, as one written before times were kept in one form can be", async () => {
+  it("leaves alone a release whose time sorts as due but is not, as one written with a zone offset can be", async () => {
     // the same moment as 13 hours from now, written with the offset of a zone: as text it is earlier than now, as a time it is later
     const digits = new Date(Date.now() - HOUR).toISOString().slice(0, 19);
     world.tables[RELEASE] = [release({ documentId: "rel-odd", tenant: "acme", scheduledAt: `${digits}-14:00`, items: [item("art-acme-1")] })];

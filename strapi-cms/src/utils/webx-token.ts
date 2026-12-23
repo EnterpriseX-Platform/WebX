@@ -1,15 +1,14 @@
 /* Who is acting, as webx-control signs it (docs/c4-identity-plan.md, C4 step 8, decision D18).
  *
  * Studio calls Strapi on a service account's credential for a person signed in through webx-control, and for a background job's
- * owner. Before step 8 it named that person in two unsigned headers (X-WebX-Acting-Email, X-WebX-Acting-Tenant), which Strapi
- * believed from the service account and checked against its own roster. Now webx-control signs a 60-second token for them
- * (aud "engine", EdDSA, the key named by `kid` in its published key set), Studio sends it in X-WebX-Acting, and Strapi takes the
- * person, their workspace, their role and their custom role from it. In a workspace that signs in through webx-control only the
- * token is believed; elsewhere the old headers keep working until every workspace has switched (WEBX_LEGACY_ACTING=1 keeps them
- * everywhere, a rollback).
+ * owner. webx-control signs a 60-second token for them (aud "engine", EdDSA, the key named by `kid` in its published key set),
+ * Studio sends it in X-WebX-Acting, and Strapi takes the person, their workspace, their role and their custom role from it. In a
+ * workspace that signs in through webx-control only the token is believed; elsewhere the unsigned headers (X-WebX-Acting-Email,
+ * X-WebX-Acting-Tenant), which Strapi believes from the service account and checks against its own roster, keep working until
+ * every workspace has switched (WEBX_LEGACY_ACTING=1 keeps them everywhere, a rollback).
  *
  * Switched on by WEBX_CONTROL_URL and WEBX_CONTROL_ENGINE_TOKEN (the engines' read-only credential, for the workspace's mode); with
- * either unset nothing here is used and Strapi behaves as before step 8. */
+ * either unset nothing here is used and the unsigned headers are all there is. */
 import crypto from 'node:crypto';
 
 export type ActingConfig = { base: string; engineToken: string };

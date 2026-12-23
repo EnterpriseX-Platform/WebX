@@ -60,6 +60,6 @@ PUBLIC_SITE_URL=http://localhost:8095 npx playwright test 04
 ## Good to know
 
 - Studio allows 10 sign-ups and sign-ins from one address in 10 minutes (the counter is in the `webx` container's memory). A run makes five. Run it twice in a row and the second may be refused; `docker compose restart webx` resets the count.
-- A stack that was started again with an empty database no longer has the editor the last run signed up. Delete `e2e/smoke/.state` before the next run.
+- A stack started again with an empty database does not have the editor the last run signed up. Delete `e2e/smoke/.state` before the next run.
 - The stack is made to be thrown away: `docker compose down --volumes` removes it and its database. The values in the `.env` that `make-env.mjs` wrote are for this stack only.
 - The public repository's workflow has a `smoke` job that runs all of this on every push.

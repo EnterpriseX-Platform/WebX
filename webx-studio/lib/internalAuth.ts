@@ -1,6 +1,6 @@
 // The secret the /api/internal/* routes called by a scheduler or another server of the deployment check
-// (WEBX_SCHEDULER_SECRET, sent as `X-Internal-Secret`): one place, compared in constant time. These routes were each
-// checking it with `!==`, which answers faster the earlier a guess goes wrong.
+// (WEBX_SCHEDULER_SECRET, sent as `X-Internal-Secret`): one place, compared in constant time, since a plain
+// `!==` answers faster the earlier a guess goes wrong.
 import "server-only";
 import { NextResponse } from "next/server";
 import { WEBX_SCHEDULER_SECRET } from "./config";

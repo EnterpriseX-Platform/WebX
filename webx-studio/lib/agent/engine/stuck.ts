@@ -1,5 +1,5 @@
 // Detects a run that is going nowhere: the same failing call, the same error
-// under different guesses (bug 1: eight guessed content-type uids in a row),
+// under different guesses (a string of guessed content-type uids, say),
 // a streak of failures, two calls alternating, or, in background jobs, turn
 // after turn of reading without writing. The first detection adds a harness
 // note to the latest tool result; a second one, after the model has seen the

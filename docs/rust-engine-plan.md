@@ -4,7 +4,7 @@ Status: milestones 1–5 built and passing (2026-11-22, code in
 `rust-engine/`, see its README; it runs in CI);
 6 dropped. The target architecture (`target-architecture.md`, decided
 2026-11-22) makes the Rust engine one of three engines with its own store,
-behind a WebX control plane, so it no longer reads Strapi's tables. Off the
+behind a WebX control plane, so it does not read Strapi's tables. Off the
 critical path: the first hub ships on Strapi whatever happens here.
 
 ## Results so far (2026-11-22)
@@ -25,12 +25,11 @@ and in CI.
   Two builds against the *same* engine snapshot also differ in that row order,
   so it is Next's, not the engine's; `tools/build-diff.mjs` compares those
   rows as a set and still catches a one-word content change.
-- **Correction to the first build test (milestone 4):** Next keeps its fetch
-  cache in `public-site/.next/cache` whatever `NEXT_DIST_DIR` says, keyed by
-  URL, and both builds use the same URL, so that first engine build may have
-  been served partly from cached Strapi answers. `build-test.mjs` now clears
-  the cache before each build and fails unless the engine build read the same
-  paths from the engine; the results above are from that run.
+- **Build cache:** Next keeps its fetch cache in `public-site/.next/cache`
+  whatever `NEXT_DIST_DIR` says, keyed by URL, and both builds use the same
+  URL, so `build-test.mjs` clears the cache before each build and fails
+  unless the engine build read the same paths from the engine; the results
+  above are from that run.
 - **Footprint:** release binary 1.8 MB, about 12 MB of memory serving the
   snapshot (Strapi's process: about 186 MB, and minutes to start). Exporting
   the snapshot takes about 5 seconds; a public-site build against the engine

@@ -1,5 +1,5 @@
 "use client";
-// Header nav items — reuses the pre-existing api::menu-item.menu-item
+// Header nav items — reuses the api::menu-item.menu-item
 // content type (built for the legacy static site's mega-menu, already
 // tenant-scoped in governance.ts's SCOPED set). A row with `column` set is
 // a legacy flyout item (untouched); a row with `column` blank is a flat
@@ -16,9 +16,9 @@
 // A link's `children` field (optional, recursive) is unlimited-depth menu
 // support — since `megaMenu` is a plain Strapi `json` field (not a rigidly-
 // typed Component; confirmed in strapi-cms/src/api/menu-item/content-types/
-// menu-item/schema.json), this needed no Strapi schema change at all, only
+// menu-item/schema.json), this needs no Strapi schema change at all, only
 // this editor and the two renderers understanding the extra field. A link
-// with no `children` (or an empty array) renders exactly as before.
+// with no `children` (or an empty array) renders as a plain link.
 import { useCallback, useEffect, useState } from "react";
 import Icon from "./Icon";
 import { useLang } from "./LangProvider";
@@ -87,8 +87,8 @@ function addLinkAt(links: MegaLink[], path: number[]): MegaLink[] {
 
 // minWidth:0 overrides the browser's default flex-item auto-minimum,
 // which otherwise refuses to shrink an <input> below its intrinsic
-// content width — without it, 3 flex:1 fields in one narrow row (found
-// live at 375px) just balloon the row to ~840px instead of sharing it.
+// content width — without it, 3 flex:1 fields in one narrow row (at
+// 375px) just balloon the row to ~840px instead of sharing it.
 const fieldStyle = { flex: 1, minWidth: 0, background: "var(--panel)", border: "1px solid var(--line2)", borderRadius: 9, padding: "9px 11px", fontSize: 13, color: "var(--ink)" } as const;
 
 // Recursively renders one link plus its own children (unlimited depth) —

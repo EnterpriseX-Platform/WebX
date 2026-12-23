@@ -144,7 +144,7 @@ pub struct App {
     conn: Option<Mutex<db::Connection>>,
     /// where uploaded files go (the same folder /uploads serves)
     uploads: String,
-    /// who a write is for, from webx-control's signed token (src/acting.rs); None: the write token alone decides, as before
+    /// who a write is for, from webx-control's signed token (src/acting.rs); None: the write token alone decides
     acting: Option<acting::Acting>,
 }
 type Shared = Arc<App>;

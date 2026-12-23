@@ -6,7 +6,7 @@
 //
 //   node content-model/sync.mjs check    fail if strapi-cms differs from content-model (CI)
 //   node content-model/sync.mjs write    copy content-model into strapi-cms
-//   node content-model/sync.mjs adopt    copy strapi-cms into content-model (used once, to start)
+//   node content-model/sync.mjs adopt    copy strapi-cms into content-model (the other direction from write)
 //
 // Layout (left is here, right is the Strapi copy):
 //   api/<api>/<type>/schema.json     strapi-cms/src/api/<api>/content-types/<type>/schema.json

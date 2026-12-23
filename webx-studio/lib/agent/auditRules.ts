@@ -1,9 +1,9 @@
-// Deterministic content-quality rules — extracted from
-// app/api/ai/audit/route.ts (unchanged logic) so the agent's own
-// `audit_entry` tool can run the identical checks against ONE entry it
-// already has in hand via governed.get, instead of re-implementing them or
-// re-fetching through that route's own bulk, tenant-wide, Strapi-direct scan
-// (which bypasses governance.ts entirely — see that route's own comments).
+// Deterministic content-quality rules — the same checks as
+// app/api/ai/audit/route.ts runs, so the agent's own `audit_entry` tool can
+// run the identical checks against ONE entry it already has in hand via
+// governed.get, instead of re-fetching through that route's own bulk,
+// tenant-wide scan (which reads Strapi directly, not through governance.ts —
+// see that route's own comments).
 export type AuditFinding = { dimension: string; severity: "high" | "med" | "low"; message: string; fix?: string };
 
 const stripHtml = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();

@@ -64,7 +64,7 @@ export default function AgentSettings() {
       setModel(s.model || "");
       setBackground(Boolean(s.background));
       setSchedules(Boolean(s.schedules));
-      // when the answer is missing Save is offered, as before: the server decides at the click
+      // when the answer is missing Save is offered: the server decides at the click
       setMayChange(s.mayChange !== false); setWhy(s.why);
     } catch { setErr("Cannot reach the backend."); }
     finally { setLoading(false); }

@@ -1,7 +1,7 @@
-// Custom-role resolution — extracted out of src/index.ts's own write hook so
-// the new /api/internal/custom-role-permissions route (called by the
-// WordPress enforcement mu-plugin, which has no in-process way to read this
-// data) can reuse the exact same logic instead of a third reimplementation
+// Custom-role resolution — shared by src/index.ts's own write hook and the
+// /api/internal/custom-role-permissions route (called by the WordPress
+// enforcement mu-plugin, which has no in-process way to read this data), so
+// both use the exact same logic instead of a third reimplementation
 // alongside webx-studio/lib/cms/governance.ts's own TS-side copy.
 
 import { allTenantRows } from './tenants';
@@ -16,8 +16,9 @@ export function invalidateAdminTenants(): void {
 export async function adminTenantFor(strapi: any, email: string) {
   const now = Date.now();
   if (now - adminCache.at > 30000 || adminCache.map.size === 0) {
-    // every workspace, oldest first: the first 500 were all this read (the same order as Studio's, so that a person two workspaces list is
-    // the newest's here as there). A person on the roster of the 501st was placed in none, and the hook read that as "every workspace"
+    // every workspace, oldest first, read to the end (the same order as Studio's, so that a person two workspaces list is
+    // the newest's here as there): a person on the roster of the 501st would otherwise be placed in none, and the hook would
+    // read that as "every workspace"
     const list = await allTenantRows(strapi, ['id', 'key', 'adminEmails', 'customRoleAssignments']);
     const m = new Map<string, { key: string; id: number; customRoleAssignments: Record<string, string> }>();
     list.forEach((t: any) => (t.adminEmails || []).forEach((e: string) => m.set(String(e).toLowerCase(), { key: t.key, id: t.id, customRoleAssignments: t.customRoleAssignments || {} })));
@@ -47,11 +48,11 @@ export async function resolveCustomRolePerms(strapi: any, eff: any, adminEmail: 
   const roles = await getCustomRoles(strapi);
   const role = roles.find((r: any) => r.tenantKey === eff.key && r.roleKey === roleKey);
   if (!role) {
-    // Same fix as governance.ts's own mirrored resolver (2026-09-12 audit):
-    // an assigned role that no longer exists used to fail OPEN (no gate
-    // applied, native admin role governs) — deleting a restrictive role is
-    // a natural "revoke access" action, so that silently expanded rather
-    // than restricted. Fail closed instead.
+    // An assigned role that does not exist (it was deleted) fails CLOSED,
+    // like governance.ts's own mirrored resolver: deleting a restrictive
+    // role is a natural "revoke access" action, so failing open (no gate
+    // applied, native admin role governs) would silently expand access
+    // rather than restrict it.
     return { create: false, update: false, delete: false, publish: false, hidden: [], readonly: [] };
   }
   const perm = (role.permissions || {})[uid] || {};

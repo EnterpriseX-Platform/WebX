@@ -58,8 +58,8 @@ const STEPS = [{ t: "2 ม.ค. 2568", d: "รับเรื่องแล้�
 const wpPosts = {
   complaint: [
     post(101, [HOOLI], "HOOLI-CMP-2568-111111", { ref: "HOOLI-CMP-2568-111111", type: "ทุจริต", subject: "เรื่องของ hooli", agency: "กรมตัวอย่าง", detail: "รายละเอียด", anonymous: false, name: wpEncrypt("สมชาย ใจดี"), email: wpEncrypt("somchai@example.com"), phone: wpEncrypt("0811111111"), stage: 2, date: "2025-01-01T01:00:00+00:00", steps: JSON.stringify(STEPS), attachment: 501 }, "2025-01-01T01:00:00", "2025-01-05T01:00:00"),
-    // from before WordPress encrypted personal data: plain text, which goes as it is. Its phone passes WordPress's loose "looks
-    // encrypted" test, so WordPress never encrypted it either. And a site's ACF gave the stage as text.
+    // a row WordPress never encrypted: plain text, which goes as it is. Its phone passes WordPress's loose "looks
+    // encrypted" test, so WordPress never encrypted it either. And a site's ACF may give the stage as text.
     post(102, [RS], "RS-CMP-2568-222222", { ref: "RS-CMP-2568-222222", type: "ร้องเรียน", subject: "เรื่องของ umbrella", agency: "", detail: "d", anonymous: false, name: "นก", email: "nok@example.com", phone: "02.123.4567", stage: "1", date: "1 ก.พ. 2568", steps: "", attachment: "" }, "2025-02-01T01:00:00"),
     // no wtenant term: WordPress's own form route was given a tenant it did not know
     post(103, [], "HOOLI-CMP-2568-333333", { ref: "HOOLI-CMP-2568-333333", type: "", subject: "ไม่มีหน่วยงาน", agency: "", detail: "", anonymous: true, name: "", email: "", phone: "", stage: 0, date: "2025-03-01T01:00:00+00:00", steps: "", attachment: false }, "2025-03-01T01:00:00"),
@@ -192,7 +192,7 @@ try {
   check("its attachment is stored by the control plane, whole, for the same workspace and form, and downloads", f1?.status === 200 && f1.bytes.equals(PDF) && f1.tenant === "hooli" && f1.collection === "complaint" && c1.attachment.name === "หลักฐาน.pdf", JSON.stringify(c1?.attachment));
   check("a file WordPress serves at its own route is taken from there (501); without the route, from the media library's address, without WordPress's credentials (502)", routeIds.join() === "501,502" && downloadAuth.length === 1 && downloadAuth[0] === "", JSON.stringify({ routeIds, downloadAuth }));
   const c2 = await read("complaint", "wp-complaint-102");
-  check("a row from before the encryption goes as it is, and a stage given as text is a number", c2 && c2.tenantKey === "umbrella" && c2.name === "นก" && c2.email === "nok@example.com" && c2.stage === 1 && c2.date === "1 ก.พ. 2568" && c2.steps === undefined && c2.attachment === undefined, JSON.stringify(c2));
+  check("a row stored unencrypted goes as it is, and a stage given as text is a number", c2 && c2.tenantKey === "umbrella" && c2.name === "นก" && c2.email === "nok@example.com" && c2.stage === 1 && c2.date === "1 ก.พ. 2568" && c2.steps === undefined && c2.attachment === undefined, JSON.stringify(c2));
   check("a plain value that only looks encrypted (02.123.4567) moves as it is, with a warning, and does not stop the run", c2?.phone === "02.123.4567" && /warning: complaint: post 102: phone only looks encrypted/.test(first.err), JSON.stringify(c2) + first.err);
   check("the post with no tenant was not guessed at", (await read("complaint", "wp-complaint-103")) === null);
   const a1 = await read("application", "wp-application-201");

@@ -1,8 +1,7 @@
 // lib/publicSiteBuild.ts keeps one build at a time and reports it, whichever copy of the module is asked: `next dev`
-// evaluates the module afresh when it compiles another route, and a fresh copy that believed no build was running let
-// "Rebuild now" start a second `next build`, which deleted the running one's .next (found in CI's e2e-full-stack). Two
-// copies are made here the same way, by loading the module again, against a stand-in public site whose build takes a
-// moment.
+// evaluates the module afresh when it compiles another route, and a fresh copy that believed no build was running would let
+// "Rebuild now" start a second `next build`, which deletes the running one's .next. Two copies are made here the same way, by loading
+// the module again, against a stand-in public site whose build takes a moment.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";

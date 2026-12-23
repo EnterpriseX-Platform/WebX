@@ -1,6 +1,6 @@
 // The text fields the WordPress adapter gives an entry (lib/cms/wordpress.ts, POST_TYPES): the ones WordPress keeps for the
 // entry's type, an excerpt where the type has one and a body where it has an editor, and no others. The entry editor offers every
-// text field an entry has, so a field WordPress has no place for lost what an editor typed there on save: WordPress takes it in a
+// text field an entry has, so a field WordPress has no place for would lose what an editor typed there on save: WordPress takes it in a
 // write and keeps nothing (the conformance suite's WordPress run shows that against WordPress itself). The stub below answers as
 // WordPress does, with no `excerpt` for a type without one and no `content` for a type without an editor.
 import { describe, it, before, after, beforeEach } from "node:test";
@@ -108,7 +108,7 @@ describe("text for a field the type has none of", () => {
     assert.deepEqual(writes, [], "no request was made");
   });
 
-  it("is no matter when there is no text in it, and the fields the type has are written as before", async () => {
+  it("is no matter when there is no text in it, and the fields the type has are written", async () => {
     await as(() => adapter().update("wp:mission", "5", { title: "t2", content: "<p>the body</p>", excerpt: "" }));
     await as(() => adapter().update("wp:post", "5", { excerpt: "an excerpt" }));
     await as(() => adapter().create("wp:complaint", { title: "t", content: null }));

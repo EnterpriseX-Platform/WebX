@@ -2,7 +2,7 @@
 // and the broker calls with this deployment's settings. lib/identity-core.ts holds the checks; this file adds the request.
 //
 // With WEBX_CONTROL_IDENTITY off (the default) none of it does anything: controlSession() is null and the engines' own sign-in
-// is the only way in, as before.
+// is the only way in.
 import "server-only";
 import { cookies, headers } from "next/headers";
 import {
@@ -75,7 +75,7 @@ export async function sessionFromToken(token: string): Promise<ControlSession | 
   let st = await w.status.get(v.claims.sid);
   if (st && st !== "unavailable" && !tokenMatchesSession(v.claims, st)) {
     // the token may be newer than what this process last heard of its session (another process refreshed or moved it, or a second
-    // factor was confirmed there): asked once more before it is refused (C4 step 7 review)
+    // factor was confirmed there): asked once more before it is refused (C4 step 7)
     w.status.forget(v.claims.sid);
     st = await w.status.get(v.claims.sid);
   }
@@ -93,8 +93,8 @@ export async function controlSession(): Promise<ControlSession | null> {
 
 /** The session made by webx-control in this request, or null when the request is not one (no such cookie, or the switch is off).
  * A request that carries the cookie of a session that is not good (ended, moved, expired, or webx-control could not be asked) is
- * refused with a 401 here, never treated as an engine session or as no session: found in the C4 step 6 review, where a second look
- * at the session in the middle of a request came back empty and the code fell back to the old rules, unscoped. */
+ * refused with a 401 here, never treated as an engine session or as no session: a second look at the session in the middle of a
+ * request can come back empty, and treating that as no session would fall back to the engine's own rules, unscoped. */
 export async function controlSessionOrRefuse(): Promise<ControlSession | null> {
   const cs = await controlSession();
   if (cs) return cs;
@@ -118,8 +118,8 @@ async function provenSessionId(w: Wiring, jar: Jar): Promise<string | null> {
 
 /** Whether a refresh token belongs to this browser's own session: the access cookie (host-only, `__Host-` in production, so no other
  * site of the same parent domain can set it) proves its session id by its signature, and the refresh token names the same session.
- * Found in the C4 step 6 review: a `__Secure-` refresh cookie can be planted from a sibling subdomain (with Domain=parent), and a
- * refresh with it put another person's session into this browser. */
+ * A `__Secure-` refresh cookie can be planted from a sibling subdomain (with Domain=parent), and a refresh with it would put
+ * another person's session into this browser. */
 export async function refreshMatchesAccess(refreshToken: string): Promise<boolean> {
   const w = identity();
   if (!w) return false;
@@ -173,7 +173,7 @@ export function setSessionCookies(jar: Jar, s: SessionTokens): void {
 }
 
 /** The opaque id of a sign-in waiting for the person's second factor (nothing else: no token waits in a cookie). `Path=/` so that
- * in production it can carry the `__Host-` prefix: no other site of the same parent domain can set it (C4 step 6 review). */
+ * in production it can carry the `__Host-` prefix: no other site of the same parent domain can set it (C4 step 6). */
 export function setPendingCookie(jar: Jar, pendingId: string, expiresAt: number): void {
   const maxAge = Math.max(1, Math.min(600, expiresAt - nowSecs()));
   jar.set(CONTROL_PENDING_COOKIE, pendingId, { httpOnly: true, secure, sameSite: "strict", path: "/", maxAge });
@@ -244,7 +244,7 @@ export async function viaBroker<T>(fn: (broker: Broker) => Promise<T>): Promise<
 /** After the session's second factor changed, webx-control gives a new access token for it (sessions.rs mfa_confirm, mfa_disable): it
  * takes the old one's place in the cookie, and what is cached about the session is dropped, so the next request asks again. */
 export async function replaceAccessToken(sid: string, accessToken: string, absoluteExpiresAt?: number): Promise<void> {
-  // as long as the session lasts, as setSessionCookies does (C4 step 7 review: it lasted a day whatever the session's end)
+  // as long as the session lasts, as setSessionCookies does
   const now = nowSecs();
   const maxAge = typeof absoluteExpiresAt === "number" && absoluteExpiresAt > now ? absoluteExpiresAt - now : 24 * 3600;
   (await cookies()).set(CONTROL_ACCESS_COOKIE, accessToken, { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge });
@@ -253,7 +253,7 @@ export async function replaceAccessToken(sid: string, accessToken: string, absol
 
 /** A same-origin path to go to after signing in, or the dashboard: never another site. Checked on the path as resolved, which is
  * what the redirect is built from: "/.//evil.example" resolves to the path "//evil.example", which a redirect would read as
- * another host (found in the C4 step 6 review). */
+ * another host. */
 export function safeNext(next: string | null | undefined, base: string): string {
   return sameSitePath(next, base) ?? "/dashboard";
 }

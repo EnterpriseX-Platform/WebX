@@ -1,12 +1,10 @@
-// Plan/seat-limit enforcement (lib/plans.ts) — a full-codebase audit
-// (2026-09-12, M15) found no test anywhere confirms the seat cap actually
-// blocks adding a user past a workspace's plan limit, unlike the agent's own
-// token-budget enforcement (well-tested). governance.ts's users.create()
-// itself needs a real request/cookie scope (via requireUser()) that this
-// suite has no harness for yet, but the enforcement DECISION doesn't need
-// any of that — seatLimitExceeded() was extracted from users.create()
-// specifically so this part is testable without one. See governance.ts's
-// own call site and plans.ts's comment on seatLimitExceeded().
+// Plan/seat-limit enforcement (lib/plans.ts): the seat cap blocks adding a
+// user past a workspace's plan limit. governance.ts's users.create() itself
+// needs a real request/cookie scope (via requireUser()), but the
+// enforcement DECISION doesn't need any of that — seatLimitExceeded() is
+// extracted from users.create() specifically so this part is testable
+// without one. See governance.ts's own call site and plans.ts's comment on
+// seatLimitExceeded().
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
@@ -44,19 +42,19 @@ describe("seatLimitExceeded", () => {
     }
   });
 
-  test("planLimit() itself still returns the expected shape for each tier (regression guard for the table above)", () => {
+  test("planLimit() itself returns the expected shape for each tier (a guard on the table above)", () => {
     assert.equal(planLimit("free").seats, 1);
     assert.equal(planLimit("pro").seats, 5);
     assert.equal(planLimit("enterprise").seats, Infinity);
   });
 });
 
-// 2026-09-14: Pro's "fair usage, managed automatically" AI copy is now
-// backed by a real monthly token budget (governance.ts's
-// enforceAgentTokenBudget, called before a background job is created).
-// Summing real job rows needs a live Strapi connection this suite can't
-// fake, so — same move as seatLimitExceeded above — the sum-vs-limit
-// DECISION is pulled out into tokenBudgetExceeded() and tested on its own.
+// Pro's "fair usage, managed automatically" AI copy is backed by a real
+// monthly token budget (governance.ts's enforceAgentTokenBudget, called
+// before a background job is created). Summing real job rows needs a live
+// Strapi connection, so — same move as seatLimitExceeded above — the
+// sum-vs-limit DECISION is pulled out into tokenBudgetExceeded() and tested
+// on its own.
 describe("tokenBudgetExceeded", () => {
   test("free plan (0 tokens/month) blocks at the very first token", () => {
     assert.equal(tokenBudgetExceeded("free", 0), true);
@@ -90,20 +88,20 @@ describe("tokenBudgetExceeded", () => {
     }
   });
 
-  test("planLimit() itself still returns the expected token budget for each tier (regression guard for the table above)", () => {
+  test("planLimit() itself returns the expected token budget for each tier (a guard on the table above)", () => {
     assert.equal(planLimit("free").agentMonthlyJobTokens, 0);
     assert.equal(planLimit("pro").agentMonthlyJobTokens, 2_000_000);
     assert.equal(planLimit("enterprise").agentMonthlyJobTokens, Infinity);
   });
 });
 
-// 2026-09-14, later same day: Billing.tsx's AI-usage bar shows a percentage
-// instead of the raw used/limit numbers (matching how Claude's own consumer
-// plans communicate usage) specifically so the actual token cap never
-// reaches a network response, and so PLAN_LIMITS.pro's real number can be
-// retuned later with zero client-side change. agentUsagePercent() is the
-// one function allowed to see both the real usage AND the real limit and
-// reduce them to the single number the browser is allowed to see.
+// Billing.tsx's AI-usage bar shows a percentage instead of the raw
+// used/limit numbers (matching how Claude's own consumer plans communicate
+// usage) specifically so the actual token cap never reaches a network
+// response, and so PLAN_LIMITS.pro's real number can be retuned with zero
+// client-side change. agentUsagePercent() is the one function allowed to
+// see both the real usage AND the real limit and reduce them to the single
+// number the browser is allowed to see.
 describe("agentUsagePercent", () => {
   test("pro plan (2M budget) reduces usage to a rounded percentage", () => {
     assert.equal(agentUsagePercent("pro", 0), 0);

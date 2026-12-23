@@ -39,11 +39,11 @@ export default async function HomePage({ tenantKey, locale = "th" }: { tenantKey
   // Sequential, not Promise.all: getHomeData needs to know the tenant's own
   // engine (Phase 6) before it knows which backend to fetch content from.
   // Build-time static generation, not a user-facing request — fine to pay
-  // the extra round trip here. getTenant() throws rather than returning
-  // null on a Strapi outage (2026-09-12 audit fix) — this used to silently
-  // fall back to a hardcoded single-organisation tenant record, which could render
-  // a completely different agency's site under that organisation's own name/logo/colors
-  // during a transient outage, with the build still reporting success.
+  // the extra round trip here. getTenant() throws on a Strapi outage rather
+  // than returning null: a fallback to a hardcoded single-organisation
+  // tenant record could render a completely different agency's site under
+  // that organisation's own name/logo/colors during a transient outage, with
+  // the build still reporting success.
   const tenantData = await getTenant(tenantKey);
   const data = await getHomeData(tenantKey, tenantData.engine, locale);
   // Strapi-only for now (page.page has no WordPress equivalent) — a

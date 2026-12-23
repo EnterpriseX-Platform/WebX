@@ -13,20 +13,20 @@
 //
 // Reviews and releases carry a `tenant` relation in Strapi, where the control plane keeps the workspace's key (`tenantKey`).
 // The key of each row is found by asking Strapi for the rows of each workspace (the keys come from /api/tenants/keys). A row
-// that no workspace's filter reaches (one made before rows were stamped with their workspace) is reported and left in Strapi;
+// that no workspace's filter reaches (one with no workspace stamped on it) is reported and left in Strapi;
 // --default-tenant files such rows under that workspace instead.
 //
-// C3's rest (2026-12-01): field policies, menu items and the workspaces' own records move only when named, one at a time, before
+// C3's rest: field policies, menu items and the workspaces' own records move only when named, one at a time, before
 // the operator names the same in WEBX_CONTROL_HOLDS (Studio, Strapi, the public site's build):
 //     node tools/migrate-records.mjs --types field-policy,menu-item,tenant
 // A menu item keeps its publishedAt (the public sites show the published ones), a workspace's record Strapi's id as strapiId (the
-// engines' content names it by that, until C6). Without --types the five types above move, as before.
+// engines' content names it by that, until C6). Without --types the five types above move.
 // Menu items have drafts in Strapi and one version here. The content-manager lists the drafts (publishedAt empty), so an item
 // with a published version is copied as that version (its fields and publishedAt: the public sites show the same items), and one
 // never published as its draft. An item whose draft has changes not yet published is reported: those changes are not copied, so
 // publish or discard them in Studio before the copy.
 //
-// C5's visitors' rows and the agent's schedules (2026-12-05), also only when named:
+// C5's visitors' rows and the agent's schedules, also only when named:
 //     node tools/migrate-records.mjs --types consent-log,search-stat     once the public site posts to webx-control (PUBLIC_CONTROL_URL)
 //     node tools/migrate-records.mjs --types agent-schedule              right after Studio's WEBX_CONTROL_QUEUE=1, see below
 //  - consent-log: a cookie choice keeps its documentId and times and only what webx-control keeps of a new one, cut at the same

@@ -77,15 +77,14 @@ function diffBlocks(prev: any[], curr: any[]): { added: number; removed: number;
   return { added, removed, changed, rows };
 }
 // The block-type catalog (TYPES/GENERIC_TYPES/
-// BLOCK_CATEGORIES/ALL_TYPES/metaOf) moved to lib/blockCatalog.ts (Phase 8)
+// BLOCK_CATEGORIES/ALL_TYPES/metaOf) lives in lib/blockCatalog.ts (Phase 8)
 // so the agent's own page-building tools (lib/agent/tools.ts) can share it —
-// see that file's own header comment. Imported above; nothing else here
-// changed.
+// see that file's own header comment. Imported above.
 const LIVE_DATA_COMPS = new Set(["block.highlights", "block.news-panel", "block.video-channel", "block.awards", "block.faq", "block.collection-list"]);
 // Curated, not "every content type" — avoids surfacing system/structural
 // types (page, tenant, audit-log, custom-role…) in the picker. Every uid
-// here is already confirmed public-readable (ensurePublicPermissions in
-// strapi-cms/src/seed/seed.ts already grants find/findOne to all of these)
+// here is public-readable (ensurePublicPermissions in
+// strapi-cms/src/seed/seed.ts grants find/findOne to all of these)
 // and tenant-scoped (governance.ts's SCOPED set).
 const LISTABLE_UIDS = new Set([
   "api::article.article", "api::video.video", "api::award.award", "api::faq.faq",
@@ -135,7 +134,7 @@ function stripAgentMarks(bl: Block[]): Block[] {
 }
 
 // Small immutable path-set, the one indirection point every block-mutation
-// helper in this file (old and new) routes through — see updateBlock/
+// helper in this file routes through — see updateBlock/
 // updateBlockField below. `path` may index into arrays (numbers) or objects
 // (strings), e.g. ["items", 2, "title"].
 function getPath(obj: any, path: Path): any {
@@ -174,11 +173,10 @@ export default function VisualBuilder() {
   // Under a WordPress session BOTH Strapi uids are unreachable (the
   // WordPress adapter only knows its own wp: uids — resolvePostType throws)
   // — loadPages() below would swallow that error and the Builder would show
-  // an empty page list forever with no indication why. Resolving from the
-  // session's own engine instead of the ?uid= query param fixes that as a
-  // side effect: a Strapi session gets the exact same expression as before
-  // (?uid=api::page.page picks PAGE_UID, anything else LANDING_UID), so
-  // that path is byte-for-byte unchanged and cannot regress.
+  // an empty page list forever with no indication why. So the uid is
+  // resolved from the session's own engine, not from the ?uid= query param
+  // alone: a Strapi session takes ?uid=api::page.page as PAGE_UID and
+  // anything else as LANDING_UID.
   const uid = engine === "wordpress" ? WP_PAGE_UID : searchParams.get("uid") === PAGE_UID ? PAGE_UID : LANDING_UID;
   const isLanding = uid === LANDING_UID;
   const isWpPage = uid === WP_PAGE_UID;
@@ -186,16 +184,16 @@ export default function VisualBuilder() {
   const [sel, setSel] = useState<Page | null>(null);
   // The other-language toggle shown next to the page picker. Two different
   // mechanisms share this one piece of UI state, both keyed off sel.locale:
-  // a Strapi page (api::page.page/api::landing.landing, i18n-enabled
-  // 2026-09-14) has a REAL second documentId-linked entry, fetched via
-  // open()'s existing cms.entries.get(uid, docId, {locale}) — reused
-  // unchanged. A WordPress page has no such thing; "the other locale" is
+  // a Strapi page (api::page.page/api::landing.landing, i18n-enabled)
+  // has a REAL second documentId-linked entry, fetched via
+  // open()'s cms.entries.get(uid, docId, {locale}).
+  // A WordPress page has no such thing; "the other locale" is
   // just a second whole-array field (blocks_en) on the SAME entry, so
   // open()/pageBody() below pick between "blocks" and "blocks_en" by
   // sel.locale instead of re-fetching a different document.
   // localeMissing: true when a Strapi page's requested locale doesn't exist
-  // yet — Strapi returns 200 with an empty {} body for that (confirmed by
-  // reading @strapi/content-manager's findOne controller directly), NOT a
+  // yet — Strapi returns 200 with an empty {} body for that (see
+  // @strapi/content-manager's findOne controller), NOT a
   // 404, so this can't be detected via a thrown CmsError; open() sets this
   // explicitly by checking for a missing documentId/id on the response.
   const [localeMissing, setLocaleMissing] = useState(false);
@@ -203,17 +201,16 @@ export default function VisualBuilder() {
   // Mirrors `sel` for loadPages' own "is a page already open" check below —
   // a ref (not the state var) because loadPages must read the CURRENT
   // selection, not whatever `sel` was when its own closure was last
-  // recreated (open()'s per-page template resolution, further down, now
+  // recreated (open()'s per-page template resolution, further down,
   // changes `template` on every page switch for an unscoped session, which
-  // would otherwise re-trigger loadPages via its existing `template`
+  // would otherwise re-trigger loadPages via its `template`
   // dependency and silently reopen the default page out from under
   // whatever the user just switched to).
   const selRef = useRef<Page | null>(null);
   // Reset on a genuine content-type switch (uid comes from the URL's own
   // ?uid= — this component doesn't remount when it changes) so loadPages
-  // still auto-opens a default page for the NEW list, same as before
-  // selRef existed; only a same-uid reopen (the case selRef guards against
-  // above) should skip it.
+  // still auto-opens a default page for the NEW list; only a same-uid
+  // reopen (the case selRef guards against above) should skip it.
   useEffect(() => { selRef.current = null; }, [uid]);
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [active, setActive] = useState<number>(-1);
@@ -235,8 +232,7 @@ export default function VisualBuilder() {
   const [showIconManager, setShowIconManager] = useState(false);
   // Toolbox rail (components/Toolbox.tsx) — open by default: it's the
   // primary way to place anything, and hiding it behind a toggle by default
-  // would just recreate the discoverability problem of the old palette
-  // buried at the bottom of the inspector's scroll.
+  // would make placing a block hard to discover.
   const [tbOpen, setTbOpen] = useState(true);
   // Distraction-free mode: the builder takes over the whole viewport,
   // hiding the app shell's nav rail and topbar. CSS-fixed rather than the
@@ -268,8 +264,8 @@ export default function VisualBuilder() {
   // instead of silently discarding work (see confirmDiscardIfDirty below).
   const savedSnapshotRef = useRef<string>("");
   // Bumped whenever savedSnapshotRef changes, so isDirty (a memo) re-evaluates:
-  // a ref alone doesn't re-render, which left "Unsaved changes" showing after
-  // a successful Save page / Publish until the next edit.
+  // a ref alone doesn't re-render, so "Unsaved changes" would keep showing
+  // after a successful Save page / Publish until the next edit.
   const [savedTick, setSavedTick] = useState(0);
   const markSaved = (snap: string) => { savedSnapshotRef.current = snap; setSavedTick((n) => n + 1); };
   const [abOpen, setAbOpen] = useState(false);
@@ -298,12 +294,12 @@ export default function VisualBuilder() {
   // RealPreview has a ported renderer for (see the effect below). When true,
   // the real-styled canvas IS the primary editing surface (previewMode just
   // toggles its edit affordances on/off); when false, the .vbk-* mockup
-  // canvas is the only editing surface, unchanged from before this feature.
+  // canvas is the only editing surface.
   const [gpSupported, setGpSupported] = useState(false);
-  // The tenant's publicTemplate, kept (not thrown away like before this
-  // feature) so the block palette and blockDialect.ts's translation can key
-  // off it too — set for real by the same tenant fetch gpSupported already
-  // runs (see the effect below), but that fetch is async and loadPages()/
+  // The tenant's publicTemplate, kept so the block palette and
+  // blockDialect.ts's translation can key off it too — set for real by the
+  // same tenant fetch gpSupported runs (see the effect below), but that
+  // fetch is async and loadPages()/
   // open() below can race ahead of it on first mount. isWpPage is already
   // known synchronously from the session's own engine (no fetch needed), so
   // default to the first template dialect as a placeholder whenever it's true — merely a guess
@@ -315,11 +311,9 @@ export default function VisualBuilder() {
   // Slug of the open page (site pages), for the real-template preview harness.
   const [selSlug, setSelSlug] = useState("");
   // More than one template with a dialect of its own can share this pipeline, so
-  // a wrong initial guess is no longer harmless (toBuilder/toWire would
-  // namespace-translate with the WRONG prefix, corrupting the loaded blocks
-  // — unlike the old single-WP-template case, where "wrong" only ever meant
-  // "gov-portal identity" vs that one template, never one non-identity dialect vs
-  // another). loadPages()/open() below must not read `template` until the
+  // a wrong initial guess is not harmless (toBuilder/toWire would
+  // namespace-translate with the WRONG prefix, corrupting the loaded blocks).
+  // loadPages()/open() below must not read `template` until the
   // effect just below has resolved the tenant's REAL publicTemplate at least
   // once. A non-WP page's template never needs this (toBuilder/toWire are
   // identity for "gov-portal" regardless), so those start ready immediately.
@@ -396,15 +390,15 @@ export default function VisualBuilder() {
     // tenant-template fetch below resolves) forever calls the `open` that
     // closed over the INITIAL placeholder guess, so toBuilder() would
     // permanently mistranslate every block of one template using another
-    // template's prefix (verified live: a type only one template has came
-    // back as an unrecognized component under the other's prefix). The
+    // template's prefix (a type only one template has would come back as an
+    // unrecognized component under the other's prefix). The
     // templateReady gate below only controls WHEN loadPages first runs;
     // this dependency is what makes sure it runs with the RIGHT template.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantKey, uid, template]);
   // Gated on templateReady — see that state's own comment. For a non-WP
-  // page this is true from the first render, so this line is a no-op change
-  // for every existing Strapi tenant.
+  // page this is true from the first render, so this line has no effect
+  // for a Strapi tenant.
   useEffect(() => { if (templateReady) loadPages(); }, [loadPages, templateReady]);
 
   async function createPage() {
@@ -437,11 +431,10 @@ export default function VisualBuilder() {
   // page does — it's just an empty blocks_en field, not a missing entry).
   // Writes just a `title` so the locale exists at all — Strapi's own
   // updateDocument treats "documentId exists, no row in this locale yet" as
-  // "create it" (confirmed by reading @strapi/content-manager's
-  // controller directly), the exact mechanism write_draft_fields's own
-  // `locale` param already relies on for the Agent. Reopens afterward so
-  // the canvas reflects the now-real (empty) locale instead of staying on
-  // the localeMissing placeholder.
+  // "create it" (see @strapi/content-manager's controller), the exact
+  // mechanism write_draft_fields's own `locale` param relies on for the
+  // Agent. Reopens afterward so the canvas reflects the now-real (empty)
+  // locale instead of staying on the localeMissing placeholder.
   async function createLocale(locale: "en") {
     if (!sel) return;
     setCreatingLocale(true); setMsg(null);
@@ -520,8 +513,8 @@ export default function VisualBuilder() {
       if (selRef.current !== p) return;
       // A Strapi page whose documentId exists but has no row in the
       // requested locale yet comes back 200 OK with an empty body (`{}`,
-      // no documentId/id) — not a 404 — confirmed by reading
-      // @strapi/content-manager's findOne controller directly. Show an
+      // no documentId/id) — not a 404 (see
+      // @strapi/content-manager's findOne controller). Show an
       // explicit "doesn't exist in this language yet" state rather than a
       // blank canvas indistinguishable from a genuinely empty page.
       if (!isWpPage && p.locale && !data?.documentId && !data?.id) {
@@ -534,15 +527,14 @@ export default function VisualBuilder() {
       // scheduler login — tenantKey is "" since it isn't in any one
       // tenant's adminEmails, see governance.ts's resolveEffectiveTenant),
       // the tenant-level effect above never runs and `template` is stuck at
-      // its useState placeholder guess no matter which page is
-      // actually open — confirmed live: on such a session every block that
-      // only the page's real template has showed as
-      // unrecognized, and a saved template leaked across tenants. A
-      // normally-scoped editor (tenantKey set) is unaffected — the effect
-      // above already resolves `template` correctly for them. Resolve THIS
-      // page's own tenant/dialect directly when we have one and the session
-      // doesn't, rather than trusting the (possibly wrong) session-level
-      // value.
+      // its useState placeholder guess no matter which page is actually
+      // open — on such a session every block that only the page's real
+      // template has would show as unrecognized, and a saved template could
+      // carry the wrong tenant's dialect. A normally-scoped editor
+      // (tenantKey set) is unaffected — the effect above already resolves
+      // `template` correctly for them. Resolve THIS page's own
+      // tenant/dialect directly when we have one and the session doesn't,
+      // rather than trusting the (possibly wrong) session-level value.
       let pageTemplate = template;
       if (!tenantKey && p.tenantKey) {
         try {
@@ -580,7 +572,7 @@ export default function VisualBuilder() {
       markSaved(snapshotOf(bl, variantBlocks, "A", ab, split, pageTemplate));
     } catch {
       // Load failed: the canvas is empty, so that is the saved state too
-      // (otherwise the previous page's snapshot made it look edited).
+      // (otherwise the previous page's snapshot would make it look edited).
       if (selRef.current === p) markSaved(snapshotOf([], [], "A", false, 50, template));
     } finally { if (selRef.current === p) setLoading(false); }
   }
@@ -627,7 +619,7 @@ export default function VisualBuilder() {
   function clearUndo() { setUndoStack([]); setRedoStack([]); }
 
   // The one indirection point for mutating a block's data — every other
-  // mutation helper in this file (old bespoke ones below, and the real-
+  // mutation helper in this file (the bespoke ones below, and the real-
   // canvas edit callbacks passed to RealPreview) routes through these two,
   // so the sidebar and the inline-editable canvas can never drift out of
   // sync: both ultimately call setBlocks the same way.
@@ -642,13 +634,11 @@ export default function VisualBuilder() {
     setUploadingI(i);
     try {
       if (isWpPage) {
-        // cms.media.upload() below always hits /api/strapi/upload, which
-        // carries a Strapi bearer token only — 401s under a WordPress
-        // session. /api/cms/media is the engine-aware route (governed.
-        // media.upload) added alongside this. Its result is written as a
-        // plain URL string, not {id,url} — a WordPress template's block
-        // components read image fields as plain strings (<img src={it.image}>),
-        // never a Strapi media relation.
+        // Both branches upload through /api/cms/media (governed.media.upload),
+        // which picks the session's engine. A WordPress page's image field
+        // holds the plain URL string that comes back, not {id,url}: a
+        // WordPress template's block components read image fields as plain
+        // strings (<img src={it.image}>), never a Strapi media relation.
         const r = await fetch("/api/cms/media", { method: "POST", body: (() => { const fd = new FormData(); fd.append("files", file); return fd; })() });
         if (!r.ok) throw new CmsError("upload failed", r.status);
         const asset = await r.json();
@@ -750,25 +740,19 @@ export default function VisualBuilder() {
   const uploadProp = (i: number, key: string, file: File) => uploadFieldImage(i, ["props", key], file);
   const iconOf = (b: Block) => b.__component === "block.custom" ? (customTypes.find((c) => c.key === b.typeKey)?.icon || "grid") : (metaOf(b.__component)?.icon || "doc");
   const labelOf = (b: Block) => b.__component === "block.custom" ? (customTypes.find((c) => c.key === b.typeKey)?.name || "Custom") : (metaOf(b.__component) ? t(metaOf(b.__component)!.key) : b.__component);
-  // Was a direct single-block generator (POST /api/ai/generate → append one
-  // block, no review, no governance path at all — it wrote straight into
-  // this component's own local `blocks` state same as any manual edit).
-  // Phase 8 replaces it with "Ask the agent": opens the docked panel with
-  // this prompt and lets the real WebX Agent handle it instead — page-
-  // building tools aren't in its registry yet (lib/agent/tools.ts's own
-  // header comment — a deliberate follow-up alongside their own UI wiring),
-  // so today this just starts a conversation; once those tools land, the
-  // exact same entry point starts proposing real blocks with Apply/Undo.
+  // "Ask the agent" (Phase 8): opens the docked panel with this prompt and
+  // lets the real WebX Agent handle it. The agent proposes blocks through
+  // its page-building tools (insert_blocks/replace_block/remove_block,
+  // lib/agent/tools.ts) and this canvas applies them with Apply/Undo
+  // (applyAgentProposal below).
   function askAgent() {
     const p = aiPrompt.trim(); if (!p) return;
     agent?.openWith({ prompt: p, autosend: true });
     setAiPrompt("");
   }
   // feature items — thin wrappers over updateBlock/updateBlockField (see
-  // those definitions above): same external call signatures as before this
-  // refactor, so no sidebar JSX below needed to change, but now the exact
-  // same primitives the real-canvas edit affordances call through too — one
-  // mutation path, not two.
+  // those definitions above): the exact same primitives the real-canvas
+  // edit affordances call through too — one mutation path, not two.
   const setItem = (i: number, k: number, field: string, v: string) => updateBlockField(i, ["items", k, field], v);
   const addItem = (i: number) => updateBlock(i, (x) => ({ ...x, items: [...(x.items || []), { title: "Feature", text: "" }] }));
   const rmItem = (i: number, k: number) => updateBlock(i, (x) => ({ ...x, items: (x.items || []).filter((_: any, kk: number) => kk !== k) }));
@@ -971,10 +955,10 @@ export default function VisualBuilder() {
         { field: "documentRef", op: "eq" as const, value: sel.docId },
         { field: "contentType", op: "eq" as const, value: uid },
         // Strapi's own page/landing document ids are effectively unique, so
-        // contentType+documentRef alone is already safe there — and every
-        // page-version row saved before this field existed has no
-        // tenantKey, so filtering on it unconditionally would hide a
-        // Strapi page's own pre-existing history. A WordPress page's id is
+        // contentType+documentRef alone is already safe there — and a
+        // page-version row saved with no tenantKey would be hidden by
+        // filtering on it unconditionally, taking a Strapi page's own
+        // history with it. A WordPress page's id is
         // a small integer that CAN collide with another tenant's page on
         // the same shared WordPress instance, so it's the one case this
         // extra filter is required for.
@@ -1038,7 +1022,7 @@ export default function VisualBuilder() {
   // pack's own CSS/markup is entirely different, and this doesn't cover it.
   // `publicTemplate` isn't tracked anywhere else in webx-studio, so this is
   // the one place that needs to ask for it. Runs on tenant load, not gated
-  // behind the previewMode toggle — RealPreview is now the primary editing
+  // behind the previewMode toggle — RealPreview is the primary editing
   // canvas for gov-portal tenants, always shown, not just when "previewing".
   useEffect(() => {
     if (!tenantKey) { setGpSupported(false); setTemplateReady(true); return; }
@@ -1287,9 +1271,9 @@ export default function VisualBuilder() {
         onDragLeave={() => setDropAt((d) => (d === index ? -1 : d))}
         onDrop={(e) => { e.preventDefault(); handleDrop(index); }}>
         <button className="vbk-ins-btn" aria-label={t("a11y.insert")} title={t("a11y.insert")} onClick={() => setInsAt(insAt === index ? -1 : index)}><Icon name="plus" /></button>
-        {/* Same Toolbox component as the rail, in compact mode — this used
-            to be a flat, unsearchable list of every type, which stopped
-            being usable once the palette passed ~20 entries. */}
+        {/* Same Toolbox component as the rail, in compact mode — searchable
+            and categorized, so it stays usable as the palette grows past
+            ~20 entries. */}
         {insAt === index && (
           <div className="vbk-ins-pop">
             <Toolbox compact t={t} dialect={template}
@@ -1321,7 +1305,7 @@ export default function VisualBuilder() {
         <div><h1>{t("nav.builder")}</h1>{!fullscreen && <p>{t("vb.sub")}</p>}
           {/* Strapi has two block-page types: landing pages and site pages
               (api::page.page, e.g. a tenant's /<slug> pages). This builder
-              edits both; the switch was only reachable by URL before. */}
+              edits both; the switch below picks which. */}
           {!fullscreen && !isWpPage && (
             <div className="seg" role="group" aria-label={t("vb.kind")} style={{ marginTop: 8, display: "inline-flex" }}>
               <a href="/builder" aria-current={isLanding ? "page" : undefined} className={isLanding ? "on" : undefined}>{t("vb.kind.landing")}</a>
@@ -1357,7 +1341,7 @@ export default function VisualBuilder() {
           {!isWpPage && <button className="btn btn--g" onClick={() => confirmDiscardIfDirty() && createPage()} disabled={saving} title={t("vb.newpage")}><Icon name="plus" />{t("vb.newpage")}</button>}
           {/* Icon-only, grouped like the device/undo toggles next to it —
               this row already carries 10 controls, and a labelled button
-              here pushed Publish off the right edge. */}
+              here would push Publish off the right edge. */}
           {!previewMode && (
             <div className="seg">
               <button className={tbOpen ? "on" : ""} onClick={() => setTbOpen((o) => !o)}
@@ -1409,13 +1393,13 @@ export default function VisualBuilder() {
               <div className={"vb-block" + (isA ? " sel" : "") + (dragI === i ? " drag" : "")} key={i}
                 draggable onDragStart={() => setDragI(i)} onDragEnd={() => setDragI(-1)}
                 onDragOver={(e) => e.preventDefault()}
-                // Dropping a NEW toolbox tile here (dragNew) used to silently
-                // no-op — this list's own onDrop only ever handled reordering
-                // an EXISTING block (dragI), so the only working way to place
-                // a block was the toolbox's click-to-append or, for the
-                // gov-portal RealPreview canvas specifically, nothing at all
-                // (that canvas has no insert-between affordance of its own —
-                // see the vb-stage branch below). Found while stress-testing.
+                // Dropping a NEW toolbox tile here (dragNew) places it at this
+                // position, besides reordering an EXISTING block (dragI):
+                // next to the toolbox's click-to-append, this list is where a
+                // block is dropped at a position for the gov-portal
+                // RealPreview canvas specifically (that canvas has no
+                // insert-between affordance of its own — see the vb-stage
+                // branch below).
                 onDrop={() => {
                   if (dragI >= 0) { reorder(dragI, i); setDragI(-1); }
                   else if (dragNew?.comp) addAt(i, dragNew.comp);
@@ -2009,9 +1993,9 @@ export default function VisualBuilder() {
             previewLoading ? <div className="muted" style={{ padding: 40, textAlign: "center" }}>{t("vb.loading")}</div> :
             <div className="vb-frame" style={{ maxWidth: DEVW[device], margin: device === "desktop" ? undefined : "0 auto" }}>
               {device !== "desktop" && <div className="vb-frame-bar"><i /><i /><i /><span className="psite-url">{frameUrl}</span><span className="vb-dev-tag">{device}</span></div>}
-              {/* no fixed-workspace fallback — RealPreview's tenant prop is already
-                  optional; substituting a DIFFERENT real tenant risked
-                  rendering a wrong-agency preview for an unscoped session. */}
+              {/* no fixed-workspace fallback — RealPreview's tenant prop is
+                  optional; substituting a DIFFERENT real tenant would
+                  render a wrong-agency preview for an unscoped session. */}
               <RealPreview blocks={blocks} homeData={previewHomeData} customTypes={Object.fromEntries(customTypes.map((c) => [c.key, c]))} customIcons={Object.fromEntries(customIcons.map((c) => [c.key, c]))} collectionData={collectionData} tenant={tenantKey || undefined}
                 {...(previewMode ? {} : {
                   active, onSelect: setActive,
@@ -2071,7 +2055,7 @@ export default function VisualBuilder() {
         </div>
         {/* Toolbox rail. Rendered last in the DOM but ordered first
             visually (see globals.css's .vb2 order rules) so the inspector
-            keeps its original keyboard/screen-reader position. */}
+            stays first in keyboard/screen-reader order. */}
         {tbOpen && !previewMode && (
           <aside className="vb-tbpane">
             <Toolbox t={t} dialect={template}
@@ -2083,8 +2067,7 @@ export default function VisualBuilder() {
               onManageTemplates={() => setTplManage(true)}
               // Both manage raw Strapi content types (block-type/icon) — no
               // WordPress equivalent, and the underlying fetches 401 under a
-              // WordPress session, so they stay hidden there (unchanged from
-              // when these buttons lived at the bottom of the inspector).
+              // WordPress session, so they stay hidden there.
               onManageTypes={isWpPage ? undefined : () => setShowTypeEditor(true)}
               onManageIcons={isWpPage ? undefined : () => setShowIconManager(true)}
               canManage

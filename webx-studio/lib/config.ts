@@ -3,13 +3,12 @@ export const STRAPI_URL = process.env.STRAPI_URL || "http://localhost:1337";
 export const WORDPRESS_URL = process.env.WORDPRESS_URL || "http://localhost:8081/wp-json";
 export const SESSION_COOKIE = process.env.WEBX_SESSION_COOKIE || "webx_session";
 export const SESSION_TTL = Number(process.env.WEBX_SESSION_TTL || 1800); // seconds
-// Phase 6 — which engine THIS session's token authenticates against. Was a
-// single global CMS_ENGINE env var (one engine for the whole deployment);
-// engine is now a per-tenant field (strapi-cms's Tenant.engine), resolved at
+// Phase 6 — which engine THIS session's token authenticates against. The
+// engine is a per-tenant field (strapi-cms's Tenant.engine), resolved at
 // login time and carried in this cookie for the life of the session — see
 // lib/strapi.ts's sessionEngine() and app/api/auth/login/route.ts.
 export const ENGINE_COOKIE = process.env.WEBX_ENGINE_COOKIE || "webx_session_engine";
-// refresh token (Strapi 5 rotating, single-use) — used to mint fresh access tokens
+// refresh token (Strapi 5 rotating, single-use) — it mints fresh access tokens
 export const REFRESH_COOKIE = process.env.WEBX_REFRESH_COOKIE || "webx_refresh";
 export const REFRESH_TTL = Number(process.env.WEBX_REFRESH_TTL || 60 * 60 * 24); // 24h
 // Real per-user MFA (see lib/totp.ts + governance.ts's MFA functions) —
@@ -28,7 +27,7 @@ export const MFA_PENDING_TTL = Number(process.env.WEBX_MFA_PENDING_TTL || 300); 
 // return leg. Same shape as MFA_PENDING_COOKIE above; longer TTL since the
 // user authenticates at an external IdP (possibly with its own MFA) in
 // between, not just types a 6-digit code.
-// `__Host-` in production (C4 step 6 review): it holds a sign-in's PKCE verifier, state and nonce, and without the prefix another
+// `__Host-` in production (C4 step 6): it holds a sign-in's PKCE verifier, state and nonce, and without the prefix another
 // site of the same parent domain could set it (Domain=parent) and finish its own sign-in in someone else's browser.
 export const SSO_PENDING_COOKIE = process.env.WEBX_SSO_PENDING_COOKIE || (process.env.NODE_ENV === "production" ? "__Host-webx_sso_pending" : "webx_sso_pending");
 export const SSO_PENDING_TTL = Number(process.env.WEBX_SSO_PENDING_TTL || 600); // 10 minutes
@@ -66,7 +65,7 @@ export const WEBX_SCHEDULER_SECRET = process.env.WEBX_SCHEDULER_SECRET || "";
 
 // SSO deprovisioning sync (lib/keycloakAdmin.ts, governance.ts's
 // reconcileSsoDeprovisioning) — a Keycloak MASTER-REALM admin credential
-// (the same one used to set up realms/clients by hand), not a per-tenant
+// (the same one that sets up realms/clients by hand), not a per-tenant
 // OIDC client secret, which grants no admin-API access. Global/broad by
 // design for v1 — see the plan's own tradeoff note against a per-tenant
 // scoped service account.
@@ -74,10 +73,8 @@ export const KEYCLOAK_URL = process.env.KEYCLOAK_URL || "";
 export const KEYCLOAK_ADMIN = process.env.KEYCLOAK_ADMIN || "";
 export const KEYCLOAK_ADMIN_PASSWORD = process.env.KEYCLOAK_ADMIN_PASSWORD || "";
 
-// Stripe (Pro plan billing). STRIPE_SECRET_KEY was already referenced
-// directly via process.env in app/api/billing/checkout/route.ts's own
-// "is billing configured" check — centralized here, same as every other
-// secret in this file. STRIPE_WEBHOOK_SECRET verifies
+// Stripe (Pro plan billing). STRIPE_SECRET_KEY is read here, like every
+// other secret in this file. STRIPE_WEBHOOK_SECRET verifies
 // app/api/webhooks/stripe/route.ts's inbound signature (Stripe's own
 // per-endpoint signing secret, unrelated to any secret above). Enterprise
 // is sales-assisted only — no Price ID for it, ever.
@@ -91,7 +88,7 @@ export const STRIPE_PUBLISHABLE_KEY = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE
 
 // C4 step 6 (docs/c4-identity-plan.md): signing in through webx-control, beside the engines' own sign-in. Off unless
 // WEBX_CONTROL_IDENTITY is "both" (both ways in, for a workspace whose own mode in webx-control says so) or "control" (also
-// refuses the old password sign-in to members of a workspace whose mode is "control"); needs WEBX_CONTROL_URL and
+// refuses the engines' own password sign-in to members of a workspace whose mode is "control"); needs WEBX_CONTROL_URL and
 // WEBX_CONTROL_AUTH_TOKEN, the broker credential that only Studio holds (lib/startupChecks.ts refuses to start without them).
 // The cookies: the access token (15 minutes, kept until the session's own end so an expired one leads to a refresh rather
 // than to the sign-in page), the refresh token (only ever sent to /api/auth, never from another site), and the opaque id of a

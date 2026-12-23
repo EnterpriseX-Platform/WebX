@@ -1,9 +1,9 @@
-// A workspace's own engine credential (docs/c4-identity-plan.md, C4 step 10; webx-control/src/credentials.rs). Studio used to call
-// every engine for everyone on one shared account (the scheduler's Strapi super admin and WordPress administrator). A workspace that
-// has a service account of its own now gets that one for the calls Studio makes there for someone (a person signed in through
+// A workspace's own engine credential (docs/c4-identity-plan.md, C4 step 10; webx-control/src/credentials.rs). A workspace that
+// has a service account of its own gets that one for the calls Studio makes there for someone (a person signed in through
 // webx-control, or a background job's owner), always with webx-control's acting token: the engines believe such an account for its
-// own workspace only, and refuse it without a token. A workspace with none keeps the shared account, as before (the rollback is
-// removing its credential in webx-control). Studio's bookkeeping stays on the shared account.
+// own workspace only, and refuse it without a token. A workspace with none uses the shared account (the scheduler's Strapi super
+// admin and WordPress administrator; the rollback is removing its credential in webx-control). Studio's bookkeeping stays on the
+// shared account.
 //
 // Kept per workspace and engine, once per process (on globalThis, as the scheduler's): a Strapi session for 20 minutes (its own
 // lasts 30), a WordPress application password for 2 (so a rotated one is taken up before the old one is withdrawn: the rotation

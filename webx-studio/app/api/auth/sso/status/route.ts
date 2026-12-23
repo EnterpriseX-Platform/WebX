@@ -4,7 +4,7 @@ import { identity } from "@/lib/identity";
 
 // Without a workspace: whether this Studio offers signing in with an organisation's account through webx-control (C4 step 6),
 // so the sign-in page can ask for the workspace. With one: whether that workspace has a single sign-on button, by its settings
-// in webx-control when it signs in there ("both" or "control"), else by its own SSO settings, as before.
+// in webx-control when it signs in there ("both" or "control"), else by its own SSO settings.
 export async function GET(req: NextRequest) {
   const tenantKey = req.nextUrl.searchParams.get("tenant") || "";
   const w = identity();
