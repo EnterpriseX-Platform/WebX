@@ -6,18 +6,19 @@ const config = ({ env }: Core.Config.Shared.ConfigParams): Core.Config.Server =>
   app: {
     keys: env.array('APP_KEYS'),
   },
-  // Off by default (Koa/Strapi then use the raw socket address for
-  // ctx.request.ip — correct for a docker-compose-only deploy with no
-  // reverse proxy in front). Set TRUST_PROXY=true only when Strapi
-  // genuinely sits behind a reverse proxy you control (DEPLOY.md's own
-  // "HTTPS/TLS terminated in front" step) — this is what makes
-  // ctx.request.ip trust X-Forwarded-For at all. middlewares/rate-limit.ts
-  // and middlewares/traffic-log.ts both read ctx.request.ip, so both are
-  // only as trusting of X-Forwarded-For as this flag says to be: with it
-  // off, a client cannot choose the IP address the legally-mandated traffic
-  // log records (พ.ร.บ.คอมพิวเตอร์ retention) by sending the header; with it
-  // on, both see real per-client IPs behind the proxy.
-  proxy: env.bool('TRUST_PROXY', false),
+  // No `proxy` option here. The address of a client (what the engine's own
+  // per-address limits count, middlewares/rate-limit.ts and the public routes'
+  // own counts, and what the legally-mandated traffic log records,
+  // พ.ร.บ.คอมพิวเตอร์ retention) is worked out by utils/client-address.ts
+  // from TRUST_PROXY: the address the connection came from, unless a reverse
+  // proxy you control stands in front (DEPLOY.md's "HTTPS/TLS terminated in
+  // front" step) and TRUST_PROXY says so; then it is the entry that proxy
+  // added to X-Forwarded-For, never one to its left, which the caller writes.
+  // Strapi's own option for this (server.proxy.koa) stays off: by default
+  // it takes the first entry, and it also makes the engine believe
+  // X-Forwarded-Host and X-Forwarded-Proto. So Strapi's own limiters (its
+  // panel's /admin/login and the users-permissions sign-in routes) count the
+  // address the connection came from, whatever TRUST_PROXY says.
 });
 
 export default config;

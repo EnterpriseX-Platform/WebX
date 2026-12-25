@@ -499,6 +499,40 @@ describe("the Strapi proxy, for a session made by webx-control", () => {
     ? jsonRes({ scope, generatedAt: "2026-12-19T00:00:00.000Z", tenants: TENANTS.map((t) => ({ key: t.key, name: t.name })), content: { articles: 3 } })
     : null);
 
+  it("sends on none of the browser's own forwarding headers: with TRUST_PROXY set the engine counts and logs the entry its proxy added, and Studio is no proxy of the engine's", async () => {
+    // a browser that writes these to Studio must not reach the engine with them: the engine would take the last X-Forwarded-For entry
+    // for the address it counts at its gate and its other limits, and that entry would be the browser's own
+    const FORWARDING: Record<string, string> = {
+      "x-forwarded-for": "198.51.100.66", forwarded: "for=198.51.100.66;proto=https", "x-real-ip": "198.51.100.66", "x-forwarded-host": "evil.test",
+      "x-forwarded-proto": "https", "x-forwarded-port": "443", "cf-connecting-ip": "198.51.100.66", "true-client-ip": "198.51.100.66", "x-client-ip": "198.51.100.66",
+    };
+    const sends = async (method: string, p: string[], body?: string, extraHeaders: Record<string, string> = {}) => {
+      live("S31");
+      calls = [];
+      const cookie = `webx_cs=${mint(claims({ sid: "S31" }))}`;
+      await inRequest(cookie, async () => {
+        const req = new lib.NextRequest(`http://studio.test/api/strapi/${p.join("/")}`, { method, headers: { cookie, ...FORWARDING, ...extraHeaders }, body });
+        return ((lib.proxy as any)[method] as (r: any, ctx: any) => Promise<Response>)(req, { params: Promise.resolve({ path: p }) });
+      }, FORWARDING);
+      const toEngine = calls.filter((c) => c.url.startsWith(STRAPI));
+      assert.ok(toEngine.length > 0, `${method} ${p.join("/")} reached the engine`);
+      for (const c of toEngine) {
+        const names = Object.keys(c.headers).map((k) => k.toLowerCase());
+        for (const name of Object.keys(FORWARDING)) assert.ok(!names.includes(name), `${method} ${c.url} carried ${name}`);
+        assert.ok(!JSON.stringify(c.headers).includes("198.51.100.66") && !JSON.stringify(c.headers).includes("evil.test"), `${method} ${c.url}: ${JSON.stringify(c.headers)}`);
+      }
+    };
+    // every kind of path the proxy passes on: a gated admin route (the internal secret goes with it), a write, a route pinned to the
+    // workspace, a plain one, and an uploaded file
+    extra = summaryOf("acme");
+    await sends("GET", ["api", "analytics", "summary"]);
+    extra = null;
+    await sends("PUT", ["api", "console", "branding"], JSON.stringify({ data: { primaryColor: "#123456" } }), { "content-type": "application/json" });
+    await sends("GET", ["api", "search"]);
+    await sends("GET", ["content-manager", "collection-types", "api::icon.icon"]);
+    await sends("GET", ["uploads", "a.png"]);
+  });
+
   it("pins a route that takes ?tenant= to the session's workspace, and sends on nothing of the query that the route does not take", async () => {
     live("S30");
     extra = summaryOf("acme");

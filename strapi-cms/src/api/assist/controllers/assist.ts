@@ -14,22 +14,21 @@ import { llmConfig, llmChat } from '../../../utils/llm';
 import { composeAnswer } from '../../../utils/answer';
 import { defaultTenantKey } from '../../../middlewares/tenant';
 import { requestedTenant } from '../../../utils/tenant-param';
+import { countKey } from '../../../utils/client-address';
+import { windowCount } from '../../../utils/window-count';
 const CFG = llmConfig(process.env, 'general');
 const ASK_CFG = llmConfig(process.env, 'ask');
 const LITELLM = CFG?.url || '';
-const hits = new Map<string, { n: number; t: number }>();
-const LIMIT = 20, WINDOW = 60_000; // 20 req / min / IP
+const counts = windowCount(20, 60_000); // 20 req / min / IP (an IPv6 one by its /64)
 
 function limited(ip: string): boolean {
-  const now = Date.now(); const rec = hits.get(ip);
-  if (rec && now - rec.t < WINDOW) { if (rec.n >= LIMIT) return true; rec.n++; return false; }
-  hits.set(ip, { n: 1, t: now }); return false;
+  return !counts.allow(ip);
 }
 async function llm(system: string, prompt: string, maxTokens = 700): Promise<string> {
   if (!CFG) throw new Error('AI not configured');
   return llmChat(CFG, system, prompt, maxTokens);
 }
-const ipOf = (ctx: any) => String(ctx.request.ip || ctx.request.header?.['x-forwarded-for'] || '?');
+const ipOf = (ctx: any) => countKey(ctx) || '?';
 const gate = (ctx: any): boolean => {
   if (!LITELLM) { ctx.status = 503; ctx.body = { error: 'AI not configured' }; return false; }
   if (limited(ipOf(ctx))) { ctx.status = 429; ctx.body = { error: 'Too many requests' }; return false; }

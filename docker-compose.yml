@@ -31,10 +31,15 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
-      # Off by default — only set true if a reverse proxy you control sits
-      # in front (see config/server.ts's own comment and
-      # .env.production.example). Wires rate-limit.ts and traffic-log.ts's
-      # IP resolution together.
+      # Off by default — set true (or the number of proxies, when more than
+      # one stands in front) only if a reverse proxy you control sits in
+      # front and the engine is reached through it and no other way (see
+      # utils/client-address.ts and .env.production.example). The engine's own
+      # per-address limits (middlewares/rate-limit.ts and the public routes'
+      # counts, an IPv6 address by its /64) and the traffic log then use the
+      # X-Forwarded-For entry your proxy added; without it they use the
+      # address the connection came from. Never more than the proxies there
+      # are. Strapi's own /admin/login limiter counts the connection's address.
       TRUST_PROXY: ${TRUST_PROXY:-false}
       DATABASE_CLIENT: postgres
       DATABASE_HOST: db
@@ -56,11 +61,13 @@ services:
       PII_ENCRYPTION_KEY: ${PII_ENCRYPTION_KEY:?set PII_ENCRYPTION_KEY}
       # MFA gate on Strapi's own admin panel (utils/mfa.ts, middlewares/
       # admin-mfa.ts) — TOTP secret + HMAC cookie-signing secret, both passed
-      # through from .env. The gate needs a real MFA_SECRET, a base32 key of
-      # the deployment's own (no key is shared by installations), and refuses
-      # every code while it is unset or is the sample key that TOTP
-      # documentation publishes, logging why at start and at each refused
-      # code, so the panel is entered through Studio's server only. Left
+      # through from .env. The gate needs a real MFA_SECRET, a random base32
+      # key of the deployment's own of at least 128 bits (no key is shared by
+      # installations), and refuses every code while it is unset, shorter,
+      # made of zero bytes only, the sample key that TOTP documentation
+      # publishes or another key anyone can write, logging why at start and,
+      # at most once a minute, at a refused code, so the panel is entered through Studio's server
+      # only (.env.production.example says how to make a key). Left
       # optional, not `:?`-required like the secrets above. The gate covers
       # every path outside /api/ and /uploads/ — the panel's pages AND its API
       # (/admin/login, /admin/users/me, /content-manager, /upload ...), not

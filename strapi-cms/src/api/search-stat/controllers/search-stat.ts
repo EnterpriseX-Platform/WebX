@@ -7,19 +7,14 @@
  */
 import { factories } from '@strapi/strapi';
 import { normaliseQuery } from '../../../utils/search-query';
+import { countKey } from '../../../utils/client-address';
+import { windowCount } from '../../../utils/window-count';
 
-const hits = new Map<string, { n: number; t: number }>();
-const LIMIT = 30, WINDOW = 60_000; // 30 searches / minute / IP (IP held in memory only)
+const counts = windowCount(30, 60_000); // 30 searches / minute / IP (an IPv6 one by its /64; held in memory only and never stored: utils/window-count.ts says when a key is dropped)
 
 export default factories.createCoreController('api::search-stat.search-stat', ({ strapi }) => ({
   async log(ctx: any) {
-    const ip = String(ctx.request.ip || ctx.request.header?.['x-forwarded-for'] || '?');
-    const now = Date.now();
-    const rec = hits.get(ip);
-    if (rec && now - rec.t < WINDOW) {
-      if (rec.n >= LIMIT) { ctx.status = 429; ctx.body = { error: 'Too many requests' }; return; }
-      rec.n++;
-    } else hits.set(ip, { n: 1, t: now });
+    if (!counts.allow(countKey(ctx) || '?')) { ctx.status = 429; ctx.body = { error: 'Too many requests' }; return; }
 
     // a tenant key nobody has is a 404, as in webx-control (decision D9); never counted under another tenant
     if (ctx.state?.tenantUnknown) { ctx.status = 404; ctx.body = { error: 'unknown tenant' }; return; }

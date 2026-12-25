@@ -33,8 +33,7 @@ function base32Encode(buf: Buffer): string {
   return out;
 }
 
-/** A fresh random per-user secret — never reused, never shared (unlike
- * strapi-cms's single demo MFA_SECRET). */
+/** A fresh random secret for one person: never reused, never shared. */
 export function generateSecret(): string {
   return base32Encode(crypto.randomBytes(20)); // 160 bits, standard TOTP secret length
 }

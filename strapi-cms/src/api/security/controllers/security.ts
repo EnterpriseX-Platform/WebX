@@ -1,22 +1,23 @@
-import { MFA_SECRET, MFA_SECRET_SET, NO_KEY_NOTICE, COOKIE_NAME, signCookie } from '../../../utils/mfa';
-import { verifyTOTP, otpauthUri } from '../../../utils/totp';
+import { MFA_SECRET, MFA_SECRET_SET, NO_KEY_NOTICE, COOKIE_NAME, signCookie, MAX_WRONG_CODES, codePageOpen, codePageOpensAt, countWrongCode, firstWordOfClosing, sayNoKeyAgain,
+  PASS_COOKIE_NAME, PASS_PATH, PASS_DAYS, MAX_PASS_WRONG_CODES, signPass, passOf, passWait, countPassWrongCode, newPassFor } from '../../../utils/mfa';
+import { matchTOTP, otpauthUri } from '../../../utils/totp';
 import { issueCaptcha } from '../../../utils/captcha';
 import { adminTarget, escapeAttribute } from '../../../utils/admin-target';
+import { countKey } from '../../../utils/client-address';
 
 // Rendering the shared TOTP secret in-page lets anyone who loads this page
 // once compute valid codes forever, defeating the point of MFA. Kept as an
 // opt-in dev/demo convenience (so a fresh checkout can be tried without a
-// separate enrollment step) but off by default in production; an operator
-// running this for real should enroll the secret out-of-band and never set
-// MFA_SHOW_SECRET=true on a real deployment.
-const SHOW_SECRET = process.env.MFA_SHOW_SECRET === 'true' ||
-  (process.env.MFA_SHOW_SECRET !== 'false' && process.env.NODE_ENV !== 'production');
+// separate enrollment step), shown only with MFA_SHOW_SECRET=true, whatever
+// NODE_ENV says; an operator running this for real enrolls the secret
+// out-of-band and never sets MFA_SHOW_SECRET=true on a real deployment.
+const SHOW_SECRET = process.env.MFA_SHOW_SECRET === 'true';
 
 // `to` is whatever the request brought: a path under /admin of this site, or /admin; written into the form as text (utils/admin-target.ts)
 function mfaPage(to: unknown, error: string): string {
   const safeTo = escapeAttribute(adminTarget(to));
   const enrollmentHint = !MFA_SECRET_SET
-    ? `<div class="demo">ระบบนี้ยังไม่ได้ตั้งค่า MFA_SECRET (หรือตั้งเป็นคีย์ตัวอย่างที่เผยแพร่ทั่วไป) จึงไม่รับรหัสใด ๆ — ผู้ดูแลระบบต้องตั้งคีย์ (base32) ของตนเองใน .env หรือปิดด่านนี้ด้วย MFA_ENABLED=false</div>`
+    ? `<div class="demo">ระบบนี้ยังไม่ได้ตั้งค่า MFA_SECRET (หรือตั้งเป็นคีย์ตัวอย่างที่เผยแพร่ทั่วไป คีย์ที่เป็นรูปแบบที่เดาได้ หรือคีย์ที่สั้นกว่า 128 บิต) จึงไม่รับรหัสใด ๆ — ผู้ดูแลระบบต้องตั้งคีย์ base32 แบบสุ่มของตนเอง 32 ตัวอักษร (สร้างจาก 20 ไบต์สุ่ม) ใน .env หรือปิดด่านนี้ด้วย MFA_ENABLED=false</div>`
     : SHOW_SECRET
     ? `<div class="demo">โหมดสาธิต — เพิ่มลงแอป Authenticator ด้วยคีย์:<br><b>${MFA_SECRET}</b><br>หรือ otpauth URI:<br>${otpauthUri(MFA_SECRET, 'admin', 'WebX-CMS')}</div>`
     : `<div class="demo">ไม่พบรหัสลงทะเบียนในแอป Authenticator? ติดต่อผู้ดูแลระบบเพื่อขอคีย์ลงทะเบียนใหม่นอกช่องทางนี้</div>`;
@@ -52,17 +53,54 @@ export default {
     const body = ctx.request.body || {};
     const code = body.code, to = body.to;
     if (!MFA_SECRET_SET) {
-      // no key of the deployment's own (none set, no base32, or the published sample key): no code is taken, whatever it is made from; the log says why, and not what the code was
-      strapi.log.warn('[mfa] a code was refused: ' + NO_KEY_NOTICE);
+      // no key of the deployment's own (none set, no base32, shorter than 128 bits, or a key anyone can write: utils/totp.ts): no code is taken, whatever it is made from; the log says why at most once a minute, however many come, and never what the code was
+      if (sayNoKeyAgain()) strapi.log.warn('[mfa] a code was refused: ' + NO_KEY_NOTICE);
       ctx.type = 'text/html';
-      ctx.body = mfaPage(to, 'ระบบนี้ยังไม่ได้ตั้งค่า MFA_SECRET (หรือตั้งเป็นคีย์ตัวอย่างที่เผยแพร่ทั่วไป) จึงไม่รับรหัสใด ๆ');
+      ctx.body = mfaPage(to, 'ระบบนี้ยังไม่ได้ตั้งค่า MFA_SECRET (หรือตั้งเป็นคีย์ตัวอย่างที่เผยแพร่ทั่วไป คีย์ที่เป็นรูปแบบที่เดาได้ หรือคีย์ที่สั้นกว่า 128 บิต) จึงไม่รับรหัสใด ๆ');
       return;
     }
-    if (verifyTOTP(MFA_SECRET, code)) {
+    const now = Date.now();
+    const pass = passOf(ctx);
+    if (pass) {
+      // a browser that passed the gate before: counted by its pass, and held by neither the ceiling of all clients nor its address's tries (utils/mfa.ts)
+      const wait = passWait(pass, now);
+      if (wait > 0) {
+        ctx.status = 429;
+        ctx.set('Retry-After', String(Math.max(1, Math.ceil(wait / 1000))));
+        ctx.type = 'text/html';
+        ctx.body = mfaPage(to, 'มีการกรอกรหัสผิดจากเครื่องนี้มากเกินไป หน้านี้จึงยังไม่รับรหัสจากเครื่องนี้ โปรดลองใหม่ภายหลัง');
+        return;
+      }
+    } else if (!codePageOpen(now)) {
+      // MAX_WRONG_CODES wrong codes from all clients together in ten minutes: no code is taken, right or wrong, until the oldest is ten minutes old
+      const opens = codePageOpensAt(now);
+      if (firstWordOfClosing()) strapi.log.warn(`[mfa] the code page takes no code until ${new Date(opens).toISOString()}: ${MAX_WRONG_CODES} wrong codes from all clients together in ten minutes`);
+      ctx.status = 429;
+      ctx.set('Retry-After', String(Math.max(1, Math.ceil((opens - now) / 1000))));
+      ctx.type = 'text/html';
+      ctx.body = mfaPage(to, 'มีการกรอกรหัสผิดจากทุกเครื่องรวมกันมากเกินไป หน้านี้จึงยังไม่รับรหัส โปรดลองใหม่ภายหลัง');
+      return;
+    }
+    const step = matchTOTP(MFA_SECRET, code);
+    if (step !== null) {
       const exp = Date.now() + 8 * 3600 * 1000; // 8 ชม.
       ctx.cookies.set(COOKIE_NAME, signCookie(exp), { httpOnly: true, sameSite: 'lax', path: '/', overwrite: true });
+      // the browser's pass, for ninety days from now: the same pass again when it brought a good one, so that its count goes on, and a new
+      // one only when its code is the first of its time step to come in, so that a code seen or sent again makes no more passes; the step
+      // is asked about first, so that a code a browser with a pass brought gives no new pass after it either (utils/mfa.ts)
+      const passDays = PASS_DAYS * 24 * 3600 * 1000;
+      if (newPassFor(step, now) || pass) {
+        ctx.cookies.set(PASS_COOKIE_NAME, signPass(Date.now() + passDays, pass ?? undefined), { httpOnly: true, sameSite: 'strict', path: PASS_PATH, maxAge: passDays, overwrite: true });
+      }
       ctx.redirect(adminTarget(to));
+    } else if (pass) {
+      const n = countPassWrongCode(pass, now);
+      strapi.log.warn(`[mfa] a wrong code at the code page from ${countKey(ctx) || 'unknown'} with the pass ${pass.slice(0, 8)}: ${n} of the ${MAX_PASS_WRONG_CODES} that one pass may send in ten minutes`);
+      ctx.type = 'text/html';
+      ctx.body = mfaPage(to, 'รหัสไม่ถูกต้องหรือหมดอายุ โปรดลองใหม่');
     } else {
+      const n = countWrongCode(now);
+      strapi.log.warn(`[mfa] a wrong code at the code page from ${countKey(ctx) || 'unknown'}: ${n} of the ${MAX_WRONG_CODES} that all clients together may send in ten minutes`);
       ctx.type = 'text/html';
       ctx.body = mfaPage(to, 'รหัสไม่ถูกต้องหรือหมดอายุ โปรดลองใหม่');
     }

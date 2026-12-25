@@ -242,8 +242,13 @@ the gate asks of the admin panel: the internal secret (`STRAPI_INTERNAL_SECRET`)
 person who has passed it. At the engine's own door, a request with a token alone, or with a cookie that is forged, foreign or has run out, or a
 secret that is not the engine's, is refused (403) before the route reads anything, and the call to `/admin/users/me` carries exactly what the
 request brought, the secret as it was sent or that one cookie and nothing else; the engine never puts the secret it holds into a call for a
-request that did not bring it. The gate is as strong as the code it asks for (`MFA_SECRET`), which a deployment sets to its own: left empty, or set to the sample key that TOTP
-documentation publishes (`JBSWY3DPEHPK3PXP`, in any spelling), the gate has no key, takes no code, and says so in the engine's log. Studio's
+request that did not bring it. The gate is as strong as the code it asks for (`MFA_SECRET`), which a deployment sets to a random key of its own of 32 base32
+characters, made from 20 random bytes (the gate needs at least 128 bits, not counting zero bytes at the end): left empty, set to a shorter
+key, to zero bytes only, or to a key anyone can write, one that holds the sample key that TOTP documentation publishes (`JBSWY3DPEHPK3PXP`,
+in any spelling) or the key RFC 4226 and RFC 6238 test with (the digits `1234567890`), holds a part of itself twice, runs in the order of
+the base32 alphabet or of a keyboard's rows, steps up or down in its bytes, or has fewer than eight different bytes, the gate has no key, takes no
+code, and says so in the engine's log. No rule tells words from random characters, so the key is made with a generator and never typed. Zero bytes at the end of a key (`A`s, in base32) make the
+same codes as the key without them, so they do not count towards its length, and the sample key with `A`s after it is still the sample key. Studio's
 server sends the secret on the four routes its proxy passes on (`api/analytics/summary`, `api/analytics/report`, `api/console/context` and
 `api/console/branding`), on the plan's count of a workspace's items and on the media library's calls, and on no other path of the proxy. With the
 gate off they ask for the token alone.
@@ -492,10 +497,39 @@ Every change writes one row to the Audit log: `sso_require_enable`, `sso_require
     reaches the engine from browsers has nothing of Studio's in front of that door. The engine is meant to be on a private network.
 - **The engine's second-factor page counts tries by the client's address.** The page at `/api/mfa`, the gate of the engine's own admin
   panel, takes ten tries in ten minutes from one address, and nothing the request says about itself changes that count: not an
-  e-mail it names, and not a service account's address. The address is the one the engine sees for the request: the address the
-  connection came from, unless the engine's proxy setting makes it read the client's address from a proxy's `X-Forwarded-For`.
-  **Behind a reverse proxy every client has the proxy's address unless the proxy passes the client's address on and the engine is set
-  to read it; clients that share an address share one budget of ten tries in ten minutes.**
+  e-mail it names, and not a service account's address. The address is the one the engine works out for the request, the same one the
+  engine's own other per-address limits count (`middlewares/rate-limit.ts` and the public routes' own counts) and its traffic log
+  records: the address the connection came from or, with `TRUST_PROXY` set (`.env.production.example`), the `X-Forwarded-For` entry
+  your reverse proxy added. The limits count an IPv6 address by its /64, as Studio does, so moving about inside one /64 gives no
+  fresh count; a caller given a larger block (a /56 or a /48, which providers and tunnel brokers give out) has a count for each /64 of
+  it. So the page also counts the wrong codes of all clients together: past thirty in ten minutes it takes no code from anyone, right or
+  wrong, and answers 429 with the time to come back, until the oldest of them is ten minutes old. The engine's log counts each wrong code,
+  with the address it came from, and says when the page closes. Studio's server never uses the page (it brings the internal secret), so only browsers wait,
+  and a browser that passed the gate before does not: at a right code the page gives it a pass for 90 days (the cookie `webx_mfa_pass`,
+  sent only to the page), and with it the page takes its codes whatever others sent, five wrong ones in ten minutes for each pass, none
+  of them counted toward the thirty or the address's ten tries; past five, that browser waits until the oldest is ten minutes old,
+  even while the page takes others' codes. A code gives a new pass only to the first browser that enters it, and none if that browser
+  brings a pass. A browser that brings its pass is given it again for 90 days at every right code. A browser with no pass is given
+  none for a code another browser entered first: it passes the gate with no pass. A copy of a pass works as the pass does, and spends
+  the same five, until it runs out. A caller that sends wrong codes on purpose can keep the engine's own panel closed to browsers that
+  hold no pass, and guesses no faster than thirty codes in ten minutes, and five more for each pass it holds, one pass at most for each
+  code it knew. Changing `MFA_SECRET` voids every pass; changing `MFA_COOKIE_SECRET` (or `ADMIN_JWT_SECRET`, while that is the one in
+  use) voids every pass and every gate cookie. When someone who knew the key leaves, change both: a key change alone leaves the gate
+  cookies already given to run out within their eight hours. After either change a browser gets a new pass at the next right code it
+  is the first to enter, while the page is open. Each engine process keeps these counts for itself, and the codes that came in: behind
+  several processes each has its own thirty, its own ten for an address and its own five for a pass, and a code can give a pass at
+  each; a restart starts them afresh.
+  **Without `TRUST_PROXY`, behind a reverse proxy every client has the proxy's address, and clients that share an address share one
+  budget of ten tries in ten minutes, browsers with a pass apart.** A `TRUST_PROXY` above the number of proxies that add an entry lets a caller choose
+  the address it is counted under. Strapi's own limiter of the panel's sign-in (`/admin/login`) counts by e-mail and the address the
+  connection came from, whatever `TRUST_PROXY` says.
+- **The gate's cookie is the browser's, not an account's.** A right code at `/api/mfa` lets that browser through the gate for eight
+  hours, whoever then signs in to the panel. The code page comes before the panel's own sign-in, and the gate has one key for everyone
+  who uses the engine's own panel, so tying the cookie to an account would keep out no one who knows a code; each person still signs
+  in to the panel with their own password after it. Keys of their own for each person are a change of the gate.
+- **The gate's cookie and its pass are not marked `Secure`.** The engine serves plain HTTP and, behind a reverse proxy that ends TLS,
+  cannot tell that the browser came over HTTPS (it does not believe `X-Forwarded-Proto`). Have the proxy send plain HTTP on to HTTPS
+  and send `Strict-Transport-Security`, so that a browser never sends either cookie over plain HTTP.
 - **The rules' audit rows are best effort**, like every audit row in Studio: a failure to write one is swallowed, so a change can
   stand without its row if the engine fails at that moment.
 - **The provider's e-mail address is taken as it comes.** Studio's own single sign-on does not check that the provider marks the

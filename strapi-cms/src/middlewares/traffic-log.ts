@@ -10,6 +10,7 @@
    ============================================================ */
 import fs from 'fs';
 import path from 'path';
+import { clientAddress } from '../utils/client-address';
 
 const LOG_DIR = path.resolve(process.cwd(), 'logs');
 try { fs.mkdirSync(LOG_DIR, { recursive: true }); } catch (e) { /* noop */ }
@@ -45,13 +46,14 @@ export default (_config: any, _deps: any) => {
       // ข้ามไฟล์ static (asset ของแอดมิน/เว็บ) เพื่อให้ log เป็นเหตุการณ์เข้าถึงจริง
       if (SKIP.test(url) && ctx.method === 'GET') return;
       const now = new Date();
-      // The source IP is ctx.request.ip, same as middlewares/rate-limit.ts —
-      // Koa only trusts X-Forwarded-For for this when config/server.ts's
-      // `proxy` option (TRUST_PROXY env var) is on, which an operator sets
-      // only when Strapi genuinely sits behind a reverse proxy they control.
-      // That is what keeps an external client from forging the source IP
-      // this legally-mandated log records just by sending the header.
-      const ip = ctx.request.ip || '-';
+      // The source IP is utils/client-address.ts's clientAddress, same as
+      // middlewares/rate-limit.ts: the address the connection came from or,
+      // when TRUST_PROXY says a reverse proxy the operator controls stands in
+      // front, the X-Forwarded-For entry that proxy added. An entry to its
+      // left is the caller's own text and is never taken, so a client cannot
+      // choose the source IP this legally-mandated log records by sending
+      // the header.
+      const ip = clientAddress(ctx) || '-';
       const entry = {
         ts: now.toISOString(),
         ip,

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { adminTarget, escapeAttribute } from '../src/utils/admin-target';
 import { totp } from '../src/utils/totp';
 
-const OWN_KEY = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'; // a made-up base32 key
+const OWN_KEY = 'E3HYL4LFHSMZ56GKQAK65UYJHPHHQZ2Z'; // a key of 20 random bytes, made for this test
 (globalThis as any).strapi = { log: { warn: () => {}, info: () => {}, error: () => {} } };
 
 function load(env: Record<string, string | undefined>): any {
@@ -114,12 +114,12 @@ describe('the sign-in at /api/mfa/verify', () => {
   it('goes on to a plain place under /admin after a right code, and to /admin after any other', async () => {
     for (const p of PLAIN) {
       const { seen } = await verify(keyed, { code: totp(OWN_KEY), to: p });
-      assert.equal(seen.cookies.length, 1);
+      assert.equal(seen.cookies.filter((c: any[]) => c[0] === 'webx_mfa').length, 1, 'the gate\'s cookie');
       assert.equal(seen.redirected, p);
     }
     for (const to of ['https://evil.example/admin', '//evil.example', '/\\evil.example', '/administrator', '/admin//evil.example', '/admin/../api', MARKUP, '/admin\r\nSet-Cookie: x=1', '/admin\u0000', undefined, ['/admin/x']]) {
       const { seen } = await verify(keyed, { code: totp(OWN_KEY), to });
-      assert.equal(seen.cookies.length, 1, 'the cookie was not set for a right code');
+      assert.equal(seen.cookies.filter((c: any[]) => c[0] === 'webx_mfa').length, 1, 'the gate\'s cookie was not set for a right code');
       assert.equal(seen.redirected, '/admin', 'went on to ' + JSON.stringify(to));
     }
   });

@@ -12,8 +12,10 @@ import { INTERNAL_SECRET } from './support/gate-env';
 import { test, beforeEach, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 import { policy as strapiPolicy } from '@strapi/utils';
-import { signCookie, verifyCookie, gateEvidence, COOKIE_NAME } from '../src/utils/mfa';
+import { signCookie, verifyCookie, gateEvidence, COOKIE_NAME, PASS_COOKIE_NAME, signPass } from '../src/utils/mfa';
 import { invalidateAdminTenants } from '../src/utils/custom-role';
 import { invalidateTenantCache } from '../src/middlewares/tenant';
 import { fakeStrapi, asGlobal } from './support/fake-registry';
@@ -92,6 +94,21 @@ test('the ten routes are the ones behind the policy: no more, and none of them w
   for (const r of ROUTES) for (const p of r.config?.policies || []) assert.equal(p, 'global::admin-only', `${r.method} ${r.path}`);
 });
 
+test('the gate takes its cookie only as it wrote it: a made-up one of any length or alphabet is refused, never thrown on', () => {
+  const ok = good();
+  const [time, sig] = ok.split('.');
+  for (const made of [ok + '.x', ok + '.', time + '.' + sig.toUpperCase(), time + '.' + sig.slice(0, -1), time + '.' + sig + 'f', (Number(time) + 1) + '.' + sig,
+    time + '.', '.' + sig, time + '.' + 'é'.repeat(32), time + '.' + 'é'.repeat(16), sig, time]) {
+    assert.equal(verifyCookie(made), false, made);
+  }
+  assert.equal(verifyCookie(ok), true);
+  // and the signature is compared by sameSecret, which hashes both sides, never by an operator or a comparison of its own
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'utils', 'mfa.ts'), 'utf8');
+  const body = src.slice(src.indexOf('export function verifyCookie'), src.indexOf('\n}', src.indexOf('export function verifyCookie')));
+  assert.match(body, /return sameSecret\(parts\[1\], good\);/);
+  assert.doesNotMatch(body.replace(/\/\/.*$/gm, ''), /[!=]==?\s*good\b|\bgood\s*[!=]==?|timingSafeEqual/);
+});
+
 test("the stand-in is true to Koa and Strapi where the policy depends on it: its context has the header and not the cookie reader, and the cookie is read as Koa reads it", async (t) => {
   let Koa: any;
   try { Koa = require('koa'); } catch { return t.skip('Koa is not in this install'); }
@@ -147,18 +164,24 @@ test('the evidence the policy asks is the one the gate lets through: the same an
   const cookies: [string, string | undefined][] = [
     ['none', undefined], ['good', `${COOKIE_NAME}=${good()}`], ['forged', `${COOKIE_NAME}=${Date.now() + 60_000}.${'f'.repeat(32)}`],
     ['expired', `${COOKIE_NAME}=${signCookie(Date.now() - 1000)}`], ['another name', `other=${good()}`], ['twice, the bad one first', `${COOKIE_NAME}=1.2; ${COOKIE_NAME}=${good()}`],
+    // a pass of the code page (utils/mfa.ts) is no evidence of the gate, under its own name or the gate cookie's
+    ['a pass', `${PASS_COOKIE_NAME}=${signPass(Date.now() + 86_400_000)}`], ['a pass under the gate cookie\'s name', `${COOKIE_NAME}=${signPass(Date.now() + 86_400_000)}`],
   ];
+  const noCookie: Record<string, boolean> = {}; // what the gate does with each secret and no cookie
   for (const [s, secret] of secrets) for (const [c, cookie] of cookies) {
     const headers: Record<string, string | string[]> = { Authorization: 'Bearer tok-ann' };
     if (secret !== undefined) headers['X-Internal-Secret'] = secret;
     if (cookie) headers.Cookie = cookie;
     // /admin/users/me is behind the gate alone, and answers 200 to a token it knows
     const gateLetsIn = (await front.raw('GET', '/admin/users/me', headers)).status === 200;
+    if (c === 'none') noCookie[s] = gateLetsIn;
     // the request's own header, as the policy reads it: lower-cased, a repeated one joined as node joins it
     const asRead: Record<string, string> = { authorization: 'Bearer tok-ann' };
     if (secret !== undefined) asRead['x-internal-secret'] = Array.isArray(secret) ? secret.join(', ') : secret;
     if (cookie) asRead.cookie = cookie;
     assert.equal(Boolean(gateEvidence({ request: { header: asRead } })), gateLetsIn, `secret ${s}, cookie ${c}`);
+    // a pass adds nothing to what the request brought
+    if (c.startsWith('a pass')) assert.equal(gateLetsIn, noCookie[s], `${c} changed what the gate did (secret ${s})`);
   }
 });
 
