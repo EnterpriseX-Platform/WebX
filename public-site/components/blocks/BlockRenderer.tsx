@@ -53,12 +53,12 @@ function interpolate(bt: BlockTypeDef, props: Record<string, any>): string {
   });
 }
 
-// block-type is tenant-scoped OR global (nullable tenant) — the same shape
-// VisualBuilder.tsx's loadTypes() queries client-side; not expressible via
-// lib/cms.ts's plain get() helper, so a direct fetch here too.
+// The workspace's own block types, scoped with ?tenant as loadCustomIcons does below. The public may not filter on the `tenant`
+// relation (Strapi answers 400, "Invalid key tenant"), and a refused read gives an empty list, so such a filter would draw no
+// custom block on any page.
 async function loadCustomTypes(tenant: string): Promise<Record<string, BlockTypeDef>> {
   try {
-    const qs = "?pagination[pageSize]=100&filters[$or][0][tenant][key][$eq]=" + encodeURIComponent(tenant) + "&filters[$or][1][tenant][id][$null]=true";
+    const qs = "?tenant=" + encodeURIComponent(tenant) + "&pagination[pageSize]=100";
     const r = await fetch(STRAPI + "/api/block-types" + qs, { headers: { Accept: "application/json" } });
     if (!r.ok) return {};
     const j = await r.json();
