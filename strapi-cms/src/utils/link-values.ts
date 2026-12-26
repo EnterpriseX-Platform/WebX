@@ -4,8 +4,11 @@
  * `{ connect }`, `{ disconnect }`. Strapi reads those shapes in its own way, in more than one place, and the shapes it reads are more
  * than the ones the admin panel and the content API are known to send:
  *
- *   - the document service reads a string that starts with a digit as an entry's number and any other string as a document's number
- *     (a record's `documentId`, when it has one, is read instead of its `id`);
+ *   - the document service reads a string of digits only as an entry's number and any other string as a document's number (Strapi 5.48.0
+ *     read every string that starts with a digit as a number, whatever follows the digit, and this module keeps that wider rule: a string
+ *     that starts with a digit is a number here or it is refused; the numbers Strapi makes for a document start with a letter), and it
+ *     changes an entry's number to the number of the entry of the same document in the status the write needs (a record's `documentId`,
+ *     when it has one, is read instead of its `id`);
  *   - the database layer takes any string as a number, and the database turns "+5", "5.0", "5e0" and "0005" into 5;
  *   - the database layer copies a record's `__pivot` into the row that makes the link, after the columns that name the two ends of it;
  *   - a clone deep-merges the data it is given into the entry it copies, so a list can arrive as a record keyed by position, and a
@@ -97,8 +100,9 @@ const text = (v: unknown, kind: Kind): string => {
   return v;
 };
 
-/** The number a reference is, or the document's number it is. The document service reads a string that starts with a digit as a number
- * (`parseInt`), whatever follows it, so such a string is a number here or it is refused. */
+/** The number a reference is, or the document's number it is. The document service of Strapi 5.48.0 read a string that starts with a digit
+ * as a number (`parseInt`), whatever follows it; 5.68.0 reads a string of digits only as one. This stays on the wider rule, which holds
+ * for both: a string that starts with a digit is a number here or it is refused. */
 function refOf(v: unknown, kind: Kind): Ref {
   if (typeof v === 'number') {
     const id = plainId(v);

@@ -345,7 +345,9 @@ test("the admin panel's send route has the policy after the plugin's own, once; 
     const key = keyOf(route);
     if (EMAIL_SUPER_ADMIN_ROUTES.includes(key)) {
       assert.deepEqual(policiesOf(route), [...policiesOf(stock[i]), 'global::super-admin-only'], key);
-      assert.deepEqual(policiesOf(stock[i]), ['admin::isAuthenticatedAdmin'], 'the plugin has only its check that the request is an admin\'s');
+      // Strapi 5.68.0 keeps the route to the permission that reads the mail settings (a Super Admin holds it), as it does the plugin's other routes; the policy stays, after it
+      assert.deepEqual(policiesOf(stock[i]).map(nameOf), ['admin::isAuthenticatedAdmin', 'admin::hasPermissions'], 'the plugin has its check that the request is an admin\'s and a permission');
+      assert.deepEqual(policiesOf(stock[i])[1].config.actions, ['plugin::email.settings.read']);
     } else {
       assert.deepEqual(route, stock[i], `${key} is as the plugin has it`);
     }

@@ -195,6 +195,36 @@ test("a document that one workspace holds in full is that workspace's; one with 
   refused(await write(f, ann(), 'api::article.article', { related: ['g2'] }), "both copies globex's");
 });
 
+test("an entry's number names its document too (Strapi 5.68.0 reads it as the entry of the same document that the write needs): the number of one's own copy of a document that another workspace holds a copy of is refused, as the document's number is", async () => {
+  const f = world();
+  for (const [shape, make] of SHAPES) {
+    refused(await write(f, ann(), 'api::article.article', { related: make(30, 'split') }), `acme's copy of a document that globex holds a copy of, as ${shape}, on a new entry`);
+    refused(await write(f, ann(), 'api::article.article', { related: make(30, 'split') }, { documentId: 'a1' }), `the same, as ${shape}, on an entry that is there`);
+    refused(await write(f, ann(), 'api::article.article', { related: make(30, 'split') }, { action: 'clone', documentId: 'a1' }), `the same, as ${shape}, on a clone`);
+    allowed(await write(f, ann(), 'api::article.article', { related: make(4, 'a3') }), `the published copy of a document that acme holds in full, as ${shape}`);
+  }
+  refused(await write(f, ann(), 'api::article.article', { related: [1, 30] }), 'in a list with its own');
+  refused(await write(f, ann(), 'api::article.article', { related: { connect: [{ id: 1, position: { before: 30 } }] } }), 'as a position');
+  refused(await write(f, ann(), 'api::article.article', { picks: [{ label: 'x', article: 30 }] }), 'in a component');
+  refused(await write(f, ann(), 'api::article.article', { zone: [{ __component: 'scratch.pick', many: [1, 30] }] }), "in a dynamic zone's component");
+  // an entry that links the document already may send its number again with the rest of the entry, and no other may link it
+  const g = world({ articles: [...ARTICLES(), { id: 34, documentId: 'keeps', tenant: ACME, related: [link(30, 'split')] }] });
+  allowed(await write(g, ann(), 'api::article.article', { related: [30] }, { documentId: 'keeps' }), 'the number of a copy of a document that the entry links already');
+  refused(await write(g, ann(), 'api::article.article', { related: [30] }, { documentId: 'a1' }), 'an entry that does not link it');
+  // the copies are read once, and only for the numbers that need them
+  const h = world();
+  h.setRequest(ann());
+  let mark = h.queries.length;
+  allowed(await write(h, ann(), 'api::article.article', { related: [1, 2, 3, 4] }), "four of acme's own");
+  assert.deepEqual(ruleReads(h, mark).map((q) => q.q.where), [{ id: { $in: [1, 2, 3, 4] } }, { documentId: { $in: ['a1', 'a2', 'a3'] } }], 'the entries, then the copies of their documents, once each');
+  mark = h.queries.length;
+  refused(await write(h, ann(), 'api::article.article', { related: [10] }), "globex's");
+  assert.deepEqual(ruleReads(h, mark).map((q) => q.q.where), [{ id: { $in: [10] } }], "a number that is not the workspace's is open already: the copies of its document are not read");
+  mark = h.queries.length;
+  allowed(await write(h, ann(), 'api::article.article', { related: ['a1', 'a3', { id: 1 }] }), 'a document and a number of the same document');
+  assert.deepEqual(ruleReads(h, mark).map((q) => q.q.where), [{ id: { $in: [1] } }, { documentId: { $in: ['a1', 'a3'] } }], "what a document's number names is read once, and not again for the number");
+});
+
 test("the relations of the type's two sides are held alike: the one that sets a parent and the one that sets children", async () => {
   const f = world();
   refused(await write(f, ann(), 'api::article.article', { parent: 'g1' }), 'parent (inversedBy)');
@@ -243,7 +273,7 @@ test("letting go of an entry (disconnect) links nothing and is let alone, whiche
   allowed(await write(f, ann(), 'api::article.article', { related: null, parent: null }, { documentId: 'old' }), 'null');
   assert.deepEqual(ruleReads(f), [], 'nothing is looked up for them');
   allowed(await write(f, ann(), 'api::article.article', { related: { disconnect: [{ id: 10 }], connect: [{ id: 1 }] } }, { documentId: 'old' }), 'one let go and one of its own linked');
-  assert.deepEqual(ruleReads(f).map((q) => q.q.where), [{ id: { $in: [1] } }], 'only the one that is linked is looked up');
+  assert.deepEqual(ruleReads(f).map((q) => q.q.where), [{ id: { $in: [1] } }, { documentId: { $in: ['a1'] } }], "only the one that is linked is looked up, and then the copies of its document (an entry's number names its document too)");
 });
 
 test("an entry that links another workspace's entry already keeps the link when it is saved again, in any shape, and may not gain another", async () => {
@@ -456,7 +486,7 @@ test("a long list of links is read in parts, a number given again is read once, 
   const before = f.queries.length;
   assert.equal(await check(f, { related: many }), null);
   const reads = f.queries.slice(before).filter((q) => q.uid === 'api::article.article');
-  assert.equal(reads.length, 1, 'two distinct numbers are one read');
+  assert.equal(reads.length, 2, 'two distinct numbers are one read of their entries and one of the copies of their documents');
   const wide = Array.from({ length: 1000 }, (_, i) => 100000 + i);
   const o = await check(f, { related: wide });
   assert.equal(o?.message, NOT_LINKABLE_ENTRY, 'numbers that are no entries');

@@ -10,7 +10,9 @@
 //   media library    has a policy of its own that keeps what is not a workspace's to a Super Admin (utils/upload-routes.ts);
 //   a Super Admin's  acts on the whole engine and no permission keeps it to one: a policy does (utils/super-admin-routes.ts);
 //   configuration    holds no entry: languages, roles and settings, the content model, mail settings, the numbers a page shows;
-//   a job's state    answers what a job is doing, and only where the edition has the feature.
+//   a job's state    answers what a job is doing, and only where the edition has the feature;
+//   a feature that is off  a route of a feature that Strapi keeps off until a future flag is switched on, which the engine does not do
+//                    (utils/relation-routes.ts, FLAG_GATED_ROUTES).
 //
 // A route of a plugin that is in none of the lists fails the first test here, as does a plugin that is in none: the first thing an upgrade of
 // Strapi, or a plugin that is installed, shows. The routes the licensed features register in an edition that has them are listed apart: the
@@ -20,7 +22,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { HELD_ROUTES, I18N_HELD_ROUTES, CONFIG_ROUTES, DOCUMENT_ROUTES, COUNT_ROUTES, LICENSED_ROUTES } from '../src/utils/relation-routes';
+import { HELD_ROUTES, I18N_HELD_ROUTES, CONFIG_ROUTES, DOCUMENT_ROUTES, COUNT_ROUTES, FLAG_GATED_ROUTES, LICENSED_ROUTES } from '../src/utils/relation-routes';
 import { OPEN_ROUTES, WHEN_ID_ROUTES, SCOPED_ROUTES } from '../src/utils/upload-routes';
 import { EMAIL_SUPER_ADMIN_ROUTES, I18N_SUPER_ADMIN_ROUTES, CONTENT_MANAGER_SUPER_ADMIN_ROUTES } from '../src/utils/super-admin-routes';
 
@@ -41,6 +43,7 @@ const PLUGINS: Record<string, Kinds | null> = {
     'configuration': CONFIG_ROUTES.filter((key) => !CONTENT_MANAGER_SUPER_ADMIN_ROUTES.includes(key)),
     'through the hook': DOCUMENT_ROUTES,
     'a number or a yes-or-no': COUNT_ROUTES,
+    'a feature that is off': FLAG_GATED_ROUTES,
   },
   upload: {
     'the media library: makes something, or is its settings': OPEN_ROUTES,
@@ -91,8 +94,8 @@ const LICENSED: Record<string, string[]> = {
   'content-manager': LICENSED_ROUTES,
   'content-releases': [
     'GET /homepage/upcoming-releases', 'GET /settings', 'PUT /settings', 'GET /mapEntriesToReleases', 'GET /getByDocumentAttached', 'POST /', 'GET /', 'GET /:id', 'PUT /:id',
-    'DELETE /:id', 'POST /:id/publish', 'POST /:releaseId/actions', 'POST /:releaseId/actions/bulk', 'GET /:releaseId/actions', 'PUT /:releaseId/actions/:actionId',
-    'DELETE /:releaseId/actions/:actionId',
+    'DELETE /:id', 'POST /:id/publish', 'POST /:id/create-from-skipped-entries', 'POST /:releaseId/actions', 'POST /:releaseId/actions/bulk', 'GET /:releaseId/actions',
+    'PUT /:releaseId/actions/:actionId', 'DELETE /:releaseId/actions/:actionId',
   ],
   'review-workflows': [
     'POST /workflows', 'PUT /workflows/:id', 'DELETE /workflows/:id', 'GET /workflows', 'GET /workflows/:workflow_id/stages', 'GET /workflows/:workflow_id/stages/:id',

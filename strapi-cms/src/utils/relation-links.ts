@@ -5,7 +5,9 @@
  * (utils/relation-routes.ts); a link made in an entry is held to the same rule, so that an entry is no way to the entries of another
  * workspace. An entry of a workspace links
  *
- *   - an entry of its own workspace;
+ *   - an entry of its own workspace (a document is its workspace's when every copy of it is: a draft, a published copy, a locale; and an
+ *     entry's number names its document as a document's number does, because Strapi 5.68.0 reads it as the entry of the same document and
+ *     language that the write needs, a draft for a draft's write and a published copy for a publication);
  *   - an entry of a type that holds no workspace (a workspace's own record, an admin account): the rule is about the types a workspace
  *     holds, and about those only;
  *   - an entry it already links, in any of its drafts, published copies and locales: a write that sends it again with the rest of the
@@ -135,7 +137,15 @@ export async function assertRelationLinks(strapi: any, uid: string, entries: rea
   // the links this write has to account for: the entries that are not its workspace's own
   const open: { uid: string; documentId?: string }[] = [];
   for (const [type, names] of wanted) {
+    const own = (row: EntryRow) => row.tenant?.key === who.tenantKey;
     const rows = await readEntries(strapi, type, { ids: [...names.ids], documentIds: [...names.documentIds] });
+    // An entry's number names its document too: Strapi 5.68.0 reads it as the entry of the same document and language that the write needs, so
+    // the copies of a document that a number of its own workspace's names are read as well (one read, only for the numbers that need it), and
+    // such a number is its workspace's when every copy of the document is, as a document's number is below. A number whose entry is not its
+    // workspace's is open already, whatever its document is.
+    const read = new Set(rows.map((row) => row.id));
+    const copiesToRead = [...new Set(rows.filter((row) => names.ids.has(row.id) && own(row)).map((row) => row.documentId))].filter((documentId) => !names.documentIds.has(documentId));
+    if (copiesToRead.length) for (const row of await readEntries(strapi, type, { ids: [], documentIds: copiesToRead })) if (!read.has(row.id)) { read.add(row.id); rows.push(row); }
     const byId = new Map<number, EntryRow>();
     const byDocument = new Map<string, EntryRow[]>();
     for (const row of rows) {
@@ -143,10 +153,9 @@ export async function assertRelationLinks(strapi: any, uid: string, entries: rea
       const copies = byDocument.get(row.documentId);
       if (copies) copies.push(row); else byDocument.set(row.documentId, [row]);
     }
-    const own = (row: EntryRow) => row.tenant?.key === who.tenantKey;
     for (const id of names.ids) {
       const row = byId.get(id);
-      if (!row || !own(row)) open.push({ uid: type, documentId: row?.documentId });
+      if (!row || !(byDocument.get(row.documentId) ?? [row]).every(own)) open.push({ uid: type, documentId: row?.documentId });
     }
     for (const documentId of names.documentIds) {
       // a document is its workspace's when every copy of it is: a draft, a published copy, a locale

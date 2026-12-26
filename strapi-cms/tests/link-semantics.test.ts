@@ -111,21 +111,62 @@ function generator(seed: number) {
 test('the installed Strapi reads a link the way this test says it does', () => {
   const layer = text('@strapi/database', 'dist/entity-manager/index.js');
   for (const line of [
-    'const isValidId = (value)=>_.isString(value) || _.isInteger(value);',
-    'const isRecord = (value)=>_.isObject(value) && !_.isNil(value);',
-    "if (_.isArray(data) || _.isString(data) || _.isNumber(data) || _.isNull(data) || isRecord(data) && 'id' in data) {",
+    'const isValidId = (value)=>_.isString(value) || Number.isInteger(value);',
+    'const isRecord = (value)=>_.isObject(value) && value != null;',
+    "if (Array.isArray(data) || _.isString(data) || _.isNumber(data) || data === null || isRecord(data) && 'id' in data) {",
     'if (data?.set) {',
     'connect: toIdArray(data?.connect).map((elm)=>({',
     '__pivot: elm.__pivot ?? {},',
   ]) assert.ok(layer.includes(line), `the database layer no longer reads a link as it did (${line}): read src/utils/link-values.ts and this test again`);
-  assert.ok(layer.split('...data.__pivot || {}').length - 1 >= 8, "the database layer copies a record's pivot into the rows it makes in fewer places than it did");
+  assert.ok(layer.split('...data.__pivot').length - 1 >= 8, "the database layer copies a record's pivot into the rows it makes in fewer places than it did");
+  // a clone gives the data of the request to prepareCloneData, which merges it into the entry it copies (Strapi 5.68.0; before it, the repository did it with fp.merge)
   const service = text('@strapi/core', 'dist/services/document-service/repository.js');
-  assert.ok(service.includes('(data)=>fp.merge(data, queryParams.data)'), 'a clone no longer merges the data it is given into the entry it copies in the way it did');
+  assert.ok(service.includes('cloneRelations.prepareCloneData(originalData, queryParams.data, contentType'), 'a clone is no longer given the data of the request to merge into the entry it copies');
+  const clone = text('@strapi/core', 'dist/services/document-service/utils/clone-relations.js');
+  assert.ok(clone.includes('let data = _.merge({}, originalData, submitted);'), 'a clone no longer merges the data it is given into the entry it copies in the way it did');
   const relations = text('@strapi/core', 'dist/services/document-service/transform/relations/utils/map-relation.js');
-  for (const line of ['const parsed = parseInt(value, 10);', "if ('id' in relation || 'documentId' in relation) {", 'if (!relation.set && !relation.disconnect && !relation.connect) {'])
+  // a string is an entry's number only when it is made of digits, and any other string is a document's number (Strapi 5.68.0; before it, a string that began with a digit was a number)
+  for (const line of ["if (typeof value === 'string') return /^\\d+$/.test(value);", "if ('id' in relation || 'documentId' in relation) {", 'if (!relation.set && !relation.disconnect && !relation.connect) {'])
     assert.ok(relations.includes(line), `the document service no longer reads a relation as it did (${line}): read src/utils/link-values.ts and this test again`);
+  // an entry given by its number is translated by the document service too, to the entry of the same document in the status the write needs (Strapi 5.68.0): of the document the check named, and no other
   const ids = text('@strapi/core', 'dist/services/document-service/transform/relations/transform/data-ids.js');
-  assert.ok(ids.includes('if (!relation || !relation.documentId) {'), "a relation's document's number is no longer the one thing the document service translates");
+  for (const line of ['if (!relation || !relation.documentId) {', 'documentId: entry.documentId,', 'locale: entry.locale,'])
+    assert.ok(ids.includes(line), `the document service translates the entries a write names in another way than it did (${line}): read src/utils/link-values.ts and this test again`);
+});
+
+// ---- the installed Strapi, asked and not read
+
+test("the database layer makes of a value the list this test says it makes of it: the same rows for a value, and the same refusal for a value that is none", () => {
+  const { toIdArray: installed } = require(path.join(packageDir('@strapi/database'), 'dist/entity-manager/index.js'));
+  assert.equal(typeof installed, 'function', 'the database layer gives out the function that reads a list of links');
+  let same = 0, refused = 0;
+  for (let seed = 1; seed <= 3000; seed++) {
+    const g = generator(seed * 11 + 5);
+    const value = g.value(0);
+    let copy: unknown, real: unknown, copyThrew = false, realThrew = false;
+    try { copy = toIdArray(value); } catch { copyThrew = true; }
+    try { real = installed(value); } catch { realThrew = true; }
+    assert.equal(realThrew, copyThrew, `seed ${seed}: ${JSON.stringify(value)} is refused by one and not by the other`);
+    if (!copyThrew) { assert.deepEqual(real, copy, `seed ${seed}: ${JSON.stringify(value)}`); same++; } else refused++;
+  }
+  assert.ok(same > 300 && refused > 300, `both are tried: ${same} lists, ${refused} refusals`);
+});
+
+test("the document service reads a string as an entry's number only when it is made of digits, so a string the check reads as a number is a number there and one it reads as a document's number is not", () => {
+  const { isNumeric } = require(path.join(packageDir('@strapi/core'), 'dist/services/document-service/transform/relations/utils/map-relation.js'));
+  assert.equal(typeof isNumeric, 'function', 'the document service gives out the function that says a number from a document\'s number');
+  const strings = ['1', '9', '12', '3', '10', '100', '123456', '0', '00', '007', '+9', '-9', '9.0', '9e0', '0x9', ' 9', '9 ', '9\n', '9abc', 'abc', 'a9', '3d52c864df72fcc68ab62ebe', 'doc', 'k4m2n0q8r1s5t7u9v3w6x2y4', '', ' ', '\u0663', '\uff19', '1_0', '2147483648', '9007199254740993', '99999999999999999999'];
+  let numbers = 0, documents = 0;
+  for (const v of strings) {
+    let out: ReturnType<typeof readLinks>;
+    try { out = readLinks(strapi, GALLERY, { related: v }); } catch (e: any) { assert.equal(e.name, 'ForbiddenError', JSON.stringify(v)); continue; }
+    const named = out.entries[0];
+    if (named.id !== undefined) { assert.equal(isNumeric(v), true, `${JSON.stringify(v)} is a number to the check and a document's number to the document service`); assert.equal(Number(v), named.id); numbers++; }
+    else { assert.equal(isNumeric(v), false, `${JSON.stringify(v)} is a document's number to the check and a number to the document service`); documents++; }
+  }
+  assert.ok(numbers >= 5 && documents >= 2, `both are tried: ${numbers} numbers, ${documents} document numbers`);
+  // and a number that is not a whole number above zero is refused by the check, whatever the document service makes of it
+  for (const n of [0, -1, 1.5, NaN, Infinity, 2 ** 53, 2 ** 60]) assert.throws(() => readLinks(strapi, GALLERY, { related: n }), { name: 'ForbiddenError' }, String(n));
 });
 
 // The keys of each `__pivot` the document service builds for the row that joins a component, or a dynamic zone's item, to its entry.
@@ -140,7 +181,7 @@ test("a component's own row and a dynamic zone's item make no link of their own:
   assert.ok(keys.length >= 6, 'the document service builds the rows that join a component to its entry in fewer places than it did: read src/utils/link-values.ts and this test again');
   for (const k of keys) assert.ok(k === 'component_type,field' || k === 'field', `the document service joins a component with a row that names ${k}: read src/utils/link-values.ts and this test again`);
   assert.ok(!readsPivot(components), "the document service takes a pivot from the data of a component: a pivot on a component's own row is then a link");
-  assert.ok(components.includes("fp.omit('id'), assignComponentData(schema, componentData)"), 'a component is no longer written from its own data without its number');
+  assert.ok(components.includes("assignComponentData(schema, componentData, _.omit(data, 'id'))"), 'a component is no longer written from its own data without its number');
   const layer = text('@strapi/database', 'dist/entity-manager/index.js');
   assert.ok(layer.includes('for (const attributeName of Object.keys(attributes)){'), 'the database layer writes a row from more than the attributes of its type');
   // the two checks above can fail
@@ -152,7 +193,7 @@ test("a component's own row and a dynamic zone's item make no link of their own:
 
 test('the database layer reads a relation kept in a column from the name of the column when the data does not name the relation, and this engine keeps no relation but who made an entry in a column of its own', () => {
   const layer = text('@strapi/database', 'dist/entity-manager/index.js');
-  assert.ok(layer.includes('let attrValue = !_.isUndefined(data[attributeName]) ? data[attributeName] : data[joinColumnName];'), 'the database layer no longer reads a relation from the name of its column: read src/utils/link-values.ts and this test again');
+  assert.ok(layer.includes('let attrValue = data[attributeName] !== undefined ? data[attributeName] : data[joinColumnName];'), 'the database layer no longer reads a relation from the name of its column: read src/utils/link-values.ts and this test again');
   // Strapi gives every type who made it and who changed it last, in columns of their own (`created_by_id`, `updated_by_id`)
   const types = text('@strapi/core', 'dist/domain/content-type/index.js');
   assert.equal(types.split('useJoinTable: false').length - 1, 2, 'Strapi keeps a relation in a column of its own in more places than who made an entry and who changed it last');

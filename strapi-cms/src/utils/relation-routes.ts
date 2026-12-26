@@ -22,20 +22,25 @@
  *   GET /content-manager/get-fill-from-locale/:model         the entry in another language, with the entries it links in that language.
  *
  * Every other route of the content-manager is said below to be one of: configuration, which holds no entry; a read or write of
- * an entry through the document service; or an answer that is a number or a yes-or-no. A route in none of the lists fails the test of
- * this file (tests/relation-routes.test.ts): it is the first thing an upgrade of Strapi shows. The routes of every other installed plugin
- * are said to be one of these in tests/plugin-admin-routes.test.ts.
+ * an entry through the document service; an answer that is a number or a yes-or-no; or a route of a feature that is off (FLAG_GATED_ROUTES).
+ * A route in none of the lists fails the test of this file (tests/relation-routes.test.ts): it is the first thing an upgrade of Strapi shows.
+ * The routes of every other installed plugin are said to be one of these in tests/plugin-admin-routes.test.ts.
  */
 
 export const HELD_ROUTES = ['GET /relations/:model/:targetField', 'GET /relations/:model/:id/:targetField'];
 /** the routes of the i18n plugin that read an entry from the database below the hook */
 export const I18N_HELD_ROUTES = ['POST /content-manager/actions/get-non-localized-fields', 'GET /content-manager/get-fill-from-locale/:model'];
 
-/** configuration and preview addresses: no entry is read */
+/** configuration and preview addresses: no entry is read (`GET /preview/script` is the one script file of the package, which the preview's page loads) */
 export const CONFIG_ROUTES = [
   'GET /init', 'GET /content-types', 'GET /content-types-settings', 'GET /content-types/:uid/configuration', 'PUT /content-types/:uid/configuration',
-  'GET /components', 'GET /components/:uid/configuration', 'PUT /components/:uid/configuration', 'GET /preview/url/:contentType',
+  'GET /components', 'GET /components/:uid/configuration', 'PUT /components/:uid/configuration', 'GET /preview/url/:contentType', 'GET /preview/script',
 ];
+/** The routes of a feature that Strapi keeps off until a future flag is switched on (config/features), which this engine does not do: the
+ * route answers 404 while the flag is off (tests/relation-routes.test.ts asks both). The feature, when it is on, moves rows with queries of its
+ * own below the hook, over every workspace's entries of the type, so these routes are not said to go through the document service: switching
+ * the flag on is a change to read first, and a Super Admin's to hold (holdToSuperAdmin) before. */
+export const FLAG_GATED_ROUTES = ['POST /collection-types/:model/:id/actions/move'];
 /** reads and writes of entries through the document service, which the hook scopes */
 export const DOCUMENT_ROUTES = [
   'GET /single-types/:model', 'PUT /single-types/:model', 'DELETE /single-types/:model',

@@ -8,10 +8,12 @@
 // first test here, which is the first thing an upgrade of Strapi shows.
 import { test, beforeEach, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import relationScope from '../src/policies/relation-scope';
 import contentManagerExtension from '../src/extensions/content-manager/strapi-server';
 import i18nExtension from '../src/extensions/i18n/strapi-server';
-import { holdRelationRoutes, holdRelationCandidates, pinRelationReads, HELD_ROUTES, I18N_HELD_ROUTES, CONFIG_ROUTES, DOCUMENT_ROUTES, COUNT_ROUTES, LICENSED_ROUTES } from '../src/utils/relation-routes';
+import { holdRelationRoutes, holdRelationCandidates, pinRelationReads, HELD_ROUTES, I18N_HELD_ROUTES, CONFIG_ROUTES, DOCUMENT_ROUTES, COUNT_ROUTES, FLAG_GATED_ROUTES, LICENSED_ROUTES } from '../src/utils/relation-routes';
 import { I18N_SUPER_ADMIN_ROUTES, CONTENT_MANAGER_SUPER_ADMIN_ROUTES } from '../src/utils/super-admin-routes';
 import { invalidateAdminTenants } from '../src/utils/custom-role';
 import engine, { SCOPED } from '../src/index';
@@ -59,15 +61,15 @@ const nameOf = (p: any) => (typeof p === 'string' ? p : p?.name);
 const adminRoutesOf = (plugin: any): any[] => Object.values<any>(plugin.routes).filter((c) => c && !Array.isArray(c) && c.type === 'admin').flatMap((c) => c.routes);
 const stockRoutes = () => Object.values<any>(stockPlugin().routes).flatMap((c) => c.routes);
 
-test("every route of the content-manager is said to be held, to hold no entry, to go through the hook or to answer a number: one that is in none is the first thing an upgrade shows", () => {
-  const lists = [HELD_ROUTES, CONFIG_ROUTES, DOCUMENT_ROUTES, COUNT_ROUTES];
+test("every route of the content-manager is said to be held, to hold no entry, to go through the hook, to answer a number or to belong to a feature that is off: one that is in none is the first thing an upgrade shows", () => {
+  const lists = [HELD_ROUTES, CONFIG_ROUTES, DOCUMENT_ROUTES, COUNT_ROUTES, FLAG_GATED_ROUTES];
   const listed = lists.flat();
   assert.equal(new Set(listed).size, listed.length, 'no route is in two lists');
   const real = stockRoutes().map(keyOf);
   assert.deepEqual(real.filter((k) => !listed.includes(k)), [], 'a route of the plugin that nobody has classified');
   assert.deepEqual(listed.filter((k) => !real.includes(k)), [], 'a route in a list that the plugin does not have (a misspelt one)');
   assert.deepEqual(LICENSED_ROUTES.filter((k) => real.includes(k) || listed.includes(k)), [], "the history of an entry is a licensed feature: its routes are in no list, and the engine's edition has none of them");
-  assert.ok(real.length >= 39, 'the plugin has its admin routes, the preview address and the home page ones');
+  assert.ok(real.length >= 41, 'the plugin has its admin routes, the preview ones, the move of an entry and the home page ones');
   assert.deepEqual(HELD_ROUTES, ['GET /relations/:model/:targetField', 'GET /relations/:model/:id/:targetField'], 'the routes that list entries below the hook are the two of the relation picker');
 });
 
@@ -81,6 +83,24 @@ test('the routes that read or write an entry through the document service are th
   }
 });
 
+test('the move of an entry (Strapi 5.68.0) belongs to a feature that is off: this engine switches no future flag on, and the controller of the route answers not found while the flag is off', async () => {
+  const routes = Object.values<any>(stockPlugin().routes).flatMap((c) => c.routes);
+  for (const key of FLAG_GATED_ROUTES) assert.ok(routes.some((r: any) => keyOf(r) === key), `${key} is a route of the plugin`);
+  // Strapi reads the future flags from the file config/features, which this engine has not got: a file there is a change to read before it is made
+  const configDir = path.join(__dirname, '..', 'config');
+  assert.deepEqual(fs.readdirSync(configDir).filter((name) => /^features\./.test(name)), [], 'a features file in config/ can switch a future flag on: read FLAG_GATED_ROUTES in src/utils/relation-routes.ts first');
+  // the controller of the route, asked with the flag off as this engine has it
+  const dir = path.dirname(require.resolve('@strapi/content-manager/package.json'));
+  const { createCustomOrderController } = require(path.join(dir, 'dist/server/custom-order/controllers/custom-order.js'));
+  const asked: string[] = [];
+  const controller = createCustomOrderController({ strapi: { features: { future: { isEnabled: (name: string) => { asked.push(name); return false; } } } } });
+  let answer = 'nothing';
+  const ctx: any = { notFound: () => { answer = 'not found'; return answer; }, forbidden: () => { answer = 'forbidden'; return answer; }, state: {}, params: {}, request: {}, query: {} };
+  assert.equal(await controller.move(ctx), 'not found');
+  assert.deepEqual(asked, ['unstableCustomOrder'], 'it asks the one flag, first');
+  assert.equal(answer, 'not found');
+});
+
 // ---- the policy on the two routes ------------------------------------------------------------------------------------------------------------
 
 test("the extension puts the relation policy after the plugin's own on the two routes of the relation picker, and a Super Admin's on the write of a component's layout, once, and touches no other", () => {
@@ -92,8 +112,9 @@ test("the extension puts the relation policy after the plugin's own on the two r
     const key = keyOf(route);
     const was = policiesOf(before[i]);
     if (CONTENT_MANAGER_SUPER_ADMIN_ROUTES.includes(key)) {
-      assert.deepEqual(was, [], `${key}: the plugin has no policy on it`);
-      assert.deepEqual(policiesOf(route), ['global::super-admin-only'], `${key}: a Super Admin's`);
+      // Strapi 5.68.0 asks a permission of its own for the layout of a component (components.configure-layout, which a Super Admin holds); the policy stays, after it
+      assert.ok(!was.some((p) => nameOf(p) === 'global::super-admin-only'), `${key}: the plugin has not got the policy`);
+      assert.deepEqual(policiesOf(route), [...was, 'global::super-admin-only'], `${key}: a Super Admin's, after the plugin's own`);
       assert.equal(route.handler, before[i].handler, `${key}: the same handler`);
       continue;
     }

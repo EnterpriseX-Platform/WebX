@@ -7,6 +7,8 @@
 // and a route the plugin gains is a Super Admin's until it is read.
 import { test, beforeEach, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import upload from '../src/policies/upload-scope';
 import uploadExtension from '../src/extensions/upload/strapi-server';
 import { holdUploadRoutes, OPEN_ROUTES, WHEN_ID_ROUTES, SCOPED_ROUTES } from '../src/utils/upload-routes';
@@ -42,7 +44,7 @@ test("every route of the plugin is said to be open, one that depends on the requ
   const real = stockRoutes().map(keyOf);
   assert.deepEqual(real.filter((k) => !listed.has(k)), [], 'a route of the plugin that nobody has classified');
   assert.deepEqual([...listed].filter((k) => !real.includes(k)), [], 'a route in a list that the plugin does not have (a misspelt one)');
-  assert.ok(real.length >= 21, 'the plugin has its admin routes and the view-configuration ones');
+  assert.ok(real.length >= 26, 'the plugin has its admin routes and the view-configuration ones');
 });
 
 test('the extension puts the policy after the plugin\'s own on every route that is not open, with the mode on the one that makes files too, and leaves the open ones as they are', () => {
@@ -80,15 +82,36 @@ test('each route is where the rule puts it: those that read, change or remove wh
     return policiesOf(route).find((p) => nameOf(p) === 'global::upload-scope');
   };
   for (const key of [
-    'GET /files', 'GET /files/:id', 'DELETE /files/:id', 'GET /folders', 'GET /folders/:id', 'PUT /folders/:id', 'GET /folder-structure',
+    'GET /files', 'GET /files/:id', 'DELETE /files/:id', 'PUT /files/:id', 'POST /files/:id/replace', 'GET /files/:id/references', 'POST /files/usage-count',
+    'GET /folders', 'GET /folders/:id', 'PUT /folders/:id', 'GET /folder-structure',
     'POST /actions/bulk-delete', 'POST /actions/bulk-move', 'POST /actions/bulk-update',
-    'POST /actions/generate-ai-metadata', 'GET /actions/generate-ai-metadata/count', 'GET /actions/generate-ai-metadata/latest',
-    'POST /unstable/stream-from-urls', 'POST /folders', 'PUT /configuration',
+    'POST /actions/generate-ai-metadata', 'POST /ai-metadata-jobs', 'GET /ai-metadata-jobs/pending-count', 'GET /ai-metadata-jobs/latest',
+    'POST /actions/upload-from-urls', 'POST /folders', 'PUT /configuration',
   ]) assert.equal(held(key), 'global::upload-scope', `${key} is a Super Admin's`);
   assert.deepEqual(held('POST /'), { name: 'global::upload-scope', config: { mode: 'when-id' } }, 'a new upload is open, a change or replacement of a file is held');
-  for (const key of ['POST /unstable/upload-file', 'GET /settings', 'PUT /settings', 'GET /configuration']) {
+  for (const key of ['POST /files', 'GET /settings', 'PUT /settings', 'GET /configuration']) {
     assert.equal(held(key), undefined, `${key} is as the plugin has it`);
   }
+});
+
+// What the open list counts on for each of its routes, said where it can fail: a route of the plugin that is open here is open because of the
+// permission, or the check in its controller, that Strapi puts on it, and an upgrade that takes that away leaves the route open to everyone.
+test('the open routes are open for the reasons the list gives: the plugin\'s own permission on the settings, and the controller\'s own check on a new file', () => {
+  const stock = (key: string): any => stockRoutes().find((r: any) => keyOf(r) === key);
+  const permissions = (key: string): string[] => policiesOf(stock(key)).filter((p: any) => nameOf(p) === 'admin::hasPermissions').flatMap((p: any) => p.config?.actions ?? []);
+  // Strapi 5.68.0 lets whoever may read files read the settings (they hold four options, a number and whether an AI provider is there: nothing of a workspace);
+  // writing them stays with the permission that Super Admins hold
+  assert.deepEqual(permissions('GET /settings'), ['plugin::upload.read']);
+  assert.deepEqual(permissions('PUT /settings'), ['plugin::upload.settings.read']);
+  // the route that makes a file has no route policy but the sign-in: it asks for the create permission in its controller, which this test reads
+  assert.deepEqual(permissions('POST /files'), []);
+  const controller = fs.readFileSync(path.join(path.dirname(require.resolve('@strapi/upload/package.json')), 'dist/server/controllers/admin-upload.js'), 'utf8');
+  // the function `uploadFile` (the one file), and not `uploadFiles` (the route that is the whole of POST /), which has the name's first letters
+  const from = controller.indexOf('async uploadFile (ctx) {'), to = controller.indexOf('async uploadFromUrls (ctx) {');
+  assert.ok(from > 0 && to > from, 'the controller has the function of the route that makes one file, and the next one after it');
+  const makes = controller.slice(from, to);
+  assert.ok(makes.includes('action: constants.ACTIONS.create,') && makes.includes('if (!pm.isAllowed)') && makes.includes('return ctx.forbidden()'), "the controller of the route that makes a file asks for the create permission");
+  assert.ok(!makes.includes('ctx.params') && !makes.includes('ctx.query.id'), 'and it names no file that is there');
 });
 
 test('a route that no list names is held in either of the two lists the extension reads, whatever list it is in; a plugin with no such list is left as it is', () => {

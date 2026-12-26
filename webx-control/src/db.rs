@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow, PgValueFormat};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteRow};
-use sqlx::{Column as _, Connection as _, Row as _, TypeInfo as _, ValueRef as _};
+use sqlx::{AssertSqlSafe, Column as _, Connection as _, Row as _, TypeInfo as _, ValueRef as _};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {
@@ -934,7 +934,7 @@ async fn open_backend(target: &Target) -> Result<Backend> {
                 // existing schema does not), then this layer's own table and functions in it
                 let exists = sqlx::query("SELECT 1 FROM pg_namespace WHERE nspname = $1").bind(schema.as_str()).fetch_optional(&mut c).await?.is_some();
                 if !exists {
-                    sqlx::raw_sql(&format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\"")).execute(&mut c).await?;
+                    sqlx::raw_sql(AssertSqlSafe(format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\""))).execute(&mut c).await?;
                 }
                 sqlx::raw_sql(PG_SETUP).execute(&mut c).await?;
                 Ok(Backend::Pg(c))
@@ -957,41 +957,44 @@ async fn ping(b: &mut Backend) -> bool {
     }
 }
 
+// sqlx 0.9 asks that a query string not known at compile time be marked as audited (AssertSqlSafe). Every
+// string that reaches here is this layer's own SQL: values travel as bound parameters (Param), never in the text,
+// and the one identifier, the Postgres schema name, is checked where it is read from the configuration.
 async fn run(b: &mut Backend, op: Op<'_>) -> Result<Out, sqlx::Error> {
     match b {
         Backend::Sqlite(c) => match op {
-            Op::Execute(sql, ps) => Ok(Out::Done(bind_sqlite(sqlx::query(sql), ps).execute(&mut *c).await?.rows_affected())),
+            Op::Execute(sql, ps) => Ok(Out::Done(bind_sqlite(sqlx::query(AssertSqlSafe(sql)), ps).execute(&mut *c).await?.rows_affected())),
             Op::Fetch(sql, ps) => {
-                let rows = bind_sqlite(sqlx::query(sql), ps).fetch_all(&mut *c).await?;
+                let rows = bind_sqlite(sqlx::query(AssertSqlSafe(sql)), ps).fetch_all(&mut *c).await?;
                 Ok(Out::Rows(sqlite_rows(&rows)?))
             }
             Op::FetchOne(sql, ps) => {
-                let row = bind_sqlite(sqlx::query(sql), ps).fetch_optional(&mut *c).await?;
+                let row = bind_sqlite(sqlx::query(AssertSqlSafe(sql)), ps).fetch_optional(&mut *c).await?;
                 Ok(Out::Rows(sqlite_rows(row.as_slice())?))
             }
-            Op::Raw(sql) => Ok(Out::Done(sqlx::raw_sql(sql).execute(&mut *c).await?.rows_affected())),
+            Op::Raw(sql) => Ok(Out::Done(sqlx::raw_sql(AssertSqlSafe(sql)).execute(&mut *c).await?.rows_affected())),
         },
         Backend::Pg(c) => match op {
             Op::Execute(sql, ps) => {
                 let sql = pg_placeholders(&pg_ddl(sql));
-                Ok(Out::Done(bind_pg(sqlx::query(&sql), ps).execute(&mut *c).await?.rows_affected()))
+                Ok(Out::Done(bind_pg(sqlx::query(AssertSqlSafe(sql)), ps).execute(&mut *c).await?.rows_affected()))
             }
             Op::Fetch(sql, ps) => {
                 let sql = pg_placeholders(sql);
-                let rows = bind_pg(sqlx::query(&sql), ps).fetch_all(&mut *c).await?;
+                let rows = bind_pg(sqlx::query(AssertSqlSafe(sql)), ps).fetch_all(&mut *c).await?;
                 Ok(Out::Rows(pg_rows(&rows)?))
             }
             Op::FetchOne(sql, ps) => {
                 let sql = pg_placeholders(sql);
-                let row = bind_pg(sqlx::query(&sql), ps).fetch_optional(&mut *c).await?;
+                let row = bind_pg(sqlx::query(AssertSqlSafe(sql)), ps).fetch_optional(&mut *c).await?;
                 Ok(Out::Rows(pg_rows(row.as_slice())?))
             }
-            Op::Raw(sql) => Ok(Out::Done(sqlx::raw_sql(&pg_ddl(sql)).execute(&mut *c).await?.rows_affected())),
+            Op::Raw(sql) => Ok(Out::Done(sqlx::raw_sql(AssertSqlSafe(pg_ddl(sql))).execute(&mut *c).await?.rows_affected())),
         },
     }
 }
 
-type SqliteQuery<'q> = sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>;
+type SqliteQuery<'q> = sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>;
 type PgQuery<'q> = sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>;
 
 fn bind_sqlite(mut q: SqliteQuery<'_>, ps: Vec<Param>) -> SqliteQuery<'_> {

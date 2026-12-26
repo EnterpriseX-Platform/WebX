@@ -1,8 +1,10 @@
 /* Which routes of the stock upload plugin (the media library of Strapi's admin panel) a person who is no Super Admin may use
  * (policies/upload-scope.ts says why).
  *
- *   open    only make a file from the bytes the request carries, or are the plugin's own settings, which its permissions already keep to a
- *           Super Admin, or read the library's view;
+ *   open    only make a file from the bytes the request carries, or are the plugin's own settings (the write of them is kept to a Super Admin
+ *           by a permission; the read of them has been anyone's who may read files since Strapi 5.68.0, and says only the library's four
+ *           stored options, how many uploads a panel may send at once and whether an AI provider is there: the same for the whole engine,
+ *           and nothing of any workspace), or read the library's view;
  *   whenId  one route that makes a file when the request names none (?id=) and changes or replaces the one it names when it does;
  *   every other route reads, changes or removes a file or a folder that is there, makes a folder or changes the library's view (one folder
  *   tree and one view for the whole engine, whatever workspace asks), or fetches the addresses a request names from the engine's own
@@ -12,17 +14,21 @@
  * test of this list (tests/upload-routes.test.ts) fails on the route that is in none, so that is the first thing an upgrade shows.
  */
 export const OPEN_ROUTES = [
-  'GET /settings', 'PUT /settings', // permission plugin::upload.settings.read
-  'POST /unstable/upload-file', // makes a file from the bytes of the request
+  'GET /settings', // permission plugin::upload.read (plugin::upload.settings.read before Strapi 5.68.0)
+  'PUT /settings', // permission plugin::upload.settings.read
+  'POST /files', // makes one file from the bytes of the request (POST /unstable/upload-file before Strapi 5.68.0)
   'GET /configuration', // the library's view (page size, sort)
 ];
 export const WHEN_ID_ROUTES = ['POST /'];
 export const SCOPED_ROUTES = [
   'GET /files', 'GET /files/:id', 'DELETE /files/:id',
+  'PUT /files/:id', 'POST /files/:id/replace', // change the information of, or replace the bytes of, a file that is there (Strapi 5.68.0)
+  'GET /files/:id/references', 'POST /files/usage-count', // which documents use a file or a selection of them (Strapi 5.68.0; answer 404 unless its future flag is on)
   'GET /folders', 'GET /folders/:id', 'PUT /folders/:id', 'GET /folder-structure',
   'POST /actions/bulk-delete', 'POST /actions/bulk-move', 'POST /actions/bulk-update',
-  'POST /actions/generate-ai-metadata', 'GET /actions/generate-ai-metadata/count', 'GET /actions/generate-ai-metadata/latest',
-  'POST /unstable/stream-from-urls', // fetches the addresses the request names, from the engine's own network, and makes a file of each
+  'POST /actions/generate-ai-metadata', // AI metadata of a selection; the three below are the library-wide job (their Strapi 5.68.0 names); both need a Strapi licence that this engine has not got
+  'POST /ai-metadata-jobs', 'GET /ai-metadata-jobs/pending-count', 'GET /ai-metadata-jobs/latest',
+  'POST /actions/upload-from-urls', // fetches the addresses the request names, from the engine's own network, and makes a file of each (POST /unstable/stream-from-urls before Strapi 5.68.0)
   'POST /folders', // makes a folder in the one tree of the whole engine
   'PUT /configuration', // the library's view (page size, sort), the same for the whole engine
 ];
