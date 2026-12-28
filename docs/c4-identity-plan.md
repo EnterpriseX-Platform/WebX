@@ -741,7 +741,9 @@ workspace is still `legacy`.** What was built, and where it differs from the lis
   asked they are refused), and checked against the roster; `WEBX_LEGACY_ACTING=1` believes them everywhere (a rollback).
   **Differs:** the list said they stop altogether; per workspace keeps the job runner and every workspace still on `legacy` working.
 - The base role's content actions (`src/utils/acting-rules.ts`, webx-control's catalogue): admin and editor everything; author reads,
-  changes and deletes only what they made (Strapi's Author: the entry's `createdBy`) and does not publish; viewer reads only; a super
+  changes and deletes only what they made (Strapi's Author: the entry's `createdBy`) and does not publish, but reads every block type and
+  icon of the workspace, which they place in the pages they build (`READ_WHOLE_WORKSPACE`; the Author role's own read of them carries no
+  is-creator condition, `src/setup.ts`); viewer reads only; a super
   admin acting in a workspace everything there; a role the catalogue does not know nothing. An entry made for someone is recorded as
   theirs (`createdBy`, `updatedBy`) where they have a Strapi account. Field policies match the Strapi role the base role stands for
   (admin and editor: Editor; author: Author; viewer: Viewer): the mapping section 5 names.

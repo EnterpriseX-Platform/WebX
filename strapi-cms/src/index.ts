@@ -4,7 +4,8 @@ import type { Core } from '@strapi/strapi';
 import { errors } from '@strapi/utils';
 import {
   ensureThaiLocale, ensurePublicPermissions, backfillTenant, grantLocalesToEditorRoles, seedScheduler,
-  ensureEditorPublishPermissions, ensurePageBuilderEditorPermissions, ensureBlockTypeFieldPermissions, ensureBreakingNewsPermissions,
+  ensureEditorPublishPermissions, ensurePageBuilderEditorPermissions, ensureBlockTypeFieldPermissions, ensureAuthorsReadWholeWorkspace,
+  ensureBreakingNewsPermissions,
   removePlatformTypeAccessFromPersonRoles,
 } from './setup';
 import { adminTenantFor, resolveCustomRolePerms } from './utils/custom-role';
@@ -70,6 +71,15 @@ export const SCOPED = new Set([
 const READS = new Set(['findMany', 'findFirst', 'findOne', 'count']);
 // the actions on the entry a call names (its document number): it is the writer's workspace's, or no workspace's. A clone is made of the entry it copies.
 const GUARDED = new Set(['update', 'delete', 'publish', 'unpublish', 'clone']);
+// the types whose entries that no workspace holds are the platform's: a block type that belongs to no workspace is an entry of the shared
+// block library (webx-studio lib/cms/governance.ts, blockLibrary) or an operator's own, written by the platform's service account, and a
+// workspace's people install a copy of their own through Studio instead. For these, none of the actions above is a workspace person's on
+// such an entry (an update would otherwise also claim it for the writer's workspace).
+export const PLATFORM_WHEN_NO_WORKSPACE = new Set(['api::block-type.block-type']);
+// the shared block library's marks on a block type: written by the platform's service account on an entry that no workspace holds. A
+// workspace person's write of them is dropped (below), whatever their role's fields hold: Strapi gives its default roles every field of
+// a type at their first start.
+export const LIBRARY_MARKS: Readonly<Record<string, readonly string[]>> = { 'api::block-type.block-type': ['sharedFrom', 'sharedKey'] };
 const WRITE_ACTIONS = new Set(['create', 'update', 'delete', 'publish', 'unpublish']);
 
 /**
@@ -421,7 +431,7 @@ export default {
       const signed = acting?.signed;
       let ownOnly = false;
       if (signed) {
-        const access = actingAccess(signed.role, signed.superAdmin, contentActionOf(action));
+        const access = actingAccess(signed.role, signed.superAdmin, contentActionOf(action), context.uid);
         if (access === 'none') throw new errors.ForbiddenError(`Your role (${signed.role || 'none'}) does not permit this in this workspace.`);
         ownOnly = access === 'own';
       }
@@ -479,8 +489,15 @@ export default {
             if (owner && owner !== eff.key) {
               throw new errors.ForbiddenError('ไม่มีสิทธิ์ดำเนินการกับข้อมูลของหน่วยงานอื่น (cross-tenant)');
             }
+            if (existing && !owner && PLATFORM_WHEN_NO_WORKSPACE.has(context.uid)) {
+              throw new errors.ForbiddenError('ไม่มีสิทธิ์ดำเนินการกับข้อมูลที่ไม่ได้เป็นของหน่วยงานใด (no workspace): ติดตั้งสำเนาไปใช้ในหน่วยงานแทน');
+            }
           }
           if (action === 'update') context.params.data = { ...withoutNumbers(context.params.data), tenant: eff.id };
+        }
+        const marks = LIBRARY_MARKS[context.uid];
+        if (marks && context.params.data && (action === 'create' || action === 'clone' || action === 'update')) {
+          context.params.data = Object.fromEntries(Object.entries(context.params.data).filter(([field]) => !marks.includes(field)));
         }
       }
 
@@ -587,6 +604,7 @@ export default {
       await ensureEditorPublishPermissions(strapi);
       await ensurePageBuilderEditorPermissions(strapi);
       await ensureBlockTypeFieldPermissions(strapi);
+      await ensureAuthorsReadWholeWorkspace(strapi);
       await ensureBreakingNewsPermissions(strapi);
       await removePlatformTypeAccessFromPersonRoles(strapi);
       await ensurePublicPermissions(strapi);

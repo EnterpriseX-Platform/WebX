@@ -39,6 +39,14 @@
       "type": "relation",
       "relation": "manyToOne",
       "target": "api::tenant.tenant"
+    },
+    "sharedFrom": {
+      "type": "string",
+      "description": "On an entry of the shared block library (a block type that belongs to no workspace): the key of the workspace that shared it. Written by the platform's service account only (webx-studio lib/cms/governance.ts, blockLibrary); the engine drops a workspace person's write of it (strapi-cms src/index.ts, LIBRARY_MARKS)."
+    },
+    "sharedKey": {
+      "type": "string",
+      "description": "On an entry of the shared block library: the key of the block type it is a copy of, in the workspace that shared it. Sharing that type again updates this entry."
     }
   }
 }

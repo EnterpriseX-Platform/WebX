@@ -117,9 +117,10 @@ export default function DatasetTable({ fields, rows, verified, onChange, readOnl
                     onChange={(e) => setField(fi, { label: { ...f.label, th: e.target.value } })} />
                   <input aria-label={t("ds.col.en")} placeholder={t("ds.col.en")} value={f.label?.en || ""} disabled={readOnly}
                     onChange={(e) => setField(fi, { label: { ...f.label, en: e.target.value } })} />
-                  <div style={{ display: "flex", gap: 4 }}>
-                    <input aria-label={t("ds.col.key")} title={t("ds.col.key")} value={f.key} disabled={readOnly} style={{ fontFamily: "ui-monospace, Consolas, monospace" }}
-                      onChange={(e) => setField(fi, { key: e.target.value.replace(/[^\w-]/g, "") })} />
+                  {/* the key on a line of its own, the type and the delete button under it: side by side they were cut off */}
+                  <input aria-label={t("ds.col.key")} title={t("ds.col.key")} value={f.key} disabled={readOnly} style={{ fontFamily: "ui-monospace, Consolas, monospace" }}
+                    onChange={(e) => setField(fi, { key: e.target.value.replace(/[^\w-]/g, "") })} />
+                  <div className="ds-typerow">
                     <select aria-label={t("ds.col.type")} value={f.type || "string"} disabled={readOnly} onChange={(e) => setField(fi, { type: e.target.value as DsField["type"] })}>
                       {TYPES.map((ty) => <option key={ty} value={ty}>{t("ds.type." + ty)}</option>)}
                     </select>

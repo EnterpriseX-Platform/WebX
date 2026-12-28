@@ -77,6 +77,7 @@ mod rebuilds;
 mod records;
 mod registry;
 mod release_grants;
+mod rotate_pii;
 
 use axum::{
     body::Bytes,
@@ -1933,6 +1934,33 @@ async fn main() {
             eprintln!("[webx-control] {t}: {n} row(s)");
         }
         eprintln!("[webx-control] copied {} row(s) in {} table(s) from {from} into {db_shown}", done.iter().map(|(_, n)| n).sum::<usize>(), done.len());
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("rotate-pii") {
+        // the key personal data is encrypted with, changed: every value sealed again under WEBX_PII_KEY_NEW (rotate_pii.rs).
+        // Run it with the service stopped, then start the service with the new key.
+        let key = |name: &str| {
+            let v = env_nonempty(name).unwrap_or_else(|| panic!("rotate-pii: set {name}"));
+            pii::Pii::from_base64(&v).unwrap_or_else(|m| panic!("rotate-pii: {name}: {m}"))
+        };
+        let (old, new) = (key("WEBX_PII_KEY"), key("WEBX_PII_KEY_NEW"));
+        if env_nonempty("WEBX_PII_KEY").map(|s| s.trim().to_string()) == env_nonempty("WEBX_PII_KEY_NEW").map(|s| s.trim().to_string()) {
+            panic!("rotate-pii: WEBX_PII_KEY_NEW is the same as WEBX_PII_KEY");
+        }
+        let dry = std::env::args().any(|a| a == "--dry-run");
+        let conn = open_database(&db).unwrap_or_else(|e| panic!("{db_shown}: {e}"));
+        match rotate_pii::rotate(&conn, &old, &new, dry) {
+            Ok(r) => {
+                eprintln!("[webx-control] rotate-pii{} on {db_shown}: {}", if dry { " (dry run, nothing written)" } else { "" }, r.summary());
+                if !dry {
+                    eprintln!("[webx-control] now start the service with WEBX_PII_KEY set to the new key");
+                }
+            }
+            Err(m) => {
+                eprintln!("[webx-control] rotate-pii stopped: {m}");
+                std::process::exit(1);
+            }
+        }
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("import") {

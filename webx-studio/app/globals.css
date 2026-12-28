@@ -574,6 +574,9 @@ html[data-theme="dark"] .vbk-imgph{background:#1b1d25}
 .bt-market-row b{font-size:12.5px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bt-install{flex:none;font-size:11px;font-weight:700;padding:5px 10px;border-radius:7px;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent)}
 .bt-install:disabled{opacity:.6;border-color:var(--line2);background:var(--sunk);color:var(--mut);cursor:default}
+/* taking an entry out of the shared library: a quieter button beside Install */
+.bt-install.quiet{border-color:var(--line2);background:none;color:var(--mut)}
+.bt-install.quiet:hover{border-color:var(--bad);color:var(--bad)}
 .vbk-custom{color:#1a1c22}
 html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
 
@@ -1180,7 +1183,10 @@ textarea.agj-in{resize:vertical;line-height:1.5}
 /* DatasetTable (no-code dataset editor) */
 .ds-grid{border-collapse:collapse;font-size:12.5px;min-width:100%}
 .ds-grid th,.ds-grid td{border-bottom:1px solid var(--line);padding:3px;vertical-align:top}
-.ds-grid th{background:var(--sunk);min-width:150px}
+.ds-grid th{background:var(--sunk);min-width:170px}
+.ds-grid th>input{width:100%}
+.ds-typerow{display:flex;gap:4px;align-items:center}
+.ds-typerow select{flex:1;min-width:0}
 .ds-grid th input,.ds-grid th select{margin-bottom:3px;font-size:12px;padding:4px 6px}
 .ds-grid td input{border:1px solid transparent;background:transparent;padding:4px 6px;font-size:12.5px;width:100%}
 .ds-grid td input:focus{border-color:var(--line2);background:var(--panel)}

@@ -11,7 +11,8 @@ export async function GET(req: NextRequest) {
   if (!tenantKey) return NextResponse.json({ enabled: false, organisation: Boolean(w) });
   if (w) {
     const ws = await w.broker.workspace(tenantKey).catch(() => null);
-    if (ws && ws.mode !== "legacy") return NextResponse.json({ enabled: true, organisation: true });
+    // passwordOff: the login route refuses the engine's own password here (Studio and the workspace both "control"), so the page offers none
+    if (ws && ws.mode !== "legacy") return NextResponse.json({ enabled: true, organisation: true, passwordOff: w.cfg.mode === "control" && ws.mode === "control" });
   }
   return NextResponse.json({ ...(await ssoLoginAvailable(tenantKey).catch(() => ({ enabled: false }))), organisation: Boolean(w) });
 }

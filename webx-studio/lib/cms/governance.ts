@@ -212,6 +212,7 @@ const WP_SCOPED = new Set([
 ]);
 
 const TENANT_UID = "api::tenant.tenant";
+const BLOCK_TYPE_UID = "api::block-type.block-type";
 const FIELD_POLICY_UID = "api::field-policy.field-policy";
 const AUDIT_UID = "api::audit-log.audit-log";
 // one adapter per control-plane address and token, not one per call
@@ -2727,6 +2728,10 @@ async function tenantGuard(uid: string, id: string, eff: Tenant | null, adapter:
   if (!SCOPED.has(uid) || scopedByEngine(uid, eff)) return;
   const owner = await trueOwnerOf(uid, id);
   if (acting ? owner !== eff.key : owner && owner !== eff.key) throw new CmsError("Cross-tenant operation not permitted", 403);
+  // a block type that belongs to no workspace is an entry of the shared library, or an operator's own (blockLibrary below): no workspace's
+  // person changes or removes it by its id, as the engine's tenant hook does not let them either (strapi-cms/src/index.ts,
+  // PLATFORM_WHEN_NO_WORKSPACE). One that does not exist is not this workspace's either.
+  if (!owner && uid === BLOCK_TYPE_UID) throw new CmsError("This block type is not one of this workspace's: install a copy of it to change it.", 403);
 }
 
 /** BOOKKEEPING_UIDS writes always execute under the
@@ -5578,6 +5583,186 @@ async function withEngineAdapter<T>(engine: "strapi" | "wordpress" | "rust", fn:
 function assertCanActOnTenant(eff: Tenant | null, tenantKey: string): void {
   if (eff && eff.key !== tenantKey) throw new CmsError("Cross-tenant operation not permitted", 403);
 }
+
+// ---------- The shared block library ----------
+// A workspace's administrators share a block type into a library that every workspace's Marketplace lists, with the name of the workspace
+// that shared it. Another workspace installs a copy of its own (a create of its own, as any new block type is), and the type that was
+// shared stays as it is; sharing it again brings the library's copy up to date. An entry of the library is a block type that belongs to no
+// workspace and names the workspace that shared it (sharedFrom) and the type there that it is a copy of (sharedKey). Strapi's tenant hook
+// shows no such row to a workspace's people, so Studio reads and writes the library on Strapi's service account (the scheduler, a Super
+// Admin that no workspace lists), and neither that hook nor tenantGuard lets a workspace's people change or remove an entry by its id
+// (strapi-cms/src/index.ts, PLATFORM_WHEN_NO_WORKSPACE). A workspace's own roles are not given the two fields (strapi-cms/src/setup.ts), so
+// only that account writes them. The library is Strapi's: it is not offered where Studio has no Strapi service account that answers (a
+// Rust-only installation such as the hub), nor in a WordPress workspace, which keeps no block types.
+
+export type BlockLibraryEntry = {
+  /** the entry's own id, to take it out of the library with */
+  id: string;
+  name: string;
+  icon: string;
+  fieldsSchema: unknown[];
+  template: string;
+  visualElements: unknown[] | null;
+  /** the workspace that shared it */
+  from: { key: string; name: string };
+  /** the key of the type it is a copy of, in that workspace */
+  sharedKey: string;
+  /** when it was shared, or last brought up to date */
+  sharedAt: string | null;
+  /** whether this person may take it out of the library: an administrator of the workspace that shared it, or an operator */
+  mayWithdraw: boolean;
+};
+export type BlockLibraryState = {
+  /** whether this installation has the library at all (see above) */
+  available: boolean;
+  /** the person's workspace (an entry it shared is its own), or null for an operator */
+  workspace: string | null;
+  /** whether this person may share their workspace's block types: its administrators may (the one definition, assertAdministrator) */
+  mayShare: boolean;
+  /** whether this person has a workspace to install a copy into (an operator has none) */
+  mayInstall: boolean;
+  entries: BlockLibraryEntry[];
+};
+
+const NO_LIBRARY = "The shared block library needs Strapi, which this installation does not have.";
+const NOT_SHARER = "Only an administrator of the workspace that shared a block type can take it out of the library.";
+
+/** Strapi's service account, for the library's own reads and writes; null where there is none, or it cannot sign in (no Strapi). */
+async function libraryToken(): Promise<string | null> {
+  try { return await schedulerStrapiToken(); } catch { return null; }
+}
+/** A WordPress workspace keeps no block types, so it has nothing to share and nowhere to install. */
+async function libraryEngineOk(eff: Tenant | null): Promise<boolean> {
+  return eff?.engine !== "wordpress" && (await sessionEngine()) !== "wordpress";
+}
+/** The library's entries that `match` narrows (each field equal to its value), newest first, read on Strapi's service account (`token`):
+ * the rows that name the workspace that shared them and belong to no workspace (Strapi's list fills a row's workspace in, null for none;
+ * a row that also names a workspace is that workspace's, whatever else it says), one for each shared type (were one shared twice at the
+ * same moment, the newer row stands for it). */
+async function libraryRows(token: string, match: { field: string; value: string }[] = []): Promise<any[]> {
+  const rows: any[] = [];
+  await withServiceToken(token, async () => {
+    for (let page = 1; page <= 20; page++) {
+      const r = await strapiAdapter.entries.list<any>(BLOCK_TYPE_UID, {
+        page, pageSize: 100, sort: "updatedAt:desc",
+        filter: [{ field: "sharedFrom", op: "ne", value: "" }, ...match.map((m) => ({ field: m.field, op: "eq" as const, value: m.value }))],
+      });
+      rows.push(...r.data);
+      if (page >= r.pageCount) break;
+    }
+  });
+  const seen = new Set<string>();
+  return rows.filter((r) => {
+    if (!r || r.tenant != null || typeof r.sharedFrom !== "string" || !r.sharedFrom || typeof r.sharedKey !== "string" || !r.sharedKey) return false;
+    const pair = r.sharedFrom + "\n" + r.sharedKey;
+    if (seen.has(pair)) return false;
+    seen.add(pair);
+    return true;
+  });
+}
+/** The names of the workspaces `keys` name, from Studio's own copy of the registry (a key it does not know is left out). */
+async function workspaceNames(keys: Iterable<string>): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const key of new Set(keys)) {
+    const name = (await resolveTenantByKey(key).catch(() => null))?.name;
+    if (typeof name === "string" && name) out.set(key, name);
+  }
+  return out;
+}
+function libraryEntryOf(r: any, names: Map<string, string>, mayWithdraw: boolean): BlockLibraryEntry {
+  return {
+    id: String(r.documentId ?? r.id),
+    name: typeof r.name === "string" && r.name ? r.name : String(r.sharedKey),
+    icon: typeof r.icon === "string" && r.icon ? r.icon : "grid",
+    fieldsSchema: Array.isArray(r.fieldsSchema) ? r.fieldsSchema : [],
+    template: typeof r.template === "string" ? r.template : "",
+    visualElements: Array.isArray(r.visualElements) ? r.visualElements : null,
+    from: { key: r.sharedFrom, name: names.get(r.sharedFrom) || r.sharedFrom },
+    sharedKey: r.sharedKey,
+    sharedAt: typeof r.updatedAt === "string" ? r.updatedAt : null,
+    mayWithdraw,
+  };
+}
+
+export const blockLibrary = {
+  /** What the Builder's block type screen offers this person: whether there is a library, whether they may share their workspace's types
+   * and install a copy of the library's, and what is in it. */
+  async state(): Promise<BlockLibraryState> {
+    const user = await requireUser();
+    const eff = await resolveEffectiveTenant(user.email);
+    const none: BlockLibraryState = { available: false, workspace: eff?.key ?? null, mayShare: false, mayInstall: false, entries: [] };
+    // a person in no workspace who is not an operator (an Editor on no workspace's roster) has nothing to share and nowhere to install
+    if ((!eff && !user.isSuperAdmin) || !(await libraryEngineOk(eff))) return none;
+    const token = await libraryToken();
+    if (!token) return none;
+    let rows: any[];
+    // a Strapi that does not answer, or does not have the library's fields yet (an image older than this Studio), has no library to offer
+    try { rows = await libraryRows(token); } catch { return none; }
+    // the administrators' own check, so no button is offered that would only answer 403; where it cannot be made (webx-control cannot
+    // be asked), the button is offered and the share decides
+    const mayShare = eff ? (await administratorAccessIfKnown(user, eff, eff.key, "share a block type")).mayChange !== false : false;
+    const names = await workspaceNames(rows.map((r) => r.sharedFrom));
+    return {
+      available: true, workspace: eff?.key ?? null, mayShare, mayInstall: Boolean(eff),
+      entries: rows.map((r) => libraryEntryOf(r, names, eff ? mayShare && r.sharedFrom === eff.key : user.isSuperAdmin)),
+    };
+  },
+
+  /** Shares block type `docId`, one of the person's workspace's own, into the library, or brings its copy there up to date when it is
+   * there already. A workspace's administrators only. */
+  async share(docId: string): Promise<BlockLibraryEntry> {
+    engineId(docId); // one plain segment, before anything else (lib/cms/engineRef.ts)
+    const user = await requireUser();
+    const eff = await resolveEffectiveTenant(user.email);
+    if (!eff) throw new CmsError("Block types are shared from a workspace: the library names the workspace that shared each one.", 403);
+    if (!(await libraryEngineOk(eff))) throw new CmsError("A WordPress workspace keeps no block types to share.", 400);
+    await assertWorkspaceAdministrator(user, eff, eff.key, "share a block type");
+    const token = await libraryToken();
+    if (!token) throw new CmsError(NO_LIBRARY, 503);
+    // the type is the workspace's own: on Strapi its workspace is asked of the engine (an entry of the library, or another workspace's type,
+    // is not found), and it is read as the person reads it, which the Rust engine keeps to the workspace of the person's token
+    if (!scopedByEngine(BLOCK_TYPE_UID, eff) && (await trueOwnerOf(BLOCK_TYPE_UID, docId)) !== eff.key) throw new CmsError("Not Found", 404);
+    const type: any = await governed.get(BLOCK_TYPE_UID, docId);
+    if (!type || typeof type.key !== "string" || !type.key) throw new CmsError("Not Found", 404);
+    const data = {
+      name: typeof type.name === "string" && type.name ? type.name : type.key,
+      icon: typeof type.icon === "string" && type.icon ? type.icon : "grid",
+      fieldsSchema: Array.isArray(type.fieldsSchema) ? type.fieldsSchema : [],
+      template: typeof type.template === "string" ? type.template : "",
+      visualElements: Array.isArray(type.visualElements) ? type.visualElements : null,
+      sharedFrom: eff.key,
+      sharedKey: type.key,
+    };
+    const [same] = await libraryRows(token, [{ field: "sharedFrom", value: eff.key }, { field: "sharedKey", value: type.key }]);
+    // a key is unique among every block type the engine keeps, a workspace's own among them
+    const key = `library-${eff.key}-${type.key}`.slice(0, 100) + "-" + Math.random().toString(36).slice(2, 8);
+    const saved: any = await withServiceToken(token, () => same
+      ? strapiAdapter.entries.update<any>(BLOCK_TYPE_UID, String(same.documentId ?? same.id), data)
+      : strapiAdapter.entries.create<any>(BLOCK_TYPE_UID, { ...data, key }));
+    const id = String(saved?.documentId ?? saved?.id ?? same?.documentId ?? "");
+    await writeAudit(same ? "block_library_update" : "block_library_share", BLOCK_TYPE_UID, id || null, user, eff.key);
+    return libraryEntryOf({ ...data, documentId: id, updatedAt: saved?.updatedAt }, await workspaceNames([eff.key]), true);
+  },
+
+  /** Takes entry `id` out of the library: an administrator of the workspace that shared it may, and an operator. The copies other
+   * workspaces installed are theirs, and stay. */
+  async withdraw(id: string): Promise<void> {
+    engineId(id); // one plain segment, before anything else (lib/cms/engineRef.ts)
+    const user = await requireUser();
+    const eff = await resolveEffectiveTenant(user.email);
+    if (!eff && !user.isSuperAdmin) throw new CmsError(NOT_SHARER, 403);
+    const token = await libraryToken();
+    if (!token) throw new CmsError(NO_LIBRARY, 503);
+    const [row] = await libraryRows(token, [{ field: "documentId", value: id }]);
+    if (!row) throw new CmsError("Not Found", 404);
+    if (eff) {
+      if (row.sharedFrom !== eff.key) throw new CmsError(NOT_SHARER, 403);
+      await assertWorkspaceAdministrator(user, eff, eff.key, "take a block type out of the library");
+    }
+    await withServiceToken(token, () => strapiAdapter.entries.remove(BLOCK_TYPE_UID, String(row.documentId ?? id)));
+    await writeAudit("block_library_withdraw", BLOCK_TYPE_UID, id, user, eff?.key ?? null);
+  },
+};
 
 // ---------- Scheduled publishing on the Rust engine ----------
 // A release that falls due runs with nobody signed in, and the Rust engine takes a write only for a person: the workspace's own write

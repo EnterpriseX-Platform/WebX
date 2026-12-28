@@ -11,7 +11,8 @@ use serde_json::{json, Value};
 pub const BASE_ROLES: [&str; 4] = ["admin", "editor", "author", "viewer"];
 
 /// What a base role may do, content first, then managing the workspace. `read` is every entry of the workspace, `read_own` the entries
-/// the person made (Strapi's Author reads only those, and so does `author` here).
+/// the person made (Strapi's Author reads only those, and so does `author` here). An engine lets an author read every block type and
+/// icon of the workspace, which pages are built from (strapi-cms src/utils/acting-rules.ts, READ_WHOLE_WORKSPACE).
 pub const ACTIONS: [&str; 12] = ["read", "read_own", "create", "update_own", "update_any", "delete_own", "delete_any", "publish", "upload_media", "manage_people", "manage_sign_in", "manage_agent"];
 
 /// The actions that manage the workspace rather than its content: never with a custom role.

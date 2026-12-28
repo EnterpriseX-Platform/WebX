@@ -26,6 +26,7 @@ export function useSignIn() {
   const [mfaStep, setMfaStep] = useState(controlMfa);
   const [mfaCode, setMfaCode] = useState("");
   const [ssoAvailable, setSsoAvailable] = useState(false);
+  const [passwordOff, setPasswordOff] = useState(false);
   // the browser is on its way to the organisation's sign-in
   const [leaving, setLeaving] = useState(false);
   const cfg = ENGINES.find((e) => e.id === engine)!;
@@ -60,11 +61,11 @@ export function useSignIn() {
   }
 
   useEffect(() => {
-    if (!ssoTenant) { setSsoAvailable(false); return; }
+    if (!ssoTenant) { setSsoAvailable(false); setPasswordOff(false); return; }
     fetch("/api/auth/sso/status?tenant=" + encodeURIComponent(ssoTenant))
       .then((r) => (r.ok ? r.json() : null))
-      .then((j) => setSsoAvailable(Boolean(j?.enabled)))
-      .catch(() => setSsoAvailable(false));
+      .then((j) => { setSsoAvailable(Boolean(j?.enabled)); setPasswordOff(Boolean(j?.enabled && j?.passwordOff)); })
+      .catch(() => { setSsoAvailable(false); setPasswordOff(false); });
   }, [ssoTenant]);
 
   const ssoLoginHref = "/api/auth/sso/login?tenant=" + encodeURIComponent(ssoTenant) + (nextParam ? "&next=" + encodeURIComponent(nextParam) : "");
@@ -119,7 +120,7 @@ export function useSignIn() {
 
   return {
     ssoTenant, orgOn, orgKey, setOrgKey, engine, pickEngine, cfg, email, setEmail, password, setPassword,
-    err, errKey, busy, mfaStep, mfaCode, setMfaCode, ssoAvailable, ssoLoginHref, leaving, setLeaving,
+    err, errKey, busy, mfaStep, mfaCode, setMfaCode, ssoAvailable, passwordOff, ssoLoginHref, leaving, setLeaving,
     orgSignIn, submit, submitMfa, backToStart,
   };
 }

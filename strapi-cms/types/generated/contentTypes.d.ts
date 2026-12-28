@@ -1029,6 +1029,8 @@ export interface ApiBlockTypeBlockType extends Struct.CollectionTypeSchema {
       Schema.Attribute.Private;
     name: Schema.Attribute.String & Schema.Attribute.Required;
     publishedAt: Schema.Attribute.DateTime;
+    sharedFrom: Schema.Attribute.String;
+    sharedKey: Schema.Attribute.String;
     template: Schema.Attribute.Text;
     tenant: Schema.Attribute.Relation<'manyToOne', 'api::tenant.tenant'>;
     updatedAt: Schema.Attribute.DateTime;

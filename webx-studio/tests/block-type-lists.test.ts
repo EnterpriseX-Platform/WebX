@@ -44,6 +44,49 @@ describe("the lists of block types and icons", () => {
   });
 });
 
+describe("the block type editor's Share to all tenants and Marketplace", () => {
+  // Share puts a copy into the shared library (lib/cms/governance.ts, blockLibrary; tests/block-library.test.ts asks the server's side). A
+  // type is never taken out of its own workspace to share it: a type of no workspace is hidden from every workspace's people, and its own
+  // workspace's site would lose it.
+  it("share into the library and take an entry out of it through Studio's library route, and never take a type out of its workspace", () => {
+    const editor = read("components/BlockTypeEditor.tsx");
+    assert.doesNotMatch(editor, /tenant:\s*null/, "a type is taken out of its workspace");
+    assert.match(editor, /fetch\("\/api\/cms\/block-library", \{ method: "POST"/);
+    assert.match(editor, /fetch\("\/api\/cms\/block-library\/" \+ encodeURIComponent\(e\.id\), \{ method: "DELETE" \}\)/);
+    const share = read("app/api/cms/block-library/route.ts"), withdraw = read("app/api/cms/block-library/[id]/route.ts");
+    assert.match(share, /export async function GET\(\)[\s\S]*blockLibrary\.state\(\)/);
+    assert.match(share, /export async function POST\(req: NextRequest\)[\s\S]*blockLibrary\.share\(body\.id\)/);
+    assert.match(withdraw, /export async function DELETE\([\s\S]*blockLibrary\.withdraw\(id\)/);
+  });
+
+  it("are offered where the server says there is a library, and Share to a workspace's administrators alone", () => {
+    const editor = read("components/BlockTypeEditor.tsx");
+    assert.match(editor, /\{library\?\.available && \(\s*<div className="seg"/, "the Mine/Marketplace tabs");
+    assert.match(editor, /\{cur\.docId && library\?\.available && library\.mayShare && \(/, "the Share button");
+    assert.match(editor, /library\.mayInstall && !own && <button className="bt-install"/, "Install");
+  });
+});
+
+describe("the block type editor's and the icon manager's save and delete", () => {
+  // an Author reads every block type and icon of the workspace and changes only the ones they made: the engine refuses the rest (403),
+  // and the editor and the icon manager say why rather than a bare status
+  it("say that the person's role does not let them change the open type, when the engine refuses the save or the delete", () => {
+    const editor = read("components/BlockTypeEditor.tsx");
+    const save = editor.slice(editor.indexOf("async function save()"), editor.indexOf("const placeholders"));
+    const remove = editor.slice(editor.indexOf("async function removeType()"), editor.indexOf("async function removeType()") + 600);
+    for (const [what, body] of [["save", save], ["delete", remove]] as const) assert.match(body, /e\.status === 403 \? t\("bt\.notyours"\)/, what);
+    assert.match(read("lib/i18n.ts"), /"bt\.notyours": \{ en: "[^"]+", th: "[^"]+" \}/);
+  });
+  it("say that the person's role does not let them change the icon, when the engine refuses the save or the delete", () => {
+    const manager = read("components/IconManager.tsx");
+    const save = manager.slice(manager.indexOf("async function save()"), manager.indexOf("async function remove("));
+    const remove = manager.slice(manager.indexOf("async function remove("), manager.indexOf("  return (", manager.indexOf("async function remove(")));
+    for (const [what, body] of [["save", save], ["delete", remove]] as const) assert.match(body, /e\.status === 403 \? t\("ic\.notyours"\)/, what);
+    assert.doesNotMatch(remove, /catch \{\s*\}/, "a refused delete is not passed over in silence");
+    assert.match(read("lib/i18n.ts"), /"ic\.notyours": \{ en: "[^"]+", th: "[^"]+" \}/);
+  });
+});
+
 describe("publishIfKeptAsDraft", () => {
   let calls: { url: string; method: string }[] = [];
   let status = 200;

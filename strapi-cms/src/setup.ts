@@ -8,6 +8,7 @@
 import { PUBLIC_DEFAULT_SCHEDULER_PASSWORD, schedulerSeedPassword } from "./utils/scheduler-credentials";
 import { defaultTenant } from "./utils/default-tenant";
 import { PLATFORM_TYPES } from "./utils/platform-types";
+import { READ_WHOLE_WORKSPACE } from "./utils/acting-rules";
 
 export async function ensureThaiLocale(strapi: any) {
   const locales = strapi.plugin("i18n").service("locales");
@@ -104,6 +105,8 @@ export async function backfillTenant(strapi: any) {
     "api::blog.blog", "api::catalog.catalog", "api::weblink.weblink", "api::top-graphic.top-graphic",
     "api::event.event", "api::location.location", "api::sitemap-node.sitemap-node",
     "api::menu-item.menu-item", "api::contact-message.contact-message",
+    // not block types: one that belongs to no workspace is an entry of the shared block library, or an operator's own
+    // (src/index.ts, PLATFORM_WHEN_NO_WORKSPACE), and giving it to the default workspace would take it out of the library
   ];
   for (const uid of uids) {
     const rows = await strapi.db.query(uid).findMany({ where: { tenant: null }, select: ["id"], limit: 10000 });
@@ -224,7 +227,8 @@ export async function ensurePageBuilderEditorPermissions(strapi: any) {
   // nothing. api::icon.icon is granted to the PUBLIC role
   // (ensurePublicPermissions' find/findOne, for the public REST API), but
   // that is not the admin Editor role, which is what the content-manager
-  // endpoint actually checks.
+  // endpoint actually checks. The Author role's read of icons is
+  // ensureAuthorsReadWholeWorkspace's.
   // Only the types this build has: Strapi deletes a missing type's permissions
   // at every start, so granting them would write at each one.
   const SUBJECTS = ["api::page.page", "api::landing.landing", "api::icon.icon"]
@@ -312,6 +316,9 @@ export async function ensureBreakingNewsPermissions(strapi: any) {
 export async function ensureBlockTypeFieldPermissions(strapi: any) {
   const SUBJECT = "api::block-type.block-type";
   const ACTIONS = new Set(["plugin::content-manager.explorer.create", "plugin::content-manager.explorer.read", "plugin::content-manager.explorer.update"]);
+  // sharedFrom and sharedKey are not added: they mark an entry of the shared block library, which only the platform's service account
+  // writes (webx-studio lib/cms/governance.ts, blockLibrary). The hook drops a workspace person's write of them whatever the role's
+  // fields hold (src/index.ts, LIBRARY_MARKS): Strapi gives its default roles every field of a type at their first start
   const ADD_FIELD = "visualElements";
   const roles = await strapi.db.query("admin::role").findMany({ where: { code: { $in: ["strapi-editor", "strapi-author"] } } });
   for (const role of roles) {
@@ -327,6 +334,55 @@ export async function ensureBlockTypeFieldPermissions(strapi: any) {
     }
     if (changed) strapi.log.info(`[seed] added ${ADD_FIELD} to ${changed} block-type field allowlists for role ${role.code}`);
   }
+}
+
+/** The fields an Author reads of each type they read whole (src/utils/acting-rules.ts, READ_WHOLE_WORKSPACE): every field of the type
+ * but a block type's sharedFrom and sharedKey, which mark an entry of the shared block library. A read the start makes names these, as
+ * the reads Strapi gives its own roles name their fields. */
+export const AUTHOR_READ_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  "api::block-type.block-type": ["key", "name", "icon", "fieldsSchema", "template", "tenant", "visualElements"],
+  "api::icon.icon": ["key", "name", "svg", "viewBox", "image", "tenant"],
+};
+
+/** An Author reads every block type and icon of their workspace, not only the ones they made: they place the workspace's block types and
+ * icons in the pages they build, whoever made them. The same rule holds for a person acting on webx-control's token
+ * (src/utils/acting-rules.ts, READ_WHOLE_WORKSPACE). Strapi gives its Author role the read of a type with the is-creator condition and
+ * the type's fields of that time, and only at the first start that has the type. So at every start, for each of these types, this makes
+ * the Author role's read where the role has none, takes the condition off it, and adds the fields it misses (an icon's svg and viewBox,
+ * on a role older than them). What the role holds to change or delete them is left as it is: an Author changes what they made. Which
+ * workspace's entries are read is the hook's to say (src/index.ts), whatever the role holds. Returns how many permissions it wrote. */
+export async function ensureAuthorsReadWholeWorkspace(strapi: any): Promise<number> {
+  const READ = "plugin::content-manager.explorer.read";
+  const role = await strapi.db.query("admin::role").findOne({ where: { code: "strapi-author" } });
+  if (!role) return 0;
+  let wrote = 0;
+  for (const subject of READ_WHOLE_WORKSPACE) {
+    const want = AUTHOR_READ_FIELDS[subject];
+    if (!want || !strapi.contentTypes[subject]) continue;
+    const perms = await strapi.db.query("admin::permission").findMany({ where: { role: role.id, subject } });
+    const read = perms.find((p: any) => p.action === READ);
+    if (!read) {
+      await strapi.db.query("admin::permission").create({
+        data: { action: READ, actionParameters: {}, subject, properties: { fields: [...want] }, conditions: [], role: role.id },
+      });
+      strapi.log.info(`[seed] the Author role reads every entry of ${subject} in its workspace (a read made)`);
+      wrote++;
+      continue;
+    }
+    const props = read.properties || {};
+    // a read that names no fields reads them all
+    const fields: string[] | null = Array.isArray(props.fields) ? props.fields : null;
+    const missing = fields ? want.filter((f) => !fields.includes(f)) : [];
+    const conditioned = !(Array.isArray(read.conditions) && read.conditions.length === 0);
+    if (!conditioned && !missing.length) continue;
+    await strapi.db.query("admin::permission").update({
+      where: { id: read.id },
+      data: { conditions: [], ...(missing.length ? { properties: { ...props, fields: [...(fields ?? []), ...missing] } } : {}) },
+    });
+    strapi.log.info(`[seed] the Author role reads every entry of ${subject} in its workspace (${[conditioned ? "the read's conditions taken off" : "", missing.length ? "fields added: " + missing.join(", ") : ""].filter(Boolean).join("; ")})`);
+    wrote++;
+  }
+  return wrote;
 }
 
 /** The content-manager actions on the platform's own record types (utils/platform-types.ts) are taken off the Editor and Author roles at every

@@ -5,7 +5,21 @@ import { useLang } from "./LangProvider";
 import { cms, CmsError } from "@/lib/cms";
 import { publishIfKeptAsDraft } from "@/lib/cms/live-on-save";
 
-export type BlockType = { docId?: string; key: string; name: string; icon?: string; fieldsSchema?: Field[]; template?: string; tenantKey?: string; shared?: boolean; visualElements?: Elem[] | null };
+export type BlockType = { docId?: string; key: string; name: string; icon?: string; fieldsSchema?: Field[]; template?: string; tenantKey?: string; visualElements?: Elem[] | null };
+/** The shared block library as Studio's server tells this person (app/api/cms/block-library; lib/cms/governance.ts, blockLibrary): whether
+ * this installation has it, the person's workspace, whether they may share its types and install the library's, and what is in it. */
+type LibraryEntry = {
+  id: string; name: string; icon: string; fieldsSchema: Field[]; template: string; visualElements: Elem[] | null;
+  from: { key: string; name: string }; sharedKey: string; sharedAt: string | null; mayWithdraw: boolean;
+};
+type Library = { available: boolean; workspace: string | null; mayShare: boolean; mayInstall: boolean; entries: LibraryEntry[] };
+/** A JSON value with its keys in order, so that two copies of a block type compare equal whichever engine stored them. */
+const canon = (v: unknown): string => JSON.stringify(v, (_k, x) =>
+  x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x);
+/** Whether `mine` is a copy of the library's entry `e` as it stands: the same name, fields and template. A copy that was changed since,
+ * or an entry that was shared again with changes, is not, and the entry can be installed again. */
+const sameBlock = (mine: BlockType, e: LibraryEntry) =>
+  mine.name === e.name && (mine.template || "") === (e.template || "") && canon(mine.fieldsSchema || []) === canon(e.fieldsSchema || []);
 type Field = { key: string; label?: string; type: "text" | "textarea" | "richtext" | "image" };
 // Visual-mode composer's own data — a flat, ordered, non-nested list (see
 // the plan's Design section for why: interpolate() has no layout model, so
@@ -59,8 +73,8 @@ const newElemId = (kind: ElemKind) => kind + "_" + Math.random().toString(36).sl
 
 // Pure generators: elems -> the same fieldsSchema/template shape a
 // hand-written block type already has. Everything downstream (instance
-// editing in VisualBuilder.tsx, all three interpolate() copies, the
-// marketplace/install/share-global flow) only ever sees this output — it
+// editing in VisualBuilder.tsx, all three interpolate() copies, the shared
+// library's share and install) only ever sees this output — it
 // has no idea whether a type was built visually or by hand.
 // `t` is the instance-editor-facing label text, not an i18n key — a
 // translated string, passed in from the component (called at save time,
@@ -140,7 +154,7 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
   const [list, setList] = useState<BlockType[]>([]);
   const [cur, setCur] = useState<BlockType | null>(null);
   const [tenantDoc, setTenantDoc] = useState<string | null>(null);
-  const [market, setMarket] = useState<BlockType[]>([]);
+  const [library, setLibrary] = useState<Library | null>(null);
   const [showMarket, setShowMarket] = useState(false);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ t: string; ok: boolean } | null>(null);
@@ -151,29 +165,72 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
   const [dropElemAt, setDropElemAt] = useState<number>(-1);
 
   // `tenant` is the row's workspace as the engine shows it to this person. Strapi's list fills the relation in at one level: with the
-  // workspace's key for someone who may read the workspaces (an operator), without it for a workspace's own people, and null for a row
-  // that belongs to no workspace. The Rust engine keeps every row to its token's workspace and sends no tenant at all.
-  const mapBt = (e: any): BlockType => ({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, icon: e.icon, fieldsSchema: e.fieldsSchema || [], template: e.template || "", tenantKey: e.tenant?.key, shared: e.tenant === null, visualElements: e.visualElements || null });
+  // workspace's key for someone who may read the workspaces (an operator), without it for a workspace's own people. The Rust engine keeps
+  // every row to its token's workspace and sends no tenant at all.
+  const mapBt = (e: any): BlockType => ({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, icon: e.icon, fieldsSchema: e.fieldsSchema || [], template: e.template || "", tenantKey: e.tenant?.key, visualElements: e.visualElements || null });
   // The block types this person may read, through Studio's governed route (governed.list), which keeps them to the session's workspace
   // on either engine: Strapi's tenant hook (strapi-cms/src/index.ts) adds the workspace to every read of a workspace's people, and the
   // Rust engine keeps every row to its token's workspace. Not through Strapi's admin API (/api/strapi) with a filter of the screen's
   // own: Strapi 5.68 narrows such a filter for a workspace member until it matches nothing, Strapi's admin second-factor gate (on by
   // default) refuses the request, and a Rust workspace has no Strapi to ask. A block type that belongs to no workspace is not listed
-  // for a workspace's people: the tenant hook's own filter never lets one through to them.
+  // for a workspace's people: the tenant hook's own filter never lets one through to them. An Author reads every block type of the
+  // workspace, as the other roles do, and changes only those they made (strapi-cms src/utils/acting-rules.ts, READ_WHOLE_WORKSPACE, and
+  // src/setup.ts, ensureAuthorsReadWholeWorkspace; the Rust engine lets an author read every entry of the workspace).
+  // The shared library's entries are such types; the Marketplace lists them (the library, below).
   const listTypes = async (): Promise<BlockType[]> => (await cms.entries.list<any>(BT_UID, { pageSize: 100, sort: "updatedAt:DESC" })).data.map(mapBt);
-  // marketplace: the block types this person may read, to install into this workspace. For a workspace's own people those are their
-  // workspace's (listTypes above); an operator, who is in no workspace, reads every workspace's.
-  const loadMarket = async () => {
-    try { setMarket(await listTypes()); } catch {}
+  // The Marketplace is the shared block library: the block types workspaces shared, each with the name of the workspace that shared it,
+  // which Studio reads for every workspace on the platform's own account (lib/cms/governance.ts, blockLibrary). An installation that has
+  // no library (no Strapi, as on a Rust-only one) has no Marketplace and no Share button.
+  const loadLibrary = async () => {
+    try {
+      const r = await fetch("/api/cms/block-library", { cache: "no-store" });
+      setLibrary(r.ok ? ((await r.json()) as Library) : null);
+    } catch { setLibrary(null); }
   };
-  async function install(bt: BlockType) {
-    const key = (bt.key || "block").replace(/-[a-z0-9]{3,6}$/, "") + "-" + Math.random().toString(36).slice(2, 5);
-    const body: any = { name: bt.name, key, icon: bt.icon || "grid", fieldsSchema: bt.fieldsSchema || [], template: bt.template || "", visualElements: bt.visualElements || null };
+  /** A copy of the library's entry, made in this workspace as any new block type is (so the workspace's own rules apply to it); the entry
+   * stays as it is, and so does the type that was shared. */
+  async function install(e: LibraryEntry) {
+    setMsg(null);
+    // a key is unique among every block type the engine keeps
+    const key = (slug(e.sharedKey) || "block") + "-" + Math.random().toString(36).slice(2, 6);
+    const body: any = { name: e.name, key, icon: e.icon || "grid", fieldsSchema: e.fieldsSchema || [], template: e.template || "", visualElements: e.visualElements || null };
     if (tenantDoc) body.tenant = tenantDoc;
     try {
       const live = await publishIfKeptAsDraft(BT_UID, await cms.entries.create(BT_UID, body));
-      setMsg({ t: live ? t("bt.saved") : t("bt.saveddraft"), ok: true }); await load(); onSaved();
-    } catch {}
+      setMsg({ t: live ? t("bt.installdone") : t("bt.saveddraft"), ok: true }); await load(); onSaved();
+    } catch { setMsg({ t: t("bt.installfailed"), ok: false }); }
+  }
+  /** What the server said went wrong, or `fallback`. */
+  const errorOf = async (r: Response, fallback: string): Promise<string> => {
+    const j = await r.json().catch(() => null);
+    return j && typeof j.error === "string" && j.error ? j.error : fallback;
+  };
+  // the library's entry for the open type, when this workspace shared it
+  const sharedEntry = cur?.docId && library?.workspace ? library.entries.find((e) => e.from.key === library.workspace && e.sharedKey === cur.key) : undefined;
+  /** Saves the open type, then shares it into the library, or brings its copy there up to date: what is shared is what the editor shows.
+   * The workspace's administrators only (the server decides; the button is offered to them alone). */
+  async function shareToLibrary() {
+    if (!cur?.docId) return;
+    const updating = Boolean(sharedEntry);
+    if (!(await save())) return;
+    try {
+      const r = await fetch("/api/cms/block-library", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: cur.docId }) });
+      if (!r.ok) { setMsg({ t: await errorOf(r, t("bt.sharefailed")), ok: false }); return; }
+      setMsg({ t: updating ? t("bt.sharedupdated") : t("bt.sharedlib"), ok: true });
+      await loadLibrary();
+    } catch { setMsg({ t: t("bt.sharefailed"), ok: false }); }
+  }
+  /** Takes an entry out of the library: an administrator of the workspace that shared it, or an operator. Copies other workspaces
+   * installed stay theirs. */
+  async function withdraw(e: LibraryEntry) {
+    if (!window.confirm(t("bt.confirmunshare"))) return;
+    setMsg(null);
+    try {
+      const r = await fetch("/api/cms/block-library/" + encodeURIComponent(e.id), { method: "DELETE" });
+      if (!r.ok) { setMsg({ t: await errorOf(r, t("bt.unsharefailed")), ok: false }); return; }
+      setMsg({ t: t("bt.unshared"), ok: true });
+      await loadLibrary();
+    } catch { setMsg({ t: t("bt.unsharefailed"), ok: false }); }
   }
   /** Removing a type does NOT touch pages that already placed it — those
    * blocks keep their stored props and simply render as "Unknown block"
@@ -182,18 +239,14 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
   async function removeType() {
     if (!cur?.docId || !window.confirm(t("bt.confirmdel"))) return;
     try { await cms.entries.remove(BT_UID, cur.docId); setCur(null); setMsg({ t: t("bt.deleted"), ok: true }); await load(); onSaved(); }
-    catch { setMsg({ t: "Could not delete this block type.", ok: false }); }
-  }
-  async function shareGlobal() {
-    if (!cur?.docId) return;
-    try { await cms.entries.update(BT_UID, cur.docId, { tenant: null }); setMsg({ t: t("bt.shared"), ok: true }); await load(); onSaved(); } catch {}
+    catch (e) { setMsg({ t: e instanceof CmsError && e.status === 403 ? t("bt.notyours") : "Could not delete this block type.", ok: false }); }
   }
 
   // read again when the workspace changes: the governed route reads the session's
   const load = async () => {
     try { setList(await listTypes()); } catch {}
   };
-  useEffect(() => { load(); // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); loadLibrary(); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantKey]);
   // resolve the current tenant's documentId so new block types are scoped to it
   useEffect(() => {
@@ -241,8 +294,9 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
     setDragNewElem(null); setDragElemI(-1); setDropElemAt(-1);
   }
 
-  async function save() {
-    if (!cur) return;
+  /** Saves the open type; whether it was saved. */
+  async function save(): Promise<boolean> {
+    if (!cur) return false;
     setSaving(true); setMsg(null);
     const key = cur.key || slug(cur.name) || "blocktype-" + Math.random().toString(36).slice(2, 8);
     const fieldsSchema = mode === "visual" ? elemsToFieldsSchema(elems, t) : (cur.fieldsSchema || []);
@@ -254,9 +308,12 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
       const live = await publishIfKeptAsDraft(BT_UID, e);
       setMsg({ t: live ? t("bt.saved") : t("bt.saveddraft"), ok: true }); await load(); onSaved();
       if (e) setCur({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, icon: e.icon, fieldsSchema: e.fieldsSchema || [], template: e.template || "", visualElements: e.visualElements || null });
+      return true;
     } catch (e) {
-      if (e instanceof CmsError) setMsg({ t: "Save failed (HTTP " + e.status + ")", ok: false });
+      // a 403: the engine keeps this type from this person, as an Author's change of a block type someone else made
+      if (e instanceof CmsError) setMsg({ t: e.status === 403 ? t("bt.notyours") : "Save failed (HTTP " + e.status + ")", ok: false });
       else setMsg({ t: "Cannot reach the backend.", ok: false });
+      return false;
     }
     finally { setSaving(false); }
   }
@@ -270,11 +327,13 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
         <div className="ovhead"><h3 style={{ flex: 1 }}>{t("vb.manage")}</h3><button className="ic-btn" onClick={onClose} aria-label={t("a11y.close")}><Icon name="close" /></button></div>
         <div className={"bt-body" + (cur && mode === "visual" ? " with-pv" : "")}>
           <aside className="bt-list">
-            <div className="seg" style={{ marginBottom: 10 }}>
-              <button className={!showMarket ? "on" : ""} onClick={() => setShowMarket(false)}>{t("bt.mine")}</button>
-              <button className={showMarket ? "on" : ""} onClick={() => { setShowMarket(true); loadMarket(); }}>{t("bt.market")}</button>
-            </div>
-            {!showMarket ? (
+            {library?.available && (
+              <div className="seg" style={{ marginBottom: 10 }}>
+                <button className={!showMarket ? "on" : ""} onClick={() => setShowMarket(false)}>{t("bt.mine")}</button>
+                <button className={showMarket ? "on" : ""} onClick={() => { setShowMarket(true); loadLibrary(); }}>{t("bt.market")}</button>
+              </div>
+            )}
+            {!showMarket || !library?.available ? (
               <>
                 <button className="vb-add-btn" style={{ width: "100%", justifyContent: "center", marginBottom: 8 }} onClick={() => openType(blank())}><Icon name="plus" />{t("vb.newtype")}</button>
                 {list.length === 0 && <div className="muted" style={{ fontSize: 11.5, padding: 8 }}>{t("bt.empty")}</div>}
@@ -286,20 +345,24 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
               </>
             ) : (
               <>
-                {market.length === 0 && <div className="muted" style={{ fontSize: 11.5, padding: 8 }}>{t("bt.marketempty")}</div>}
-                {market.map((b) => {
-                  const have = list.some((x) => x.key === b.key);
+                {library.entries.length === 0 && <div className="muted" style={{ fontSize: 11.5, padding: 8 }}>{t("bt.marketempty")}</div>}
+                {library.entries.map((e) => {
+                  // shared by this workspace: nothing to install (the type is its own), and its administrators may stop sharing it
+                  const own = e.from.key === library.workspace;
+                  const have = list.some((x) => sameBlock(x, e));
                   return (
-                    <div className="bt-market-row" key={b.docId}>
-                      <Icon name={b.icon || "grid"} />
+                    <div className="bt-market-row" key={e.id}>
+                      <Icon name={e.icon || "grid"} />
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <b>{b.name}</b>
-                        <div className="muted" style={{ fontSize: 10 }}>{b.tenantKey ? t("bt.from") + " " + b.tenantKey : b.shared ? t("bt.global") : ""}</div>
+                        <b>{e.name}</b>
+                        <div className="muted" style={{ fontSize: 10 }}>{own ? t("bt.sharedbyyou") : t("bt.from") + " " + e.from.name}</div>
                       </div>
-                      <button className="bt-install" disabled={have} onClick={() => install(b)}>{have ? t("bt.installed") : t("bt.install")}</button>
+                      {library.mayInstall && !own && <button className="bt-install" disabled={have} onClick={() => install(e)}>{have ? t("bt.installed") : t("bt.install")}</button>}
+                      {e.mayWithdraw && <button className="bt-install quiet" onClick={() => withdraw(e)}>{own ? t("bt.unshare") : t("bt.libremove")}</button>}
                     </div>
                   );
                 })}
+                {msg && <div className={"toast-in " + (msg.ok ? "ok" : "bad")} role="status" style={{ fontSize: 11.5, marginTop: 8 }}>{msg.t}</div>}
               </>
             )}
           </aside>
@@ -399,9 +462,12 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
 
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6, flexWrap: "wrap" }}>
                   <button className="btn btn--p" onClick={save} disabled={saving || !cur.name.trim()}>{saving ? t("bt.saving") : t("bt.save")}</button>
-                  {cur.docId && <button className="btn btn--g" onClick={shareGlobal}><Icon name="users" />{t("bt.shareglobal")}</button>}
+                  {cur.docId && library?.available && library.mayShare && (
+                    <button className="btn btn--g" onClick={shareToLibrary} disabled={saving || !cur.name.trim()}><Icon name="users" />{sharedEntry ? t("bt.updateshared") : t("bt.shareglobal")}</button>
+                  )}
+                  {sharedEntry?.mayWithdraw && <button className="btn btn--g" onClick={() => withdraw(sharedEntry)}>{t("bt.unshare")}</button>}
                   {cur.docId && <button className="btn btn--g" onClick={removeType}><Icon name="trash" />{t("bt.delete")}</button>}
-                  {msg && <span className={"toast-in " + (msg.ok ? "ok" : "bad")}>{msg.t}</span>}
+                  {msg && !(showMarket && library?.available) && <span className={"toast-in " + (msg.ok ? "ok" : "bad")}>{msg.t}</span>}
                 </div>
               </>
             )}

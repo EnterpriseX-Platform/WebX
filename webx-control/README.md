@@ -189,6 +189,12 @@ side is Studio's records API (`/internal/records/complaint`, `application`, `reg
 come back decrypted, a create gets the same reference, stage and username a visitor's post gets, an update re-encrypts what it
 changes, and a filter on a personal-data field is a 400 (it would compare ciphertext).
 
+**Changing the key.** With the service stopped, `WEBX_PII_KEY=<old> WEBX_PII_KEY_NEW=<new> webx-control rotate-pii --dry-run` opens
+every sealed value (records' personal data, kept files, waiting mails) with the old key and writes nothing; without `--dry-run` it
+seals them all again under the new key in one transaction. A value already under the new key is counted and left, so a second run
+is harmless; one that opens under neither stops the rotation, naming the row, and nothing is written. Then start the service with
+the new key. Backups made before the change still need the old key (`src/rotate_pii.rs`).
+
 **Attachments** (decision D14, default: kept in this service's own database; an object store can replace it later). The multipart
 routes take one file per form, as `files.attachment` (complaint) or `files.resume` (application); a file in any other field is
 ignored. It must be at most **5 MB** (a body past 6 MB is refused outright, 413), a **document or an image** (pdf, png, jpg, gif,

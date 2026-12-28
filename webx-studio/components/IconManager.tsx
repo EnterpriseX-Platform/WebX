@@ -26,7 +26,9 @@ export default function IconManager({ tenantKey, onClose, onSaved }: { tenantKey
 
   const mapIcon = (e: any): CustomIcon => ({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, imageUrl: e.image?.url, tenantKey: e.tenant?.key });
 
-  // the image comes filled in: Strapi's list fills a media field in at one level, and the Rust engine holds the whole file in it
+  // the image comes filled in: Strapi's list fills a media field in at one level, and the Rust engine holds the whole file in it. An
+  // Author reads every icon of the workspace, as the other roles do, and changes only those they made (strapi-cms
+  // src/utils/acting-rules.ts, READ_WHOLE_WORKSPACE)
   const load = async () => {
     try { setList((await cms.entries.list<any>(ICON_UID, { pageSize: 100, sort: "updatedAt:DESC" })).data.map(mapIcon)); } catch {}
   };
@@ -64,14 +66,17 @@ export default function IconManager({ tenantKey, onClose, onSaved }: { tenantKey
       const live = await publishIfKeptAsDraft(ICON_UID, saved);
       setMsg({ t: live ? t("bt.saved") : t("bt.saveddraft"), ok: true }); await load(); onSaved(); setCur(null);
     } catch (e) {
-      if (e instanceof CmsError) setMsg({ t: "Save failed (HTTP " + e.status + ")", ok: false });
+      // a 403: the engine keeps this icon from this person, as an Author's change of an icon someone else made
+      if (e instanceof CmsError) setMsg({ t: e.status === 403 ? t("ic.notyours") : "Save failed (HTTP " + e.status + ")", ok: false });
       else setMsg({ t: "Cannot reach the backend.", ok: false });
     }
     finally { setSaving(false); }
   }
 
   async function remove(ic: CustomIcon) {
-    try { await cms.entries.remove(ICON_UID, ic.docId); await load(); onSaved(); if (cur?.docId === ic.docId) setCur(null); } catch {}
+    setMsg(null);
+    try { await cms.entries.remove(ICON_UID, ic.docId); await load(); onSaved(); if (cur?.docId === ic.docId) setCur(null); }
+    catch (e) { setMsg({ t: e instanceof CmsError && e.status === 403 ? t("ic.notyours") : "Could not delete this icon.", ok: false }); }
   }
 
   return (

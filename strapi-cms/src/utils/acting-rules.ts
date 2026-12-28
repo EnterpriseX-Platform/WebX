@@ -5,9 +5,12 @@
  *            read   create  update/delete  publish
  *   admin    all    yes     all            yes
  *   editor   all    yes     all            yes
- *   author   own    yes     own            no      (Strapi's Author: what they made; "own" is the entry's createdBy)
+ *   author   own*   yes     own            no      (Strapi's Author: what they made; "own" is the entry's createdBy)
  *   viewer   all    no      none           no
  *   a super admin acting in a workspace: everything there. A role the catalogue does not know: nothing.
+ *
+ * * An author reads every entry of the workspace of the types in READ_WHOLE_WORKSPACE: the block types and icons a page is built from,
+ *   whoever made them. What an author changes or deletes of those is still what they made.
  */
 export type Access = 'all' | 'own' | 'none';
 export type ContentAction = 'read' | 'create' | 'update' | 'delete' | 'publish';
@@ -17,12 +20,20 @@ const CHANGE: Record<string, Access> = { admin: 'all', editor: 'all', author: 'o
 const CREATE = new Set(['admin', 'editor', 'author']);
 const PUBLISH = new Set(['admin', 'editor']);
 
-export function actingAccess(role: string | null, superAdmin: boolean, action: ContentAction): Access {
+/** The content types an author reads whole: every block type and icon of the workspace, which they place in the pages they build, and
+ * not only the ones they made. The Author role's own read of them, for a person's own session, is the same (src/setup.ts,
+ * ensureAuthorsReadWholeWorkspace). */
+export const READ_WHOLE_WORKSPACE: ReadonlySet<string> = new Set(['api::block-type.block-type', 'api::icon.icon']);
+
+/** What `role` may do with `action`, on content type `uid` where one is named (READ_WHOLE_WORKSPACE). */
+export function actingAccess(role: string | null, superAdmin: boolean, action: ContentAction, uid?: string): Access {
   if (superAdmin) return 'all';
   const r = role || '';
   switch (action) {
-    case 'read':
-      return READ[r] ?? 'none';
+    case 'read': {
+      const read = READ[r] ?? 'none';
+      return read === 'own' && uid !== undefined && READ_WHOLE_WORKSPACE.has(uid) ? 'all' : read;
+    }
     case 'create':
       return CREATE.has(r) ? 'all' : 'none';
     case 'update':
