@@ -1,13 +1,13 @@
 "use client";
-// Custom icon uploads — same tenant-or-global $or list/save shape as
-// BlockTypeEditor.tsx (that file's own comments explain why the raw fetch
-// is needed instead of the cms.entries adapter: EntryQuery can't express
-// an OR filter). Deliberately simpler than BlockTypeEditor: one upload
-// field, no fieldsSchema/template builder.
+// Custom icon uploads, listed and saved the way BlockTypeEditor.tsx does it: through Studio's governed route, which keeps them to the
+// session's workspace on either engine (that file's listTypes says why it is not a raw read of Strapi's admin API), and published
+// straight after a save that the engine kept as a draft (lib/cms/live-on-save.ts). Deliberately simpler than BlockTypeEditor: one
+// upload field, no fieldsSchema/template builder.
 import { useEffect, useState } from "react";
 import Icon from "./Icon";
 import { useLang } from "./LangProvider";
 import { cms, CmsError } from "@/lib/cms";
+import { publishIfKeptAsDraft } from "@/lib/cms/live-on-save";
 
 export type CustomIcon = { docId: string; key: string; name: string; imageUrl?: string; tenantKey?: string };
 
@@ -26,15 +26,9 @@ export default function IconManager({ tenantKey, onClose, onSaved }: { tenantKey
 
   const mapIcon = (e: any): CustomIcon => ({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, imageUrl: e.image?.url, tenantKey: e.tenant?.key });
 
+  // the image comes filled in: Strapi's list fills a media field in at one level, and the Rust engine holds the whole file in it
   const load = async () => {
-    try {
-      let qs = "?pageSize=100&sort=updatedAt:DESC&populate=image&populate=tenant";
-      if (tenantKey) qs += "&filters[$or][0][tenant][key][$eq]=" + encodeURIComponent(tenantKey) + "&filters[$or][1][tenant][id][$null]=true";
-      const r = await fetch("/api/strapi/content-manager/collection-types/" + ICON_UID + qs);
-      if (!r.ok) return;
-      const j = await r.json();
-      setList((j.results ?? j.data ?? []).map(mapIcon));
-    } catch {}
+    try { setList((await cms.entries.list<any>(ICON_UID, { pageSize: 100, sort: "updatedAt:DESC" })).data.map(mapIcon)); } catch {}
   };
   useEffect(() => { load(); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantKey]);
@@ -61,12 +55,14 @@ export default function IconManager({ tenantKey, onClose, onSaved }: { tenantKey
     if (tenantDoc && !cur.docId) body.tenant = tenantDoc;
     setSaving(true); setMsg(null);
     try {
-      if (cur.docId) await cms.entries.update(ICON_UID, cur.docId, body);
+      let saved: any;
+      if (cur.docId) saved = await cms.entries.update(ICON_UID, cur.docId, body);
       else {
         if (!cur.newId) { setMsg({ t: "Upload an image first", ok: false }); setSaving(false); return; }
-        await cms.entries.create(ICON_UID, body);
+        saved = await cms.entries.create(ICON_UID, body);
       }
-      setMsg({ t: t("bt.saved"), ok: true }); await load(); onSaved(); setCur(null);
+      const live = await publishIfKeptAsDraft(ICON_UID, saved);
+      setMsg({ t: live ? t("bt.saved") : t("bt.saveddraft"), ok: true }); await load(); onSaved(); setCur(null);
     } catch (e) {
       if (e instanceof CmsError) setMsg({ t: "Save failed (HTTP " + e.status + ")", ok: false });
       else setMsg({ t: "Cannot reach the backend.", ok: false });
@@ -81,8 +77,8 @@ export default function IconManager({ tenantKey, onClose, onSaved }: { tenantKey
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <div className="bt-modal">
-        <div className="ovhead"><h3 style={{ flex: 1 }}>{t("ic.manage")}</h3><button className="ic-btn" onClick={onClose}><Icon name="close" /></button></div>
+      <div className="bt-modal" role="dialog" aria-modal="true" aria-label={t("ic.manage")}>
+        <div className="ovhead"><h3 style={{ flex: 1 }}>{t("ic.manage")}</h3><button className="ic-btn" onClick={onClose} aria-label={t("a11y.close")}><Icon name="close" /></button></div>
         <div className="bt-body">
           <aside className="bt-list">
             <button className="vb-add-btn" style={{ width: "100%", justifyContent: "center", marginBottom: 8 }} onClick={() => setCur({ key: "", name: "" })}><Icon name="plus" />{t("ic.new")}</button>

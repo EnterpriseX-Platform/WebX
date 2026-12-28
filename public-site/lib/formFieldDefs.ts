@@ -5,6 +5,13 @@
 // shows is fixed per content type here, NOT admin-configurable in the
 // Visual Builder sidebar — matches block.faq's "framing config only"
 // precedent (see strapi-cms/src/components/block/faq.json).
+/** The input's purpose for the browser's autofill (WCAG 2.1 SC 1.3.5, Identify Input Purpose): the fields that collect the person's own
+ * name, e-mail and telephone say so; every other field says nothing. */
+const PURPOSES: Record<string, string> = { name: "name", firstname: "given-name", lastname: "family-name", email: "email", phone: "tel" };
+export function inputPurpose(key: string): string | undefined {
+  return PURPOSES[key];
+}
+
 export type FormFieldKind = "text" | "email" | "tel" | "textarea" | "select" | "nid" | "file";
 
 export type FormField = {

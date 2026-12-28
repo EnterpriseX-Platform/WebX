@@ -1,6 +1,7 @@
 "use client";
 // Shared by the jobs list, a job's page and the jobs indicator.
 import type { PlanItem } from "@/lib/agent/types";
+import { useLang } from "../../LangProvider";
 
 export type JobProgressView = {
   turns: number; toolCalls: number; tokens: number; applied: number;
@@ -52,10 +53,11 @@ export function progressOf(j: JobRow): { done: number; total: number } | null {
 }
 
 export function ProgressBar({ job }: { job: JobRow }) {
+  const { t } = useLang();
   const p = progressOf(job);
   if (!p) return <span className="agj-note">—</span>;
   return (
-    <div className="agj-prog" role="progressbar" aria-valuemin={0} aria-valuemax={p.total} aria-valuenow={p.done}>
+    <div className="agj-prog" role="progressbar" aria-label={t("aj.progress")} aria-valuemin={0} aria-valuemax={p.total} aria-valuenow={p.done}>
       <div className="agj-prog-bar"><i style={{ width: Math.round((p.done / p.total) * 100) + "%" }} /></div>
       <span>{p.done}/{p.total}</span>
     </div>

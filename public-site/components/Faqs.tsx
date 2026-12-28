@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { jsonForScript } from "@/lib/sanitize";
+import { jsonForScript } from "@/lib/jsonForScript";
 
 // This FAQPage JSON-LD is rendered directly into the static HTML — a real
 // AEO improvement, not just a rendering-model swap: answer engines see it

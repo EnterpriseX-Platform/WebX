@@ -448,17 +448,13 @@ export default function VisualBuilder() {
     finally { setCreatingLocale(false); }
   }
 
+  // The workspace's own block types and icons, for the toolbox, the field panel and the canvas: through Studio's governed route, which
+  // keeps them to the session's workspace on either engine (BlockTypeEditor.tsx's listTypes says why this is not a raw read of
+  // Strapi's admin API any more). Read again when the workspace changes.
   const loadTypes = useCallback(async () => {
     try {
-      // NOTE: intentionally left as a raw fetch — this $or/$null filter combo
-      // (tenant-scoped OR global block types) isn't expressible via the
-      // adapter's EntryQuery.filter (which only supports flat eq/ne/contains).
-      let qs = "?pageSize=100";
-      if (tenantKey) qs += "&filters[$or][0][tenant][key][$eq]=" + encodeURIComponent(tenantKey) + "&filters[$or][1][tenant][id][$null]=true";
-      const r = await fetch("/api/strapi/content-manager/collection-types/api::block-type.block-type" + qs);
-      if (!r.ok) return;
-      const j = await r.json();
-      setCustomTypes((j.results ?? j.data ?? []).map((e: any) => ({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, icon: e.icon, fieldsSchema: e.fieldsSchema || [], template: e.template || "" })));
+      const { data } = await cms.entries.list<any>("api::block-type.block-type", { pageSize: 100 });
+      setCustomTypes(data.map((e: any) => ({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, icon: e.icon, fieldsSchema: e.fieldsSchema || [], template: e.template || "" })));
     } catch {}
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantKey]);
@@ -466,25 +462,20 @@ export default function VisualBuilder() {
 
   const loadIcons = useCallback(async () => {
     try {
-      let qs = "?pageSize=100&populate=image";
-      if (tenantKey) qs += "&filters[$or][0][tenant][key][$eq]=" + encodeURIComponent(tenantKey) + "&filters[$or][1][tenant][id][$null]=true";
-      const r = await fetch("/api/strapi/content-manager/collection-types/api::icon.icon" + qs);
-      if (!r.ok) return;
-      const j = await r.json();
-      setCustomIcons((j.results ?? j.data ?? []).map((e: any) => ({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, imageUrl: e.image?.url, tenantKey: e.tenant?.key })));
+      const { data } = await cms.entries.list<any>("api::icon.icon", { pageSize: 100 });
+      setCustomIcons(data.map((e: any) => ({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, imageUrl: e.image?.url, tenantKey: e.tenant?.key })));
     } catch {}
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantKey]);
   useEffect(() => { loadIcons(); }, [loadIcons]);
 
-  // Saved page templates. Unlike loadTypes/loadIcons above (raw
-  // /api/strapi/... fetches that 401 under a WordPress session), this goes
-  // through cms.entries — page-template is a BOOKKEEPING uid in
-  // governance.ts, so it resolves to Strapi with the service credential no
-  // matter which engine this session logged in against, and a WordPress
-  // tenant gets templates too. The "mine or shared" split is applied here
-  // rather than in the query because EntryQuery.filter is flat AND-only and
-  // can't express OR (same limitation loadTypes documents).
+  // Saved page templates. Unlike loadTypes/loadIcons above (workspace
+  // content, which a WordPress session's engine does not have), these are a
+  // BOOKKEEPING uid in governance.ts, so cms.entries resolves them to
+  // Strapi with the service credential no matter which engine this session
+  // logged in against, and a WordPress tenant gets templates too. The "mine
+  // or shared" split is applied here rather than in the query because
+  // EntryQuery.filter is flat AND-only and can't express OR.
   const loadTemplates = useCallback(async () => {
     try {
       const { data } = await cms.entries.list<any>(TPL_UID, { pageSize: 100, sort: "updatedAt:DESC" });
@@ -1301,7 +1292,7 @@ export default function VisualBuilder() {
       {/* Modals below stay OUTSIDE this wrapper so they keep positioning
           against the viewport rather than a fixed ancestor. */}
       <div className={fullscreen ? "vb-full" : undefined}>
-      <div className="vh">
+      <div className="vh vb-vh">
         <div><h1>{t("nav.builder")}</h1>{!fullscreen && <p>{t("vb.sub")}</p>}
           {/* Strapi has two block-page types: landing pages and site pages
               (api::page.page, e.g. a tenant's /<slug> pages). This builder
@@ -1318,7 +1309,7 @@ export default function VisualBuilder() {
             <select className="vb-sel" value={sel?.docId || ""} onChange={(e) => {
               const p = pages.find((x) => x.docId === e.target.value);
               if (p && confirmDiscardIfDirty()) open(p);
-            }} title={t("vb.pages")}>
+            }} title={t("vb.pages")} aria-label={t("vb.pages")}>
               {pages.map((p) => <option key={p.docId} value={p.docId}>{p.title}</option>)}
             </select>
           )}
@@ -1371,11 +1362,11 @@ export default function VisualBuilder() {
               <Icon name={fullscreen ? "shrink" : "expand"} />
             </button>
           </div>
-          {sel && <>
+          {sel && <div className="vb-go">
             <button className="btn btn--g" onClick={() => setPreviewMode((p) => !p)}><Icon name="eye" />{previewMode ? t("vb.exitpreview") : t("vb.preview")}</button>
             <button className="btn btn--g" onClick={save} disabled={saving}>{t("vb.save")}</button>
             <button className="btn btn--p" onClick={publish} disabled={saving}><Icon name="spark" />{saving ? t("vb.publishing") : t("vb.publish")}</button>
-          </>}
+          </div>}
         </div>
       </div>
 
@@ -1384,7 +1375,7 @@ export default function VisualBuilder() {
       {previewMode && <div className="vb-pvbar"><Icon name="eye" />{t("vb.previewhint")}</div>}
       {editing === "B" && !previewMode && <div className="vb-pvbar vb-bbar"><Icon name="split" />{t("vb.editingb")}</div>}
       <div className={"vb2" + (previewMode ? " preview" : "") + (tbOpen && !previewMode ? " tbx-open" : "")}>
-        <aside className="vb-insp">
+        <aside className="vb-insp" aria-label={t("vb.blocksPanel")}>
           <div className="vb-insp-h">{t("vb.blocks")} {blocks.length > 0 && <span className="mono" style={{ color: "var(--mut)" }}>{blocks.length}</span>}</div>
           {blocks.map((b, i) => {
             const bm = metaOf(b.__component);

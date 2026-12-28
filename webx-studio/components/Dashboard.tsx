@@ -13,7 +13,7 @@ type PubStatus = { building: boolean; lastBuiltAt: string | null };
 
 export default function Dashboard() {
   const { t, lang } = useLang();
-  const { currentKey, engine } = useTenant();
+  const { currentKey, engine, onRust } = useTenant();
   const [email, setEmail] = useState<string | null>(null);
   const [counts, setCounts] = useState<{ articles?: number; services?: number; submissions?: number }>({});
   // Real checks, not fabricated ones — the same two live reachability
@@ -32,15 +32,16 @@ export default function Dashboard() {
     (async () => {
       const checks = await Promise.all([
         cms.schema.listContentTypes().then(() => true).catch(() => false),
-        fetch("/api/strapi/sitemap.xml").then((r) => r.ok).catch(() => false),
+        // Strapi serves the public sitemap; the Rust engine leaves it to the site, so there is nothing to ask it
+        onRust ? Promise.resolve(null) : fetch("/api/strapi/sitemap.xml").then((r) => r.ok).catch(() => false),
       ]);
       const p = await fetch("/api/cms/public-site/status").then((r) => (r.ok ? r.json() : null)).catch(() => null);
       if (!alive) return;
-      setSvc([{ k: "bff", up: true }, { k: "strapi", up: checks[0] }, { k: "delivery", up: checks[1] }]);
+      setSvc([{ k: "bff", up: true }, { k: onRust ? "engineRust" : "strapi", up: checks[0] }, ...(checks[1] === null ? [] : [{ k: "delivery", up: checks[1] }])]);
       setPub(p);
     })();
     return () => { alive = false; };
-  }, []);
+  }, [onRust]);
 
   const count = useCallback(async (uid: string): Promise<number | undefined> => {
     // tenant.key filtering is a Strapi-side relation field — WordPress
@@ -92,7 +93,7 @@ export default function Dashboard() {
   return (
     <>
       <div className="vh">
-        <div><h1>{t("dash.title")}</h1><p>{t("dash.sub")}</p></div>
+        <div><h1>{t("dash.title")}</h1><p>{email ? <>{t("dash.signedInAs")} <b>{email}</b></> : t("dash.sub")}</p></div>
         <div className="vh-act">
           {/* Monthly report — this points at Analytics' own report
               generator (real first-party metrics, current month, current
@@ -106,31 +107,25 @@ export default function Dashboard() {
 
       <Onboarding />
 
-      {email && (
-        <div className="panel" style={{ marginBottom: 18, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <span className="badge b-ok"><span className="dot" />{engine === "wordpress" ? (lang === "th" ? "WORDPRESS · เชื่อมต่อแล้ว" : "WORDPRESS · CONNECTED") : t("tb.connected")}</span>
-          <span className="muted">{engine === "wordpress" ? (lang === "th" ? "เข้าสู่ระบบ WordPress เป็น" : "Authenticated to WordPress as") : t("dash.connected")} <b style={{ color: "var(--ink)" }}>{email}</b> · {t("dash.httponly")}</span>
-        </div>
-      )}
 
       <div className="kpis">
         {KPIS.map((k) => (
           <div className="kpi" key={k.key}>
             <div className="lab"><Icon name={k.icon} />{t(k.key)}</div>
-            <div className="val mono">{k.val}</div>
-            <div className="dl up">● live</div>
+            <div className="val">{k.val}</div>
           </div>
         ))}
       </div>
 
-      <div className="two">
-        <div className="panel">
-          <div className="panel-h"><h3>{t("dash.traffic")}</h3><span className="sub">{t("dash.sessions")}</span></div>
+      <div className={onRust ? undefined : "two"}>
+        {/* The series is a drawing, not a measurement: a workspace on the Rust engine has none until its page-view counter is on */}
+        {!onRust && <div className="panel">
+          <div className="panel-h"><h2>{t("dash.traffic")}</h2><span className="sub">{t("dash.sessions")}</span></div>
           <div className="bars">{SERIES.map((v, i) => <div key={i} className="bar" style={{ height: Math.round((v / mx) * 100) + "%" }} />)}</div>
           <div className="bar-x">{MONTHS.map((m, i) => <span key={i}>{m}</span>)}</div>
-        </div>
+        </div>}
         <div className="panel">
-          <div className="panel-h"><h3>{t("dash.health")}</h3><Link href="/status" className="sub">{t("dash.fullStatus")} →</Link></div>
+          <div className="panel-h"><h2>{t("dash.health")}</h2><Link href="/status" className="sub">{t("dash.fullStatus")} →</Link></div>
           {svc.length === 0 && <span className="muted" style={{ fontSize: 13 }}>{t("dash.checking")}</span>}
           {svc.map((s) => (
             <div key={s.k} style={{ display: "flex", justifyContent: "space-between", padding: "9px 0", borderBottom: "1px solid var(--line)" }}>
@@ -147,7 +142,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <div className="notice"><Icon name="spark" /> {t("dash.realnote")}</div>
+      <div className="notice"><Icon name="spark" /> {t(onRust ? "dash.realnoteRust" : "dash.realnote")}</div>
     </>
   );
 }

@@ -12,7 +12,7 @@ type ManageableTenant = { key: string; name?: string; engine: "strapi" | "wordpr
 
 export default function UsersTable() {
   const { t } = useLang();
-  const { currentKey } = useTenant();
+  const { currentKey, onRust } = useTenant();
   const [manageable, setManageable] = useState<ManageableTenant[]>([]);
   const [pageTenant, setPageTenant] = useState(currentKey);
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -111,7 +111,7 @@ export default function UsersTable() {
   return (
     <>
       <div className="vh">
-        <div><h1>{t("nav.users")}</h1><p>{t("u.sub")}</p></div>
+        <div><h1>{t("nav.users")}</h1><p>{t(onRust ? "u.subRust" : "u.sub")}</p></div>
         {offer.shown && (
           <button data-testid="add-user-btn" className="btn btn--p" onClick={() => setShowAdd(true)} disabled={!pageTenant || !offer.usable}><Icon name="plus" /> {t("u.add")}</button>
         )}
@@ -140,7 +140,7 @@ export default function UsersTable() {
           {loading && <div className="muted" style={{ padding: 20 }}>{t("u.loading")}</div>}
           {!loading && (
             <table className="tbl">
-              <thead><tr><th>{t("u.colUser")}</th><th>{t("u.colRole")}</th><th>{t("u.colStatus")}</th><th /></tr></thead>
+              <thead><tr><th>{t("u.colUser")}</th><th>{t("u.colRole")}</th><th>{t("u.colStatus")}</th><th><span className="sr-only">{t("u.colActions")}</span></th></tr></thead>
               <tbody>
                 {users.map((u) => (
                   <tr key={u.id} data-testid="user-row" data-email={u.email}>
@@ -149,7 +149,7 @@ export default function UsersTable() {
                       <div className="muted mono" style={{ fontSize: 11, marginTop: 3 }}>{u.email}</div>
                     </td>
                     <td>{viaControl ? (
-                      <select data-testid="user-role" className="vb-sel" disabled={roleBusy === u.email || !offer.usable}
+                      <select data-testid="user-role" className="vb-sel" aria-label={t("u.roleOf").replace("{name}", [u.firstname, u.lastname].filter(Boolean).join(" ") || u.email)} disabled={roleBusy === u.email || !offer.usable}
                         value={u.customRole ? "custom:" + u.customRole : u.controlRole || ""} onChange={(e) => changeRole(u, e.target.value)}>
                         {baseRoles.map((r) => <option key={r} value={r}>{t("u.role." + r)}</option>)}
                         {u.controlRole && !baseRoles.includes(u.controlRole) && !u.customRole && <option value={u.controlRole} disabled>{u.controlRole}</option>}

@@ -341,6 +341,7 @@ fn media_api(app: &App, conn: &Mutex<db::Connection>, method: &Method, tenant: &
         ("POST", []) => {
             if body.is_empty() { return error(StatusCode::BAD_REQUEST, "ValidationError", "the body is the file; it is empty"); }
             let name = q.get("name").map(|n| query::percent_decode(n)).filter(|n| !n.is_empty()).unwrap_or_else(|| "file".into());
+            if !media::accepted(&name) { return error(StatusCode::BAD_REQUEST, "ValidationError", "this kind of file is not accepted: pictures, documents, data files, sound and video are"); }
             let mime = headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/octet-stream").to_string();
             let file = format!("{}-{}", write::random_hex(6), media::safe(&name));
             if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(&file), body)) { return fail(format!("cannot save the file: {e}")); }
@@ -515,6 +516,11 @@ fn import_command() {
     eprintln!("[webx-read-engine] imported {n} entries from {path} into {}", db::redacted(&db));
 }
 
+/// `/uploads`: the files in the uploads folder as they are, with the headers `media::served` adds.
+fn uploads_route(dir: &str) -> Router {
+    Router::new().fallback_service(ServeDir::new(dir)).layer(axum::middleware::map_response(media::served))
+}
+
 #[tokio::main]
 async fn main() {
     match std::env::args().nth(1).as_deref() {
@@ -528,6 +534,7 @@ async fn main() {
     // no --db and no WEBX_ENGINE_DATABASE_URL: read-only, from a snapshot file
     let db = if std::env::var("WEBX_ENGINE_DATABASE_URL").is_ok_and(|u| !u.trim().is_empty()) { database(&arg("db", "")) } else { arg("db", "") };
     let port: u16 = arg("port", "1338").parse().expect("--port");
+    let host: std::net::IpAddr = arg("host", "127.0.0.1").parse().unwrap_or_else(|_| panic!("--host must be an IP address"));
     let uploads = arg("uploads", "../strapi-cms/public/uploads");
     let (snap, from) = if db.is_empty() {
         let path = arg("snapshot", "snapshot/snapshot.json");
@@ -553,12 +560,12 @@ async fn main() {
         .route("/_health", get(move || async move { Json(json!({"ok": true, "engine": "webx-read-engine", "readOnly": !writable})) }))
         .route("/api/*rest", get(api))
         .route("/write/*rest", any(write_api).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)))
-        .nest_service("/uploads", ServeDir::new(&uploads))
+        .nest_service("/uploads", uploads_route(&uploads))
         .fallback(|| async { not_found() })
         .with_state(Arc::new(App { eng: RwLock::new(eng), conn, uploads: uploads.clone(), acting: acting_from_env() }));
 
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap_or_else(|e| panic!("bind :{port}: {e}"));
-    eprintln!("[webx-read-engine] http://localhost:{port} ({}; uploads from {uploads})", if writable { "writable: /write needs a token" } else { "read-only" });
+    let listener = tokio::net::TcpListener::bind((host, port)).await.unwrap_or_else(|e| panic!("bind {host}:{port}: {e}"));
+    eprintln!("[webx-read-engine] http://{host}:{port} ({}; uploads from {uploads})", if writable { "writable: /write needs a token" } else { "read-only" });
     axum::serve(listener, app).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await.unwrap();
 }
 
@@ -614,5 +621,43 @@ mod tests {
         assert_eq!(s.tenant(None), "acme");
         assert_eq!(s.tenant(Some("")), "acme");
         assert_eq!(s.rows("pages", &query::parse("").unwrap()).unwrap()[0]["slug"], "acme-home");
+    }
+
+    #[test]
+    fn uploads_are_shown_never_run_and_a_pdf_sound_or_video_opens_in_the_browsers_viewer() {
+        let dir = std::env::temp_dir().join(format!("webx-uploads-{}", write::random_hex(4)));
+        std::fs::create_dir_all(dir.join("acme")).unwrap();
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg'><script>document.title='ran'</script></svg>";
+        for (name, body) in [("a-drawing.svg", svg), ("b-report.pdf", "%PDF-1.4"), ("c-logo.PNG", "png"), ("d-notes.txt", "<script>1</script>"),
+            ("e-tone.wav", "RIFF"), ("f-talk.MP4", "mp4")] {
+            std::fs::write(dir.join("acme").join(name), body).unwrap();
+        }
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = Router::new().nest_service("/uploads", uploads_route(dir.to_str().unwrap()));
+        rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let get = |path: &str| match ureq::get(&format!("http://{addr}{path}")).call() {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+            Err(e) => panic!("{path}: {e}"),
+        };
+        for (path, status, kind) in [("/uploads/acme/a-drawing.svg", 200, Some("image/svg+xml")), ("/uploads/acme/c-logo.PNG", 200, Some("image/png")),
+            ("/uploads/acme/d-notes.txt", 200, Some("text/plain")), ("/uploads/acme/none.html", 404, None)] {
+            let r = get(path);
+            assert_eq!(r.status(), status, "{path}");
+            assert_eq!(r.header("content-type").map(|t| t.split(';').next().unwrap()), kind, "{path}");
+            assert_eq!(r.header("x-content-type-options"), Some("nosniff"), "{path}");
+            assert_eq!(r.header("content-security-policy"), Some(media::SANDBOX), "{path}");
+        }
+        for (path, kind) in [("/uploads/acme/b-report.pdf", "application/pdf"), ("/uploads/acme/e-tone.wav", "audio/"), ("/uploads/acme/f-talk.MP4", "video/mp4")] {
+            let r = get(path);
+            assert_eq!(r.status(), 200, "{path}");
+            assert!(r.header("content-type").is_some_and(|t| t.starts_with(kind)), "{path}: {:?}", r.header("content-type"));
+            assert_eq!(r.header("x-content-type-options"), Some("nosniff"), "{path}");
+            assert_eq!(r.header("content-security-policy"), None, "{path}: left to the browser's own viewer or player, which the sandbox would stop");
+        }
+        assert_eq!(get("/uploads/acme/a-drawing.svg").into_string().unwrap(), svg, "the file itself is served unchanged");
+        drop(rt);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

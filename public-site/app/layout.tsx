@@ -33,8 +33,6 @@ const THEME_BOOT = `(function(){try{
   document.documentElement.setAttribute('data-theme', t);
   if (location.pathname.indexOf('/en/') === 0 || location.pathname === '/en') {
     document.documentElement.setAttribute('lang', 'en');
-    var sk = document.querySelector('.webx-skip-link');
-    if (sk) sk.textContent = 'Skip to main content';
   }
 }catch(e){}})();`;
 
@@ -48,6 +46,13 @@ const REVEAL_BOOT = `(function(){try{
   }
 }catch(e){}})();`;
 
+// Cookie banner bootstrap — same idea: components/CookieConsent.tsx is in the
+// static HTML but hidden by CSS unless this class is set, so it paints with
+// the page for a visitor who hasn't chosen yet and never flashes for one who has.
+const CONSENT_BOOT = `(function(){var d=document.documentElement;try{
+  if (!localStorage.getItem('webx_consent')) d.classList.add('webx-consent-ask');
+}catch(e){d.classList.add('webx-consent-ask');}})();`;
+
 // Phase 8 — only truly global, template-agnostic bits are here. The
 // gov-portal design's 3 CSS files (design-system/templates/home) are not
 // loaded globally: a template can bring its own distinct design, and
@@ -60,6 +65,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: REVEAL_BOOT }} />
+        <script dangerouslySetInnerHTML={{ __html: CONSENT_BOOT }} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
       </head>
@@ -71,13 +77,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
            template's content wrapper. Plain CSS :focus, not an
            onFocus/onBlur handler — this file is a Server Component and a
            handler would force it (and everything under it) client-side. */}
-        <style>{`
+        <style href="webx-skip-link" precedence="webx">{`
           .webx-skip-link{position:absolute!important;left:8px!important;top:-48px!important;z-index:2147483647!important;
             background:#111!important;color:#fff!important;padding:10px 16px!important;border-radius:6px!important;
             font-size:14px!important;font-weight:600!important;text-decoration:none!important;transition:top .15s ease!important}
           .webx-skip-link:focus{top:8px!important}
+          html[lang="en"] .webx-skip-link [lang="th"],html:not([lang="en"]) .webx-skip-link [lang="en"]{display:none!important}
         `}</style>
-        <a href="#main-content" className="webx-skip-link">ข้ามไปยังเนื้อหาหลัก</a>
+        {/* both languages, each with its own lang, and the page's lang shows one: the same markup on every page, so nothing
+           differs at hydration (set-html-lang.mjs and the boot script above set lang="en" under /en) */}
+        <a href="#main-content" className="webx-skip-link"><span lang="th">ข้ามไปยังเนื้อหาหลัก</span><span lang="en">Skip to main content</span></a>
         {children}
         <CookieConsent />
         <PageViewBeacon />

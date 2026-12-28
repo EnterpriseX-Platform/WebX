@@ -10,6 +10,7 @@ import { usePathname } from "next/navigation";
 import { pathLocale } from "@/lib/i18n";
 import { rootTenantKey } from "@/lib/edition";
 
+// CONSENT_BOOT in app/layout.tsx reads the same key before first paint.
 const STORAGE_KEY = "webx_consent";
 // The consent log is the WebX control plane's route when PUBLIC_CONTROL_URL is set (webx-control's visitors.rs),
 // Strapi's own otherwise: same path, same body.
@@ -60,13 +61,18 @@ async function logConsent(tenant: string, action: string, categories: Consent) {
 
 export default function CookieConsent() {
   const pathname = usePathname();
-  const [visible, setVisible] = useState(false);
+  // The banner is in the static HTML, so it paints with the page instead of
+  // after the JavaScript has loaded (on a slow phone it was the page's largest
+  // paint, ~4 s late). Whether it shows before then is decided by CSS: the
+  // CONSENT_BOOT script in app/layout.tsx adds html.webx-consent-ask only when
+  // no choice is stored, and without JavaScript it stays hidden as before.
+  const [visible, setVisible] = useState(true);
 
   useEffect(() => {
     try {
-      setVisible(!localStorage.getItem(STORAGE_KEY));
+      if (localStorage.getItem(STORAGE_KEY)) setVisible(false);
     } catch {
-      setVisible(true); // no localStorage access (e.g. privacy mode) — still ask, just won't remember
+      // no localStorage access (e.g. privacy mode) — still ask, just won't remember
     }
   }, []);
 
@@ -75,6 +81,7 @@ export default function CookieConsent() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ action, categories, at: new Date().toISOString() }));
     } catch { /* see logConsent's own comment — non-fatal either way */ }
     void logConsent(tenantFromPath(pathname || "/"), action, categories);
+    document.documentElement.classList.remove("webx-consent-ask");
     setVisible(false);
   }
 
@@ -82,7 +89,10 @@ export default function CookieConsent() {
   const en = pathLocale(pathname || "/") === "en";
 
   return (
+    <>
+    <style href="webx-consent" precedence="webx">{`.webx-consent{display:none}html.webx-consent-ask .webx-consent{display:flex}`}</style>
     <div
+      className="webx-consent"
       role="region"
       aria-label={en ? "Cookies" : "การใช้คุกกี้"}
       style={{
@@ -90,7 +100,7 @@ export default function CookieConsent() {
         background: "#14171f", color: "#f2f3f6",
         borderTop: "1px solid rgba(255,255,255,0.12)",
         padding: "16px 20px",
-        display: "flex", flexWrap: "wrap", gap: 14, alignItems: "center", justifyContent: "space-between",
+        flexWrap: "wrap", gap: 14, alignItems: "center", justifyContent: "space-between",
         fontFamily: "'IBM Plex Sans Thai', 'Noto Sans Thai', system-ui, sans-serif",
         fontSize: 14, lineHeight: 1.55,
         boxShadow: "0 -4px 20px rgba(0,0,0,0.25)",
@@ -132,5 +142,6 @@ export default function CookieConsent() {
         </button>
       </div>
     </div>
+    </>
   );
 }

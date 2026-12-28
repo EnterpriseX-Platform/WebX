@@ -15,6 +15,10 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # build with --build-arg STRAPI_URL=<address> for another.
 ARG STRAPI_URL=http://strapi:1337
 ENV STRAPI_URL=$STRAPI_URL
+# The public site's address, built into the browser code (NEXT_PUBLIC_): the page builder's canvas frames that site's
+# preview page. Empty: http://localhost:3100, a public site running next to Studio on the same machine.
+ARG NEXT_PUBLIC_PUBLIC_SITE_URL=
+ENV NEXT_PUBLIC_PUBLIC_SITE_URL=$NEXT_PUBLIC_PUBLIC_SITE_URL
 RUN npm run build
 
 FROM node:22-alpine AS run
@@ -23,7 +27,9 @@ WORKDIR /app
 # id, which is the container's own network address and not the loopback address that the HEALTHCHECK below asks. 0.0.0.0 is
 # every address.
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
-RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
+# the standalone server needs node only: npm (and the packages bundled with it) leaves the image, Alpine takes its security updates
+RUN apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+ && addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
 # standalone server + static assets only (no node_modules, no source)
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static

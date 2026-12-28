@@ -92,7 +92,7 @@ export default function SsoSettings() {
       {loading ? (
         <div className="panel"><span className="muted">{t("sso.loading")}</span></div>
       ) : (
-        <div className="panel" style={{ maxWidth: 520 }}>
+        <div className="panel" style={{ maxWidth: 720 }}>
           {control ? (
             <p className="muted" style={{ marginTop: 0 }} data-testid="sso-control">{t("sso.control").replace("{mode}", control.mode)}</p>
           ) : (

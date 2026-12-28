@@ -9,6 +9,7 @@
 // workspace (AgentWorkspace.tsx) reuses the exact same pieces rather than a
 // second implementation of the same conversation.
 import { useState } from "react";
+import { usePathname } from "next/navigation";
 import Icon from "../Icon";
 import { useLang } from "../LangProvider";
 import { useAgent } from "./AgentProvider";
@@ -18,13 +19,16 @@ export default function AgentPanel() {
   const { t } = useLang();
   const agent = useAgent();
   const [popOpen, setPopOpen] = useState(false);
+  // the Agent's own screens are the agent: no floating button to open it beside them
+  const onAgentScreen = (usePathname() ?? "").startsWith("/agent");
 
   const policy = agent.policy;
   const showEmpty = policy && policy.level === "off";
 
   return (
     <>
-      <aside className={"ag" + (agent.open ? "" : " closed")} aria-hidden={!agent.open}>
+      {/* closed, it is out of sight and out of the keyboard's way too: inert, not only hidden from screen readers */}
+      <aside className={"ag" + (agent.open ? "" : " closed")} aria-label={t("ag.panel")} aria-hidden={!agent.open} inert={!agent.open}>
         <div className="ag-h">
           <div className="ag-h-spark"><Icon name="spark" /></div>
           <div className="ag-h-meta"><b>{t("ag.title")}</b><small>{t("ag.subtitle")}</small></div>
@@ -60,8 +64,8 @@ export default function AgentPanel() {
           </>
         )}
       </aside>
-      {!agent.open && policy && policy.level !== "off" && (
-        <button className="ag-fab" onClick={agent.toggle} title={t("ag.toggleTitle")}><Icon name="spark" /><span>{t("ag.toggleTitle")}</span></button>
+      {!agent.open && !onAgentScreen && policy && policy.level !== "off" && (
+        <button className="ag-fab" onClick={agent.toggle} title={t("ag.toggleTitle")} aria-label={t("ag.toggleTitle")}><Icon name="spark" /><span>{t("ag.toggleTitle")}</span></button>
       )}
     </>
   );

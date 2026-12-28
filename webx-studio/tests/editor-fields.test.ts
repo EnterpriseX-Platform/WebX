@@ -47,6 +47,27 @@ describe("the fields the entry editor offers", () => {
     assert.ok(offered.includes("title") && offered.includes("slug"), offered.join(", "));
   });
 
+  it("with the type's attributes, include every field it declares, empty ones too, as a new entry lacks them", () => {
+    // the Rust engine's article as GET _types lists it, and a new article as it is made: a title and the workspace's row id
+    const attributes = {
+      tenant: { type: "relation" }, title: { type: "string", required: true }, slug: { type: "uid" },
+      kind: { type: "enumeration", required: true, enum: ["news", "article"] }, excerpt: { type: "text" }, body: { type: "customField" },
+      coverImage: { type: "media" }, publishDate: { type: "date" }, featured: { type: "boolean" }, tags: { type: "json" }, related: { type: "relation" },
+    };
+    const fields = editorFields({ id: 9, documentId: "d", title: "t", tenant: 1, locale: "th", status: "draft" }, { attributes });
+    assert.deepEqual(keys(fields), ["title", "slug", "kind", "publishDate", "excerpt", "body"], "no relation, media, boolean or JSON, and not the workspace's row id");
+    assert.deepEqual(fields.find((f) => f.key === "kind"), { key: "kind", value: "", initial: "", kind: "input", options: ["news", "article"], required: true });
+    assert.equal(fields.find((f) => f.key === "title")?.required, true);
+    assert.equal(fields.find((f) => f.key === "body")?.kind, "rich");
+    assert.equal(fields.find((f) => f.key === "excerpt")?.kind, "textarea");
+  });
+
+  it("with the type's attributes, keep an entry's own values and offer each field once", () => {
+    const fields = editorFields({ title: "t", slug: "s", kind: "news" }, { attributes: { title: { type: "string" }, slug: { type: "uid" }, kind: { type: "enumeration" } } });
+    assert.deepEqual(fields.map((f) => [f.key, f.value]), [["title", "t"], ["slug", "s"], ["kind", "news"]]);
+    assert.equal(fields.find((f) => f.key === "kind")?.options, undefined, "an enumeration listed without its values is typed");
+  });
+
   it("are at most 20", () => {
     const entry = Object.fromEntries(Array.from({ length: 25 }, (_, i) => ["f" + i, "v"]));
     assert.equal(editorFields(entry).length, 20);

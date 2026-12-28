@@ -47,6 +47,15 @@ export default function ContentAudit() {
 
       {err && <div className="panel"><span className="badge b-warn"><span className="dot" />!</span><span className="muted" style={{ marginLeft: 10 }}>{err}</span></div>}
 
+      {scanned == null && !err && !running && (
+        <div className="panel empty-state" data-testid="content-audit-idle">
+          <div className="empty-mark"><Icon name="activity" /></div>
+          <b>{t("ca.idleTitle")}</b>
+          <p>{t("ca.idleSub")}</p>
+          <button className="btn btn--p" onClick={run}><Icon name="activity" />{t("ca.run")}</button>
+        </div>
+      )}
+
       {scanned != null && !err && (
         <div className="panel" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 14 }}>
           <span className="muted">{t("ca.scanned").replace("{n}", String(scanned))} · {findings.length} {t("ca.issues")}</span>

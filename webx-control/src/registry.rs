@@ -90,6 +90,23 @@ pub fn resolve(conn: &Connection, key: &str) -> Result<Option<Value>, String> {
     s.map(|s| serde_json::from_str(&s).map_err(e)).transpose()
 }
 
+/// The fields of the workspace's own record (records.rs, collection `tenant`) that the public site shows. Once Studio keeps that
+/// record here (WEBX_CONTROL_HOLDS names tenant), its Brand and Footer screens change these fields there, and the stored `resolve`
+/// answer is only what the tenant was registered with: without this, what an editor saved would never reach the site.
+pub const PUBLIC_FIELDS: [&str; 9] = ["name", "brand", "contact", "social", "footerColumns", "analytics", "liveChat", "template", "watermark"];
+
+/// `resolve` with the public fields the workspace's own record holds laid over it: a field the record has (not null) wins; key,
+/// engine and publicTemplate stay as registered (they are the registry's, and changed through the admin API).
+pub fn with_held(mut resolve: Value, held: Option<&Value>) -> Value {
+    let (Some(held), Some(out)) = (held, resolve.as_object_mut()) else { return resolve };
+    for f in PUBLIC_FIELDS {
+        if let Some(v) = held.get(f).filter(|v| !v.is_null()) {
+            out.insert(f.to_string(), v.clone());
+        }
+    }
+    resolve
+}
+
 /// The default tenant: the one a request that names no tenant gets, and the one whose pages are at the root of the public
 /// site (assist.rs). It is the tenant WEBX_DEFAULT_TENANT names (read once) when that one is registered, else the first
 /// created. strapi-cms/src/utils/default-tenant.ts has the same rule.
@@ -187,6 +204,20 @@ pub fn import(conn: &Connection, snapshot: &Value, now: &str) -> Result<usize, S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn held_record_fields_win_and_the_registry_keeps_its_own() {
+        let stored = json!({"key": "acme", "name": "Old", "engine": "rust", "brand": {"primaryColor": "#000000"}, "footerColumns": []});
+        let held = json!({"key": "evil", "engine": "strapi", "name": "New", "brand": {"primaryColor": "#2F54EB"}, "footerColumns": null, "plan": "enterprise", "adminEmails": ["a@b"]});
+        let out = with_held(stored.clone(), Some(&held));
+        assert_eq!(out["name"], "New");
+        assert_eq!(out["brand"]["primaryColor"], "#2F54EB");
+        assert_eq!(out["footerColumns"], json!([]), "a null in the record leaves the stored value");
+        assert_eq!(out["key"], "acme");
+        assert_eq!(out["engine"], "rust");
+        assert!(out.get("plan").is_none() && out.get("adminEmails").is_none(), "only the public fields are copied");
+        assert_eq!(with_held(stored.clone(), None), stored);
+    }
+
     use super::*;
 
     fn db() -> Connection {

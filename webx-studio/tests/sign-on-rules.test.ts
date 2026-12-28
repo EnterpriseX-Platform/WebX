@@ -609,8 +609,6 @@ const viaProxy = (jar: Jar, method: "GET" | "PUT" | "POST", route: string, query
 const PROXY_ROUTES = [
   ["PUT", "api/console/branding", "", { brand: { primaryColor: "#000000" } }],
   ["GET", "api/console/context", "", undefined],
-  ["GET", "content-manager/collection-types/api::block-type.block-type", "", undefined],
-  ["GET", "content-manager/collection-types/api::icon.icon", "", undefined],
   ["GET", "api/analytics/summary", "?tenant=globex", undefined],
   ["GET", "api/analytics/report", "?tenant=globex&month=2026-11", undefined],
 ] as const;
@@ -2905,10 +2903,12 @@ describe("the sign-on rules where they are enforced", () => {
         assert.equal(c.auth, "Bearer tok-lea@acme.test", "with their own token");
       }
       assert.equal(proxied[0].search, "?tenant=acme", "and what the summary takes of the rest, which is nothing: the query is built, not passed on");
-      // what the engine narrows by the account alone is sent as it comes
+      // the content-manager lists of block types and icons are refused: the block type editor, the page builder and the icon
+      // manager read them through the governed route, so nothing is sent
       proxied = [];
-      assert.equal((await viaProxy(lea, "GET", "content-manager/collection-types/api::block-type.block-type", "?pageSize=100")).status, 200);
-      assert.deepEqual(sentTo(), ["GET /content-manager/collection-types/api::block-type.block-type?pageSize=100"]);
+      assert.equal((await viaProxy(lea, "GET", "content-manager/collection-types/api::block-type.block-type", "?pageSize=100")).status, 403);
+      assert.equal((await viaProxy(lea, "GET", "content-manager/collection-types/api::icon.icon", "?pageSize=100")).status, 403);
+      assert.deepEqual(sentTo(), []);
     });
 
     it("names the person's workspace where the request names none, on the dashboard and its report: the engine would take its default workspace's, or its Host's", async () => {
@@ -3025,7 +3025,7 @@ describe("the sign-on rules where they are enforced", () => {
       assert.equal(proxied.length, 0, "the engine that cannot place them scopes nothing: nothing was sent");
       engineMap = "whole";
       lib.gov.invalidateTenantCache();
-      assert.equal((await viaProxy(sessionOf("zoe@late.test"), "GET", "content-manager/collection-types/api::block-type.block-type")).status, 200);
+      assert.equal((await viaProxy(sessionOf("zoe@late.test"), "GET", "api/console/context")).status, 200);
       assert.equal(proxied.length, 1, "where the engine places them in the same workspace, it is sent");
     });
 

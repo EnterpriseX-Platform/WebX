@@ -6,7 +6,7 @@
 // this app — so this follows the same shape, reusing useCaptcha() as-is.
 import { useState, type FormEvent } from "react";
 import { useCaptcha, FORMS } from "@/lib/useCaptcha";
-import { FORM_FIELD_DEFS, STAGE_LABELS, todayTH, maskNid, type FormTypeDef } from "@/lib/formFieldDefs";
+import { FORM_FIELD_DEFS, STAGE_LABELS, todayTH, maskNid, inputPurpose, type FormTypeDef } from "@/lib/formFieldDefs";
 import { t, type Locale } from "@/lib/i18n";
 import { textOf } from "@/lib/edition";
 
@@ -119,7 +119,7 @@ function SubmitForm({ def, tenant, b, locale }: { def: FormTypeDef; tenant: stri
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate={false}>
+    <form method="post" onSubmit={handleSubmit} noValidate={false}>
       <div className="fb-grid">
         {def.fields.map((f) => {
           if (def.isAnonymousToggleable && anonymous && (f.key === "name" || f.key === "email" || f.key === "phone")) return null;
@@ -143,7 +143,7 @@ function SubmitForm({ def, tenant, b, locale }: { def: FormTypeDef; tenant: stri
                 <input id={"fb-" + f.key} name={f.key} className="input" type="text" inputMode="numeric" maxLength={13}
                   pattern="\d{13}" title={t("nidHint", locale)} required={f.required} />
               ) : (
-                <input id={"fb-" + f.key} name={f.key} className="input" type={f.kind} required={f.required} />
+                <input id={"fb-" + f.key} name={f.key} className="input" type={f.kind} required={f.required} autoComplete={inputPurpose(f.key)} />
               )}
             </div>
           );
@@ -189,7 +189,7 @@ function TrackForm({ def, tenant, heading, locale }: { def: FormTypeDef; tenant:
 
   return (
     <div>
-      <form onSubmit={handleTrack} className="fb-grid">
+      <form method="post" onSubmit={handleTrack} className="fb-grid">
         <div className="field field--wide">
           <label htmlFor="fb-track-ref">{t("ref", locale)}</label>
           <input id="fb-track-ref" name="ref" className="input" placeholder={textOf("form.refPlaceholder")} required />

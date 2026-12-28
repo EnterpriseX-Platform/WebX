@@ -3,7 +3,7 @@
 // block-driven framing config (eyebrow/title) — faqs still come from the
 // live `homeData.faqs` fetch, not from the block's own record.
 import { useState } from "react";
-import { jsonForScript } from "@/lib/sanitize";
+import { jsonForScript } from "@/lib/jsonForScript";
 import { t, type Locale } from "@/lib/i18n";
 
 export default function FaqBlock({ faqs, eyebrow, title, locale = "th" }: { faqs: any[]; eyebrow?: string; title?: string; locale?: Locale }) {

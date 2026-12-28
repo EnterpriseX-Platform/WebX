@@ -550,7 +550,7 @@ export default async function BlockRenderer({ blocks, tenant, homeData, locale =
           case "block.team-grid": return <TeamGridBlock key={i} b={b} />;
           case "block.blockquote": return <BlockquoteBlock key={i} b={b} />;
           case "block.spacer": return <SpacerBlock key={i} b={b} />;
-          case "block.tabs": return <TabsAccordionBlock key={i} b={b} />;
+          case "block.tabs": return <TabsAccordionBlock key={i} b={{ ...b, items: (Array.isArray(b.items) ? b.items : []).map((it: any) => ({ ...it, body: sanitizeCmsHtml(it?.body) })) }} />;
           case "block.comparison": return <ComparisonBlock key={i} b={b} />;
           case "block.chart": return <ChartBlock key={i} b={b} dataset={(datasets as Dataset[]).find((d) => d.key === b.datasetKey)} locale={locale} />;
           case "block.dataset-download": return <DatasetDownloadBlock key={i} b={b} datasets={datasets as Dataset[]} tenant={tenant} locale={locale} />;

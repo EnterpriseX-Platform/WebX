@@ -96,19 +96,32 @@ export default function MediaLibrary({ onPick }: { onPick?: (asset: MediaAsset) 
   const fieldStyle = { width: "100%", background: "var(--panel)", border: "1px solid var(--line2)", borderRadius: 9, padding: "9px 11px", fontSize: 13, color: "var(--ink)" } as const;
   const hasMore = items.length < total;
 
+  const uploadButton = (
+    <button className="btn btn--p" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+      <Icon name="img" />{uploading ? t("ml.uploading") : t("ml.upload")}
+    </button>
+  );
+
   return (
-    <div className="panel">
-      <div className="panel-h">
-        <div><h3>{t("nav.media")}</h3><span className="sub">{t("ml.sub")}</span></div>
-        <button className="btn btn--p" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-          <Icon name="img" />{uploading ? t("ml.uploading") : t("ml.upload")}
-        </button>
-        <input ref={fileInputRef} type="file" accept="image/*,application/pdf" multiple hidden onChange={(e) => onUploadFiles(e.target.files)} />
+    <>
+    <input ref={fileInputRef} type="file" accept="image/*,application/pdf" multiple hidden onChange={(e) => onUploadFiles(e.target.files)} />
+    {!onPick && (
+      <div className="vh">
+        <div><h1>{t("nav.media")}</h1><p>{t("ml.sub")}</p></div>
+        <div className="vh-act">{uploadButton}</div>
       </div>
+    )}
+    <div className="panel">
+      {onPick && (
+        <div className="panel-h">
+          <div><h3>{t("nav.media")}</h3><span className="sub">{t("ml.sub")}</span></div>
+          {uploadButton}
+        </div>
+      )}
 
       {msg && <div style={{ marginBottom: 10 }}><span className={"toast-in " + (msg.ok ? "ok" : "bad")}>{msg.t}</span></div>}
 
-      <input style={{ ...fieldStyle, marginBottom: 14 }} placeholder={t("ml.search")} value={query} onChange={(e) => onSearchChange(e.target.value)} />
+      <input style={{ ...fieldStyle, marginBottom: 14 }} aria-label={t("ml.search")} placeholder={t("ml.search")} value={query} onChange={(e) => onSearchChange(e.target.value)} />
 
       {!onPick && <AltTextCount items={items} hasMore={hasMore} />}
 
@@ -169,18 +182,18 @@ export default function MediaLibrary({ onPick }: { onPick?: (asset: MediaAsset) 
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <div>
+              <label style={{ display: "block" }}>
                 <div className="sub" style={{ marginBottom: 4 }}>{t("ml.caption")}</div>
                 <input style={fieldStyle} defaultValue={editing.caption || ""} onBlur={(e) => saveEdit({ caption: e.target.value })} />
-              </div>
-              <div>
+              </label>
+              <label style={{ display: "block" }}>
                 <div className="sub" style={{ marginBottom: 4 }}>{t("ml.alt")}</div>
                 <input style={fieldStyle} defaultValue={editing.alt || ""} onBlur={(e) => saveEdit({ alt: e.target.value })} />
-              </div>
-              <div>
+              </label>
+              <label style={{ display: "block" }}>
                 <div className="sub" style={{ marginBottom: 4 }}>{t("ml.tags")}</div>
                 <input style={fieldStyle} defaultValue={editing.tags || ""} onBlur={(e) => saveEdit({ tags: e.target.value })} />
-              </div>
+              </label>
             </div>
 
             <div style={{ display: "flex", justifyContent: "space-between", marginTop: 16 }}>
@@ -193,5 +206,6 @@ export default function MediaLibrary({ onPick }: { onPick?: (asset: MediaAsset) 
         </div>
       )}
     </div>
+    </>
   );
 }

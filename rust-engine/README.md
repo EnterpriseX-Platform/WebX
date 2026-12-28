@@ -39,6 +39,9 @@ cd ../public-site && STRAPI_URL=http://localhost:1338 npm run build
 `snapshot/` and `fixtures/` are git-ignored: they are content, not code.
 Export again after content changes (a publish), then rebuild.
 
+The engine listens on 127.0.0.1. In a container, or when another machine calls it, give `--host 0.0.0.0`
+and keep the port on a private network: `/api` asks nobody who they are.
+
 ### Own database (SQLite, or Postgres)
 
 The engine has its own durable store, so it can start without an export file
@@ -132,7 +135,18 @@ call also takes `filters`, `sort`, `_q`, `page` and `pageSize`.
 The media library is under `/write/_media`, with the same tokens and the same
 tenant scoping. Files go to the uploads folder (`--uploads`, the one `/uploads`
 serves), one folder per tenant, as `<random>-<safe name>`; the file name can
-never carry a path. Metadata is in the store's `media` table.
+never carry a path. Metadata is in the store's `media` table. The library takes
+pictures, documents, data files, sound and video, by the name's ending; anything
+else is a 400 `ValidationError`.
+
+`/uploads` serves each file with the type its name gives and
+`X-Content-Type-Options: nosniff`, and every file but a PDF, a sound or a video with
+`Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox`:
+opened there on its own, a page or a drawing shows, pictures kept inside it too,
+but runs nothing and loads nothing from elsewhere. Pictures, sound and video that
+a page embeds are not affected, and a PDF, a sound or a video opens in the
+browser's own viewer or player. This holds for every file in the folder, those
+moved in from Strapi (below) included.
 
 | Call | Meaning |
 |---|---|

@@ -1,6 +1,6 @@
 # Strapi 5 CMS — build admin + compile, run in production. Debian slim so native
 # deps (better-sqlite3 / sharp) build reliably; prod uses Postgres via DATABASE_*.
-# Node 24: the e-mail provider (@strapi/provider-email-nodemailer 5.66) asks for 22 or later, and Strapi's package.json allows up to 24.
+# Node 24: Strapi's packages ask for Node 22 or later, and this engine's package.json allows up to 24.
 FROM node:24-slim AS build
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 build-essential && rm -rf /var/lib/apt/lists/*

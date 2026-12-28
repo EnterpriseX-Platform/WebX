@@ -13,7 +13,7 @@ function Login() {
 
   if (mfaStep) {
     return (
-      <div className="auth">
+      <main className="auth">
         <form className="auth-card" onSubmit={submitMfa}>
           <div className="auth-logo">
             <div className="brand-mark">W</div>
@@ -34,12 +34,12 @@ function Login() {
             <Icon name="shield" /> Two-factor authentication
           </div>
         </form>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="auth">
+    <main className="auth">
       <form className="auth-card" onSubmit={submit}>
         <div className="auth-logo">
           <div className="brand-mark">W</div>
@@ -93,10 +93,10 @@ function Login() {
           {busy ? "Signing in…" : <>Sign in <Icon name="arrow" className="ic-arrow" /></>}
         </button>
         <div className="auth-foot">
-          <Icon name="shield" /> Secured with httpOnly session · token never touches the browser
+          <Icon name="shield" /> Your session stays on the server, never in the browser
         </div>
       </form>
-    </div>
+    </main>
   );
 }
 

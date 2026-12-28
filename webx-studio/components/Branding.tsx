@@ -7,13 +7,14 @@ import NavManager from "./NavManager";
 import FooterEditor from "./FooterEditor";
 import BreakingNewsManager from "./BreakingNewsManager";
 import BrandContrast from "@edition/BrandContrast";
+import { readWorkspaceRecord, saveWorkspaceRecord } from "@/lib/workspaceRecord";
 
 const SWATCHES = ["#2F54EB", "#8B5CF6", "#14B8A6", "#EE5020", "#F59E0B", "#10B981"];
 const TMPLS = [{ key: "classic", en: "Classic", th: "คลาสสิก" }, { key: "split", en: "Split", th: "สปลิต" }, { key: "editorial", en: "Editorial", th: "เอดิทอเรียล" }];
 
 export default function Branding() {
   const { t, lang } = useLang();
-  const { currentKey, current } = useTenant();
+  const { currentKey, current, onRust } = useTenant();
   const [tab, setTab] = useState<"appearance" | "nav" | "footer" | "breaking">("appearance");
   const [color, setColor] = useState("#2F54EB");
   const [tmpl, setTmpl] = useState("classic");
@@ -30,16 +31,18 @@ export default function Branding() {
   useEffect(() => {
     (async () => {
       try {
-        const j = await fetch("/api/strapi/api/console/context").then((r) => (r.ok ? r.json() : null));
-        const list = j?.tenants ?? j?.data?.tenants ?? [];
-        const tn = list.find((x: any) => x.key === currentKey) ?? list[0];
+        // a Rust workspace's record is not in Strapi (lib/workspaceRecord.ts)
+        const tn: any = onRust ? (tenant ? await readWorkspaceRecord(tenant) : null) : await fetch("/api/strapi/api/console/context").then((r) => (r.ok ? r.json() : null)).then((j) => {
+          const list = j?.tenants ?? j?.data?.tenants ?? [];
+          return list.find((x: any) => x.key === currentKey) ?? list[0];
+        });
         const c = tn?.brand?.primaryColor || tn?.brand?.color || "#2F54EB";
         setColor(c);
         setTmpl(tn?.template?.key || "classic");
         setWm(Boolean(tn?.watermark?.enabled));
       } catch {}
     })();
-  }, [currentKey]);
+  }, [currentKey, onRust, tenant]);
 
   function pick(c: string) { setColor(c); }
 
@@ -47,12 +50,19 @@ export default function Branding() {
     setSaving(true); setMsg(null);
     const body = { brand: { primaryColor: color }, template: { key: tmpl }, watermark: { enabled: wm } };
     try {
+      if (onRust) {
+        if (!tenant) throw new Error("no workspace");
+        await saveWorkspaceRecord(tenant, body);
+        setMsg({ t: t("br.saved"), ok: true });
+        rebuild();
+        return;
+      }
       const r = await fetch("/api/strapi/api/console/branding" + (tenant ? "?tenant=" + encodeURIComponent(tenant) : ""), {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       });
       setMsg(r.ok ? { t: t("br.saved"), ok: true } : { t: "Save failed (HTTP " + r.status + ")", ok: false });
       if (r.ok) rebuild(); // fire-and-forget, see requestPublicSiteRebuild's own reasoning
-    } catch { setMsg({ t: "Cannot reach the backend.", ok: false }); }
+    } catch (e) { setMsg({ t: onRust ? "Save failed: " + ((e as Error).message || "unknown") : "Cannot reach the backend.", ok: false }); }
     finally { setSaving(false); }
   }
 
@@ -86,18 +96,18 @@ export default function Branding() {
         <div className="brand-grid" style={{ "--psite-accent": color } as React.CSSProperties}>
           <div>
             <div className="panel" style={{ marginBottom: 16 }}>
-              <div className="panel-h"><h3>{t("br.accent")}</h3></div>
+              <div className="panel-h"><h2>{t("br.accent")}</h2></div>
               <div className="swatches">
-                {SWATCHES.map((s) => <div key={s} className={"sw" + (color.toLowerCase() === s.toLowerCase() ? " on" : "")} style={{ background: s }} onClick={() => pick(s)} />)}
+                {SWATCHES.map((s) => <button type="button" key={s} className={"sw" + (color.toLowerCase() === s.toLowerCase() ? " on" : "")} style={{ background: s }} onClick={() => pick(s)} aria-label={s} aria-pressed={color.toLowerCase() === s.toLowerCase()} />)}
               </div>
               <div className="color-in">
-                <input type="color" value={color} onChange={(e) => pick(e.target.value)} />
-                <input type="text" value={color} onChange={(e) => pick(e.target.value)} />
+                <input type="color" aria-label={t("br.pick")} value={color} onChange={(e) => pick(e.target.value)} />
+                <input type="text" aria-label={t("br.hex")} value={color} onChange={(e) => pick(e.target.value)} />
               </div>
               <BrandContrast color={color} />
             </div>
             <div className="panel" style={{ marginBottom: 16 }}>
-              <div className="panel-h"><h3>{t("br.template")}</h3></div>
+              <div className="panel-h"><h2>{t("br.template")}</h2></div>
               <div className="tmpls">
                 {TMPLS.map((tm) => (
                   <div key={tm.key} className={"tmpl" + (tmpl === tm.key ? " on" : "")} onClick={() => setTmpl(tm.key)}>
@@ -108,7 +118,7 @@ export default function Branding() {
               </div>
             </div>
             <div className="panel">
-              <div className="panel-h"><h3>{t("br.watermark")}</h3></div>
+              <div className="panel-h"><h2>{t("br.watermark")}</h2></div>
               <label style={{ display: "flex", alignItems: "center", gap: 9, cursor: "pointer", fontSize: 13.5, color: "var(--ink2)" }}>
                 <input type="checkbox" checked={wm} onChange={(e) => setWm(e.target.checked)} /> {t("br.wmon")}
               </label>
@@ -117,11 +127,11 @@ export default function Branding() {
 
           <div>
             <div className="muted" style={{ marginBottom: 9 }}>{t("br.preview")}</div>
-            <div className={"preview-site wm" + (wm ? " on" : "")}>
+            <div className={"preview-site wm" + (wm ? " on" : "")} aria-hidden="true">
               <div className="psite-bar"><i /><i /><i /><span className="psite-url">{(tenant || "site") + ".go.th"}</span></div>
               <div className="psite-nav"><b>{brandName}</b><span>Home</span><span>Services</span><span>News</span></div>
               <div className="psite-hero" data-wm={brandName.toUpperCase()}>
-                <h4>{lang === "th" ? "บริการดิจิทัลเพื่อทุกคน" : "Digital services for everyone"}</h4>
+                <div className="psite-h">{lang === "th" ? "บริการดิจิทัลเพื่อทุกคน" : "Digital services for everyone"}</div>
                 <p>{lang === "th" ? "ค้นหาบริการ เอกสาร และข้อมูลในที่เดียว" : "Find services, documents and data in one place."}</p>
                 <span className="pbtn">{t("br.getstarted")}</span>
               </div>

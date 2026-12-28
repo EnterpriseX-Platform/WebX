@@ -32,8 +32,9 @@ export function schemaMap(model) {
         uid: `api::${api}.${ct}`,
         i18n: !!s.pluginOptions?.i18n?.localized,
         attrs: attrMap(s.attributes),
-        // every attribute (name, type, required, whether it holds several files), for the write API's type listing
-        fields: Object.fromEntries(Object.entries(s.attributes || {}).map(([n, a]) => [n, { type: a.type, ...(a.required ? { required: true } : {}), ...(a.unique ? { unique: true } : {}), ...(a.multiple ? { multiple: true } : {}) }])),
+        // every attribute (name, type, required, whether it holds several files, an enumeration's values), for the write API's
+        // type listing: Studio draws its entry form from it, and an enumeration without its values could only be typed blind
+        fields: Object.fromEntries(Object.entries(s.attributes || {}).map(([n, a]) => [n, { type: a.type, ...(a.required ? { required: true } : {}), ...(a.unique ? { unique: true } : {}), ...(a.multiple ? { multiple: true } : {}), ...(Array.isArray(a.enum) ? { enum: a.enum } : {}) }])),
         // fields the write API requires before it publishes (docs/engine-contract.md, section 8)
         required: Object.entries(s.attributes || {}).filter(([, a]) => a.required).map(([n]) => n),
         // fields whose value must be unique per tenant + locale; the write API refuses a duplicate with 400

@@ -9,6 +9,8 @@
 import { useEffect, useState } from "react";
 import Icon from "./Icon";
 import { useLang } from "./LangProvider";
+import { useTenant } from "./TenantProvider";
+import { readWorkspaceRecord, saveWorkspaceRecord } from "@/lib/workspaceRecord";
 
 type Link = { label: { th?: string; en?: string }; url?: string };
 type Column = { heading: { th?: string; en?: string }; links: Link[] };
@@ -23,6 +25,8 @@ function move<T>(arr: T[], i: number, d: -1 | 1): T[] {
 
 export default function FooterEditor({ tenantKey }: { tenantKey?: string }) {
   const { t } = useLang();
+  const { onRust, currentKey } = useTenant();
+  const key = tenantKey || (currentKey && currentKey !== "workspace" ? currentKey : "");
   const [cols, setCols] = useState<Column[]>([]);
   // Organisation name (brand.orgName) and contact details (tenant.contact):
   // shown in the site header/footer, in Thai and English.
@@ -34,15 +38,17 @@ export default function FooterEditor({ tenantKey }: { tenantKey?: string }) {
   useEffect(() => {
     (async () => {
       try {
-        const j = await fetch("/api/strapi/api/console/context").then((r) => (r.ok ? r.json() : null));
-        const list = j?.tenants ?? j?.data?.tenants ?? [];
-        const tn = list.find((x: any) => x.key === tenantKey) ?? list[0];
+        // a Rust workspace's record is not in Strapi (lib/workspaceRecord.ts)
+        const tn: any = onRust ? (key ? await readWorkspaceRecord(key) : null) : await fetch("/api/strapi/api/console/context").then((r) => (r.ok ? r.json() : null)).then((j) => {
+          const list = j?.tenants ?? j?.data?.tenants ?? [];
+          return list.find((x: any) => x.key === tenantKey) ?? list[0];
+        });
         setCols(Array.isArray(tn?.footerColumns) ? tn.footerColumns : []);
         setOrg(tn?.brand?.orgName || {});
         setContact(tn?.contact || {});
       } catch {}
     })();
-  }, [tenantKey]);
+  }, [tenantKey, onRust, key]);
 
   function addCol() { setCols((c) => [...c, { heading: { th: "" }, links: [] }]); }
   function rmCol(i: number) { setCols((c) => c.filter((_, k) => k !== i)); }
@@ -56,12 +62,19 @@ export default function FooterEditor({ tenantKey }: { tenantKey?: string }) {
   async function save() {
     setSaving(true); setMsg(null);
     try {
+      if (onRust) {
+        if (!key) throw new Error("no workspace");
+        await saveWorkspaceRecord(key, { footerColumns: cols, brand: { orgName: org }, contact });
+        setMsg({ t: t("ft.saved"), ok: true });
+        fetch("/api/cms/public-site/rebuild", { method: "POST" }).catch(() => {});
+        return;
+      }
       const r = await fetch("/api/strapi/api/console/branding" + (tenantKey ? "?tenant=" + encodeURIComponent(tenantKey) : ""), {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ footerColumns: cols, brand: { orgName: org }, contact }),
       });
       setMsg(r.ok ? { t: t("ft.saved"), ok: true } : { t: "Save failed (HTTP " + r.status + ")", ok: false });
       if (r.ok) fetch("/api/cms/public-site/rebuild", { method: "POST" }).catch(() => {});
-    } catch { setMsg({ t: "Cannot reach the backend.", ok: false }); }
+    } catch (e) { setMsg({ t: onRust ? "Save failed: " + ((e as Error).message || "unknown") : "Cannot reach the backend.", ok: false }); }
     finally { setSaving(false); }
   }
 

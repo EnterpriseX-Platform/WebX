@@ -13,7 +13,7 @@ export default function EntryEditor(props: EntryEditorProps) {
   const { docId, locale, typeName, onClose } = props;
   const { t } = useLang();
   const {
-    fields, loading, busy, msg, media, rels, uploadingKey, pickerKey, setPickerKey, upload, pick,
+    fields, loading, busy, msg, setMsg, meta, dirty, media, rels, uploadingKey, pickerKey, setPickerKey, upload, pick,
     review, revBusy, submitReview, releases, addToRelease, trBusy, trTarget, translate,
     delBusy, confirmDel, setConfirmDel, delAck, setDelAck, unpublishEntry, deleteEntry,
     fp, isDataset, ds, setDs, aiMenu, setAiMenu, aiBusyKey, aiAction, acceptField, undoField, setVal, save, publish,
@@ -25,10 +25,19 @@ export default function EntryEditor(props: EntryEditorProps) {
       <div className="drawer">
         <div className="ovhead">
           <div style={{ flex: 1 }}>
-            <h3>{t("e.edit")} {typeName}</h3>
+            <h2>{t("e.edit")} {typeName}</h2>
             <div className="meta">{docId}{locale ? " · " + locale : ""}</div>
+            {props.localized && props.onLocale && (
+              <div className="seg" role="group" aria-label={t("e.lang")} style={{ marginTop: 6, display: "inline-flex" }}>
+                {["th", "en"].map((l) => (
+                  <button type="button" key={l} className={(locale || "th") === l ? "on" : ""} aria-pressed={(locale || "th") === l}
+                    onClick={() => { if (l === (locale || "th")) return; if (dirty) setMsg({ t: t("e.langdirty"), ok: false }); else props.onLocale?.(l); }}>{l.toUpperCase()}</button>
+                ))}
+              </div>
+            )}
+            {!loading && meta.missing && <div className="meta">{t("e.langmissing")}</div>}
           </div>
-          <button className="ic-btn" onClick={onClose}><Icon name="close" /></button>
+          <button className="ic-btn" onClick={onClose} aria-label={t("a11y.close")}><Icon name="close" /></button>
         </div>
 
         <div className="ovbody">
@@ -60,7 +69,7 @@ export default function EntryEditor(props: EntryEditorProps) {
             return (
               <div className={"fld" + (ro ? " fld--ro" : "") + (agentChanged ? " fld--live" : "")} key={f.key} data-testid={"fld-" + f.key}>
                 <div className="ai-row">
-                  <label style={{ margin: 0, flex: 1 }}>{labelize(f.key)}{lock}</label>
+                  <label htmlFor={"fld-in-" + f.key} style={{ margin: 0, flex: 1 }}>{labelize(f.key)}{f.required ? <span aria-hidden="true"> *</span> : null}{lock}</label>
                   {!ro && (
                     <div className="ai-menu-wrap">
                       <button className="ai-chip" onClick={() => setAiMenu((m) => (m === f.key ? "" : f.key))} disabled={busy}>
@@ -76,11 +85,18 @@ export default function EntryEditor(props: EntryEditorProps) {
                     </div>
                   )}
                 </div>
-                {f.kind === "input"
-                  ? <input data-testid={"field-" + f.key} value={f.value} onChange={(e) => setVal(f.key, e.target.value)} disabled={ro || busy} />
+                {f.options
+                  ? (
+                    <select id={"fld-in-" + f.key} data-testid={"field-" + f.key} value={f.value} onChange={(e) => setVal(f.key, e.target.value)} disabled={ro || busy} required={f.required} aria-label={labelize(f.key)}>
+                      <option value="">{t("e.choose")}</option>
+                      {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  )
+                  : f.kind === "input"
+                  ? <input id={"fld-in-" + f.key} data-testid={"field-" + f.key} value={f.value} onChange={(e) => setVal(f.key, e.target.value)} disabled={ro || busy} />
                   : f.kind === "rich"
                     ? <RichText value={f.value} onChange={(html) => setVal(f.key, html)} placeholder={labelize(f.key)} />
-                    : <textarea data-testid={"field-" + f.key} value={f.value} onChange={(e) => setVal(f.key, e.target.value)} disabled={ro || busy} />}
+                    : <textarea id={"fld-in-" + f.key} data-testid={"field-" + f.key} value={f.value} onChange={(e) => setVal(f.key, e.target.value)} disabled={ro || busy} />}
                 {agentChanged && (
                   <div className="fld-chg">
                     <b><Icon name="spark" />{t("ag.changedBy")}</b>
@@ -129,7 +145,7 @@ export default function EntryEditor(props: EntryEditorProps) {
 
           {rels.map((r) => (
             <div className="fld" key={r.key}>
-              <label>{labelize(r.key)} · {t("m.related")}</label>
+              <label>{labelize(r.key)}{/relat/i.test(r.key) ? "" : " · " + t("m.related")}</label>
               <div className="relchips">{r.items.map((it, i) => <span key={i} className="relchip">{it}</span>)}</div>
             </div>
           ))}

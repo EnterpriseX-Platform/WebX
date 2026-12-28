@@ -20,8 +20,10 @@
 // for an open-ended path, this allowlists the exact handful of Strapi
 // routes the UI actually calls through this proxy (verified against every
 // fetch("/api/strapi/...") call site) and 403s everything else — including
-// admin/* and content-manager/* for any uid other than the one read-only
-// exception below.
+// admin/* and all of content-manager/*. The block type editor, the page
+// builder and the icon manager read their lists through the governed route
+// (BlockTypeEditor.tsx's listTypes says why), so no content-manager path is
+// passed on.
 import { NextRequest, NextResponse } from "next/server";
 import { controlEngineAuth, engineAuth, engineAuthHeaders } from "@/lib/engineAuth";
 import { STRAPI_URL, STRAPI_INTERNAL_SECRET } from "@/lib/config";
@@ -97,8 +99,6 @@ function narrowSummary(body: ArrayBuffer, cs: ControlSession): ArrayBuffer | nul
 const ALLOWED_EXACT: Record<string, Set<string>> = {
   "api/analytics/summary": new Set(["GET"]),
   "api/analytics/report": new Set(["GET"]),
-  "content-manager/collection-types/api::block-type.block-type": new Set(["GET"]),
-  "content-manager/collection-types/api::icon.icon": new Set(["GET"]),
   "api/ai/answer": new Set(["GET"]),
   "api/search": new Set(["GET"]),
   "api/console/context": new Set(["GET"]),

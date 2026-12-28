@@ -36,5 +36,8 @@ export const NAV: NavItem[] = [
  * to be limited by, so no menu, rail or command offers them. */
 const PLAN_SCREENS = new Set(["billing"]);
 
+/** A section is the open one when the address is it or below it: Content is not open on /content-audit. */
+export const isOpenSection = (pathname: string, id: string): boolean => pathname === "/" + id || pathname.startsWith("/" + id + "/");
+
 /** The screens to offer: all of NAV, or all but the plan screens. `planLimits` is useTenant().planLimits. */
 export const navFor = (planLimits: boolean): NavItem[] => (planLimits ? NAV : NAV.filter((n) => !PLAN_SCREENS.has(n.id)));

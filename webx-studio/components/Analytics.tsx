@@ -35,7 +35,7 @@ function currentMonthValue(): string {
 
 export default function Analytics() {
   const { t } = useLang();
-  const { currentKey } = useTenant();
+  const { currentKey, onRust } = useTenant();
   const [data, setData] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -47,6 +47,8 @@ export default function Analytics() {
   const tenant = currentKey && currentKey !== "workspace" ? currentKey : "";
 
   const load = useCallback(async () => {
+    // the summary and the report are Strapi routes: the Rust engine has neither, so asking would only show an error (HTTP 401)
+    if (onRust) { setLoading(false); return; }
     setLoading(true); setErr("");
     try {
       const r = await fetch("/api/strapi/api/analytics/summary" + (tenant ? "?tenant=" + encodeURIComponent(tenant) : ""));
@@ -55,7 +57,7 @@ export default function Analytics() {
       setData(await r.json());
     } catch { setErr("Cannot reach the backend."); }
     finally { setLoading(false); }
-  }, [tenant, t]);
+  }, [tenant, t, onRust]);
   useEffect(() => { load(); }, [load]);
 
   const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
@@ -73,15 +75,16 @@ export default function Analytics() {
       <div className="vh">
         <div><h1>{t("nav.analytics")}</h1><p>{t("an.sub")}</p></div>
         <div className="vh-act" style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <input type="month" value={reportMonth} onChange={(e) => setReportMonth(e.target.value)}
-            style={{ background: "var(--panel)", border: "1px solid var(--line2)", borderRadius: 9, padding: "8px 10px", fontSize: 13, color: "var(--ink)" }} />
-          <a className="btn btn--p" href={"/api/strapi/api/analytics/report?month=" + encodeURIComponent(reportMonth) + (tenant ? "&tenant=" + encodeURIComponent(tenant) : "")}>
+          {!onRust && <input type="month" aria-label={t("an.month")} value={reportMonth} onChange={(e) => setReportMonth(e.target.value)}
+            style={{ background: "var(--panel)", border: "1px solid var(--line2)", borderRadius: 9, padding: "8px 10px", fontSize: 13, color: "var(--ink)" }} />}
+          {!onRust && <a className="btn btn--p" href={"/api/strapi/api/analytics/report?month=" + encodeURIComponent(reportMonth) + (tenant ? "&tenant=" + encodeURIComponent(tenant) : "")}>
             <Icon name="doc" />{t("an.report")}
-          </a>
+          </a>}
           <button className="btn btn--g" onClick={load}><Icon name="undo" />{t("al.refresh")}</button>
         </div>
       </div>
 
+      {onRust && <div className="panel"><span className="muted">{t("an.rust")}</span></div>}
       {err && <div className="panel"><span className="badge b-warn"><span className="dot" />!</span><span className="muted" style={{ marginLeft: 10 }}>{err}</span></div>}
       {loading && !data && <div className="panel"><span className="muted">{t("an.loading")}</span></div>}
 
@@ -95,7 +98,7 @@ export default function Analytics() {
           </div>
 
           <div className="panel" style={{ marginTop: 16 }}>
-            <h3 style={{ margin: "0 0 10px" }}>{t("an.breakdown")}</h3>
+            <h2 className="panel-title">{t("an.breakdown")}</h2>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               {Object.entries(data.content).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([k, n]) => (
                 <span key={k} className="badge b-mut" style={{ gap: 6 }}><b>{fmt(n)}</b> {k}</span>
@@ -105,7 +108,7 @@ export default function Analytics() {
 
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 16 }}>
             <div className="panel" style={{ flex: "1 1 320px" }}>
-              <h3 style={{ margin: "0 0 10px" }}>{t("an.top")}</h3>
+              <h2 className="panel-title">{t("an.top")}</h2>
               {(data.engagement.topArticles || []).length === 0 && <span className="muted">{t("an.none")}</span>}
               {(data.engagement.topArticles || []).map((a, i) => (
                 <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", borderBottom: "1px solid var(--line)" }}>
@@ -116,7 +119,7 @@ export default function Analytics() {
             </div>
 
             <div className="panel" style={{ flex: "1 1 320px" }}>
-              <h3 style={{ margin: "0 0 10px" }}>{t("an.consentTitle")} <span className="badge b-acc" style={{ fontSize: 11 }}>PDPA</span></h3>
+              <h2 className="panel-title">{t("an.consentTitle")} <span className="badge b-acc" style={{ fontSize: 11 }}>PDPA</span></h2>
               {c && c.total > 0 ? (
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <span className="badge b-ok"><b>{fmt(c.accept)}</b> {t("an.accept")}</span>
@@ -128,7 +131,7 @@ export default function Analytics() {
           </div>
 
           <div className="panel" style={{ marginTop: 16 }}>
-            <h3 style={{ margin: "0 0 10px" }}>{t("an.recent")}</h3>
+            <h2 className="panel-title">{t("an.recent")}</h2>
             {(data.recentAudit || []).length === 0 && <span className="muted">{t("an.none")}</span>}
             {(data.recentAudit || []).map((a, i) => (
               <div key={i} style={{ display: "flex", gap: 10, padding: "5px 0", borderBottom: "1px solid var(--line)", fontSize: 13 }}>
@@ -140,7 +143,7 @@ export default function Analytics() {
           </div>
 
           <div className="panel" style={{ marginTop: 16 }}>
-            <h3 style={{ margin: "0 0 6px" }}>{t("an.external")}</h3>
+            <h2 className="panel-title" style={{ marginBottom: 6 }}>{t("an.external")}</h2>
             {ga4Metrics && (
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: extKeys.length ? 10 : 0 }}>
                 <span className="badge b-ok"><b>{fmt(ga4Metrics.activeUsers)}</b>&nbsp;active users</span>

@@ -13,7 +13,7 @@ type PubStatus = { building: boolean; lastBuiltAt: string | null; lastError: str
 
 export default function Status() {
   const { t } = useLang();
-  const { currentKey } = useTenant();
+  const { currentKey, onRust } = useTenant();
   // no fixed-workspace fallback — a session whose own tenant hasn't resolved
   // yet gets an empty key, never a DIFFERENT real tenant's audit feed.
   const tenant = currentKey && currentKey !== "workspace" ? currentKey : "";
@@ -32,14 +32,14 @@ export default function Status() {
     setLoading(true);
     const checks = await Promise.all([
       cms.schema.listContentTypes().then(() => true).catch(() => false),
-      fetch("/api/strapi/sitemap.xml").then((r) => r.ok).catch(() => false),
+      onRust ? Promise.resolve(null) : fetch("/api/strapi/sitemap.xml").then((r) => r.ok).catch(() => false), // the Rust engine serves no sitemap
     ]);
-    setSvc([{ k: "bff", up: true }, { k: "strapi", up: checks[0] }, { k: "delivery", up: checks[1] }]);
+    setSvc([{ k: "bff", up: true }, { k: onRust ? "engineRust" : "strapi", up: checks[0] }, ...(checks[1] === null ? [] : [{ k: "delivery", up: checks[1] }])]);
     const { data } = await cms.entries.list<any>("api::audit-log.audit-log", { sort: "at:DESC", pageSize: 8 }).catch(() => ({ data: [] as any[] }));
     setActivity(data);
     await loadPub();
     setLoading(false);
-  }, [tenant, loadPub]);
+  }, [tenant, loadPub, onRust]);
   useEffect(() => { load(); }, [load]);
 
   async function rebuildNow() {
@@ -78,7 +78,7 @@ export default function Status() {
 
       <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
         <div className="panel" style={{ flex: "1 1 280px" }}>
-          <h3 style={{ margin: "0 0 10px" }}>{t("st.services")}</h3>
+          <h2 className="panel-title">{t("st.services")}</h2>
           {svc.map((s) => (
             <div key={s.k} style={{ display: "flex", alignItems: "center", padding: "6px 0", borderBottom: "1px solid var(--line)" }}>
               <span>{t("st." + s.k)}</span>
@@ -90,7 +90,7 @@ export default function Status() {
 
       <div className="panel" style={{ marginTop: 16, display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
         <div style={{ flex: "1 1 260px" }}>
-          <h3 style={{ margin: "0 0 6px" }}>{t("st.publicSite")}</h3>
+          <h2 className="panel-title" style={{ marginBottom: 6 }}>{t("st.publicSite")}</h2>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span data-testid="public-site-status" data-building={String(Boolean(pub?.building))} className={"badge " + (pub?.building ? "b-acc" : pub?.lastError ? "b-warn" : "b-ok")}>
               <span className="dot" />{pub?.building ? t("st.building") : pub?.lastError ? t("st.buildFailed") : t("st.upToDate")}
@@ -108,12 +108,12 @@ export default function Status() {
       </div>
 
       <div className="panel" style={{ marginTop: 16 }}>
-        <h3 style={{ margin: "0 0 6px" }}>{t("st.isolation")} <span className="badge b-acc" style={{ fontSize: 11 }}>{tenant}</span></h3>
+        <h2 className="panel-title" style={{ marginBottom: 6 }}>{t("st.isolation")} <span className="badge b-acc" style={{ fontSize: 11 }}>{tenant}</span></h2>
         <div className="muted" style={{ fontSize: 13 }}>{t("st.isolationE")}</div>
       </div>
 
       <div className="panel" style={{ marginTop: 16 }}>
-        <h3 style={{ margin: "0 0 10px" }}>{t("st.activity")}</h3>
+        <h2 className="panel-title">{t("st.activity")}</h2>
         {!loading && activity.length === 0 && <span className="muted">{t("st.none")}</span>}
         {activity.map((a, i) => (
           <div key={i} style={{ display: "flex", gap: 10, padding: "5px 0", borderBottom: "1px solid var(--line)", fontSize: 13 }}>

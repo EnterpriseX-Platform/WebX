@@ -72,7 +72,7 @@ export default function AuditLog() {
       {err && <div className="panel"><span className="badge b-warn"><span className="dot" />!</span><span className="muted" style={{ marginLeft: 10 }}>{err}</span></div>}
 
       {!err && (
-        <div className="panel" style={{ padding: "8px 0", minHeight: 200 }}>
+        <div className="panel" style={{ padding: "8px 0", minHeight: 200 }} tabIndex={0} role="region" aria-label={t("nav.audit")}>
           {loading && <div className="muted" style={{ padding: 20 }}>{t("al.loading")}</div>}
           {!loading && shown.length === 0 && <div className="muted" style={{ padding: 20 }}>{t("al.empty")}</div>}
           {!loading && shown.length > 0 && (
@@ -86,7 +86,7 @@ export default function AuditLog() {
                       <td className="muted mono" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{fmt(l.at || l.createdAt)}</td>
                       <td><b>{l.adminEmail || l.actor || "—"}</b></td>
                       <td><span className={"badge " + badgeOf(l.action)}><span className="dot" />{t("al.a_" + l.action)}</span></td>
-                      <td><span className="mono" style={{ fontSize: 12 }}>{shortType(l.contentType)}{tgt ? <span className="muted"> {"·"} {String(tgt).slice(0, 10)}</span> : null}</span></td>
+                      <td className="nowrap"><span className="mono" style={{ fontSize: 12 }} title={tgt ? String(tgt) : undefined}>{shortType(l.contentType)}{tgt ? <span className="muted"> {"·"} {String(tgt).length > 16 ? String(tgt).slice(0, 14) + "…" : String(tgt)}</span> : null}</span></td>
                     </tr>
                   );
                 })}

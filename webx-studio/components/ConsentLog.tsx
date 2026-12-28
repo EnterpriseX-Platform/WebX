@@ -18,8 +18,12 @@ const CATS = [
   { key: "marketing", en: "Marketing", th: "การตลาด", note_en: "Off by default — opt-in only.", note_th: "ปิดเป็นค่าเริ่มต้น — ต้องยินยอมก่อน" },
 ];
 
+const catName = (key: string, lang: string) => { const c = CATS.find((x) => x.key === key); return c ? (lang === "th" ? c.th : c.en) : key; };
+
 export default function ConsentLog() {
   const { t, lang } = useLang();
+  // a choice the site wrote as a code (accept_all, reject_all, custom…) reads as words; a code with no words is shown as it is
+  const actionLabel = (a?: string) => { if (!a) return "—"; const k = "cl.a_" + a.toLowerCase(); const w = t(k); return w === k ? a : w; };
   const [logs, setLogs] = useState<Log[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -64,39 +68,39 @@ export default function ConsentLog() {
           </div>
 
           <div className="panel" style={{ marginBottom: 14 }}>
-            <h3 style={{ margin: "0 0 8px" }}>{t("cl.cats")} <span className="badge b-acc" style={{ fontSize: 11 }}>PDPA</span></h3>
+            <h2 className="panel-title" style={{ marginBottom: 8 }}>{t("cl.cats")} <span className="badge b-acc" style={{ fontSize: 11 }}>PDPA</span></h2>
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
               {CATS.map((c) => (
                 <div key={c.key} style={{ flex: "1 1 200px", minWidth: 200, borderLeft: "3px solid var(--line)", paddingLeft: 10 }}>
-                  <b>{lang === "th" ? c.th : c.en}</b> <span className="mono muted" style={{ fontSize: 12 }}>{c.key}</span>
+                  <b>{lang === "th" ? c.th : c.en}</b>
                   <div className="muted" style={{ fontSize: 12 }}>{lang === "th" ? c.note_th : c.note_en}</div>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="panel">
+          <div className="panel" tabIndex={0} role="region" aria-label={t("nav.consent")}>
             {loading && logs.length === 0 && <span className="muted">{t("cl.loading")}</span>}
             {!loading && shown.length === 0 && <span className="muted">{t("an.none")}</span>}
             {shown.length > 0 && (
-              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+              <table className="tbl">
                 <thead>
-                  <tr style={{ textAlign: "left", color: "var(--muted)" }}>
-                    <th style={{ padding: "6px 8px" }}>{t("cl.time")}</th>
-                    <th style={{ padding: "6px 8px" }}>{t("cl.action")}</th>
-                    <th style={{ padding: "6px 8px" }}>{t("cl.categories")}</th>
-                    <th style={{ padding: "6px 8px" }}>{t("cl.lang")}</th>
-                    <th style={{ padding: "6px 8px" }}>{t("cl.path")}</th>
+                  <tr>
+                    <th>{t("cl.time")}</th>
+                    <th>{t("cl.action")}</th>
+                    <th>{t("cl.categories")}</th>
+                    <th>{t("cl.lang")}</th>
+                    <th>{t("cl.path")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {shown.slice(0, 200).map((l) => (
-                    <tr key={l.documentId || l.id} style={{ borderTop: "1px solid var(--line)" }}>
-                      <td style={{ padding: "6px 8px", whiteSpace: "nowrap" }}>{l.createdAt ? new Date(l.createdAt).toLocaleString() : "—"}</td>
-                      <td style={{ padding: "6px 8px" }}><span className={"badge " + actBadge(l.action)}>{l.action || "—"}</span></td>
-                      <td style={{ padding: "6px 8px" }}>{catList(l.categories).map((c) => <span key={c} className="badge b-mut" style={{ marginRight: 4 }}>{c}</span>)}{catList(l.categories).length === 0 ? <span className="muted">—</span> : null}</td>
-                      <td style={{ padding: "6px 8px" }} className="mono">{l.language || "—"}</td>
-                      <td style={{ padding: "6px 8px", maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} className="muted">{l.path || "—"}</td>
+                    <tr key={l.documentId || l.id}>
+                      <td className="nowrap">{l.createdAt ? new Date(l.createdAt).toLocaleString() : "—"}</td>
+                      <td><span className={"badge " + actBadge(l.action)}>{actionLabel(l.action)}</span></td>
+                      <td><span className="cl-cats">{catList(l.categories).map((c) => <span key={c} className="badge b-mut">{catName(c, lang)}</span>)}{catList(l.categories).length === 0 ? <span className="muted">—</span> : null}</span></td>
+                      <td className="mono">{l.language || "—"}</td>
+                      <td style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} className="muted">{l.path || "—"}</td>
                     </tr>
                   ))}
                 </tbody>

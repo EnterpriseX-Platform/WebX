@@ -113,18 +113,18 @@ export default function Releases() {
                   <div className="rl-item" key={i}>
                     <span className="rl-itype mono">{shortType(it.contentType)}</span>
                     <span className="rl-ititle">{it.title || it.documentRef}</span>
-                    {r.state !== "done" && <button className="rl-x" onClick={() => removeItem(r, i)} aria-label="remove">×</button>}
+                    {r.state !== "done" && <button className="rl-x" onClick={() => removeItem(r, i)} aria-label={t("rl.removeItem")}>×</button>}
                   </div>
                 ))}
               </div>
               {r.state !== "done" && (
                 <div className="rl-actions">
                   <button className="btn btn--p" disabled={busy === r.id || (r.items || []).length === 0} onClick={() => publishNow(r)}><Icon name="spark" />{t("rl.publishnow")}</button>
-                  <input type="datetime-local" className="rl-dt" value={sched[r.id] ?? ""} onChange={(e) => setSched((s) => ({ ...s, [r.id]: e.target.value }))} />
+                  <label className="rl-when"><span>{t("rl.when")}</span><input type="datetime-local" className="rl-dt" value={sched[r.id] ?? ""} onChange={(e) => setSched((s) => ({ ...s, [r.id]: e.target.value }))} /></label>
                   {r.state === "scheduled"
                     ? <button className="btn btn--g" disabled={busy === r.id} onClick={() => unschedule(r)}>{t("rl.cancelsched")}</button>
                     : <button className="btn btn--g" disabled={busy === r.id || !sched[r.id]} onClick={() => schedule(r)}><Icon name="calendar" />{t("rl.schedule")}</button>}
-                  <button className="btn btn--g" style={{ marginLeft: "auto" }} disabled={busy === r.id} onClick={() => del(r)} aria-label="delete"><Icon name="trash" /></button>
+                  <button className="btn btn--g" style={{ marginLeft: "auto" }} disabled={busy === r.id} onClick={() => del(r)} aria-label={t("rl.delete")}><Icon name="trash" /></button>
                 </div>
               )}
             </div>

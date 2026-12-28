@@ -71,14 +71,14 @@ export default function Onboarding() {
   function dismiss() { try { localStorage.setItem("webx_onboard_" + (key || "default"), "1"); } catch {} setDismissed(true); }
 
   return (
-    <div className="panel" style={{ marginBottom: 16, border: "1px solid var(--acc, #EE5020)" }}>
+    <div className="panel" style={{ marginBottom: 16, border: "1px solid color-mix(in srgb, var(--accent) 45%, var(--line))" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
         <Icon name="spark" /><h3 style={{ margin: 0 }}>{t("ob.title")}</h3>
         <span className="badge b-acc">{done}/{all}</span>
         <button className="btn btn--g" style={{ marginLeft: "auto", padding: "2px 10px" }} onClick={dismiss}>{t("ob.dismiss")}</button>
       </div>
       <div style={{ height: 8, background: "var(--line)", borderRadius: 6, overflow: "hidden", margin: "10px 0 14px" }}>
-        <div style={{ height: "100%", width: (done / all) * 100 + "%", background: "var(--acc, #EE5020)" }} />
+        <div style={{ height: "100%", width: (done / all) * 100 + "%", background: "var(--accent)" }} />
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {steps.map((s) => (

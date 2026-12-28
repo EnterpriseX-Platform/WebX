@@ -7,6 +7,8 @@
 //   - internal links on pages of the tenants in CHECK_LINKS ("*" for all; by
 //     default the tenants that publish a search-index.json, whose pages are
 //     all static) point at a file that exists in the export
+//     (CHECK_LINKS_WARN=on: such a link is printed and the build passes, for a site that is built each time an editor publishes,
+//     where one mistyped link must not keep everybody else's work from the public)
 //   - when the site is published somewhere public (PUBLIC_SITE_URL not
 //     localhost), no JS chunk contains the build machine's CMS addresses
 //     (STRAPI_URL, default http://localhost:1337; WORDPRESS_URL, default
@@ -91,7 +93,9 @@ export function checkExport(dir, env = process.env) {
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].split(sep).join("/").replace(/^.*\/scripts\//, "/scripts/"));
 if (isMain) {
   const dir = process.argv[2] || join(process.cwd(), process.env.NEXT_DIST_DIR || "out");
-  const problems = checkExport(dir);
+  const found = checkExport(dir), soft = (p) => process.env.CHECK_LINKS_WARN === "on" && p.includes(": broken link ");
+  const problems = found.filter((p) => !soft(p));
+  for (const p of found.filter(soft)) console.warn("[check-export] warning: " + p);
   if (problems.length) {
     console.error(`[check-export] ${problems.length} problem(s) in ${dir}:`);
     for (const p of problems.slice(0, 50)) console.error("  - " + p);

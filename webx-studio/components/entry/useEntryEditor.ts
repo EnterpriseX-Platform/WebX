@@ -10,7 +10,7 @@ import type { MediaAsset } from "@/lib/cms";
 import type { DsField, DsRow } from "../DatasetTable";
 import { useAgentContext } from "../agent/useAgentContext";
 import type { AgentProposal } from "@/lib/agent/types";
-import { editorFields, SYS, type EditorField } from "@/lib/editorFields";
+import { editorFields, SYS, type EditorField, type FieldAttribute } from "@/lib/editorFields";
 
 // `agentPrev` is set the moment the WebX Agent patches this field (either
 // directly via write_draft_fields at "draft"+ level, or by the user hitting
@@ -42,18 +42,23 @@ export type EntryEditorProps = {
   uid: string; docId: string; locale?: string; typeName: string; mediaKeys?: string[];
   /** Whether the content type has a `tenantKey` attribute of its own (see lib/editorFields.ts); it is not offered otherwise. */
   declaresTenantKey?: boolean;
+  /** The content type's attributes as the engine lists them: the form offers every field they declare, empty ones too. */
+  attributes?: Record<string, FieldAttribute>;
+  /** The content type is translated (ContentTypeInfo.localized): the editor offers its languages, and onLocale opens the same
+   *  entry in another one (a language it does not have yet opens empty, and saving creates it). */
+  localized?: boolean; onLocale?: (locale: string) => void;
   onClose: () => void; onSaved: () => void;
 };
 
 /** What the engine says about the entry itself, for a screen that shows it. */
-export type EntryMeta = { updatedAt?: string; locales: string[] };
+export type EntryMeta = { updatedAt?: string; locales: string[]; missing?: boolean };
 
 /**
  * `closeAfterSave`: the drawer closes itself a moment after a save or a publish (the default); a page stays where it is and the
  * person goes back when they choose.
  */
 export function useEntryEditor(
-  { uid, docId, locale, typeName, mediaKeys, declaresTenantKey, onClose, onSaved }: EntryEditorProps,
+  { uid, docId, locale, typeName, mediaKeys, declaresTenantKey, attributes, onClose, onSaved }: EntryEditorProps,
   opts: { closeAfterSave?: boolean } = {},
 ) {
   const closeAfterSave = opts.closeAfterSave !== false;
@@ -101,12 +106,15 @@ export function useEntryEditor(
       const stale = () => seq !== loadSeq.current;
       setLoading(true);
       try {
-        const e: any = await cms.entries.get(uid, docId, locOpt);
+        // a language the entry is not in yet comes back as null: an empty form, which saving creates in that language
+        const e: any = (await cms.entries.get(uid, docId, locOpt)) ?? (locale ? {} : null);
         if (stale()) return;
-        const fs: Field[] = editorFields(e, { declaresTenantKey });
+        const fs: Field[] = editorFields(e, { declaresTenantKey, attributes });
         setFields(fs);
         setMeta({
           updatedAt: typeof e.updatedAt === "string" ? e.updatedAt : undefined,
+          // asked for a language the entry is not in yet: the engine answers with no record
+          missing: !!locale && !e?.documentId && !e?.id,
           locales: [e.locale, ...(Array.isArray(e.localizations) ? e.localizations.map((l: any) => l?.locale) : [])].filter((l): l is string => typeof l === "string" && l !== ""),
         });
         // media + relations (arrays of records). Every schema-declared media
@@ -163,7 +171,7 @@ export function useEntryEditor(
       }
       finally { if (!stale()) setLoading(false); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uid, docId, locale, declaresTenantKey]);
+  }, [uid, docId, locale, declaresTenantKey, attributes]);
 
   useEffect(() => {
     load();
@@ -297,6 +305,7 @@ export function useEntryEditor(
       setMedia((arr) => arr.map((m) => ({ ...m, newId: undefined })));
       if (ds) setDsInitial(JSON.stringify(ds));
       setMeta((m) => ({ ...m, updatedAt: new Date().toISOString() }));
+      setMeta((m) => (m.missing ? { ...m, missing: false } : m)); // the language exists now
       setMsg({ t: t("e.savedDraft"), ok: true }); onSaved(); if (closeAfterSave) setTimeout(onClose, 700);
     } catch (err) {
       if (err instanceof CmsError) setMsg({ t: "Save failed (HTTP " + err.status + ")", ok: false });

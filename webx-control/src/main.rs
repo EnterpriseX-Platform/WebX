@@ -266,7 +266,14 @@ async fn public(State(app): State<Shared>, Path(what): Path<String>, RawQuery(ra
                 None => match registry::default_key(&conn) { Some(k) => k, None => return not_found() },
             };
             match registry::resolve(&conn, &key) {
-                Ok(Some(v)) => Json(json!({"data": v})).into_response(),
+                Ok(Some(v)) => {
+                    // the workspace's own record, where Studio's Brand and Footer screens save (registry::with_held)
+                    let held = records::list(&conn, "tenant", &records::Query { filters: vec![records::Filter { field: "key".into(), op: "eq".into(), value: key.clone() }], sort: Some(("id".into(), false)), page: 1, page_size: 1 });
+                    match held {
+                        Ok((rows, _)) => Json(json!({"data": registry::with_held(v, rows.first())})).into_response(),
+                        Err(m) => fail(m),
+                    }
+                }
                 Ok(None) => not_found(),
                 Err(m) => fail(m),
             }

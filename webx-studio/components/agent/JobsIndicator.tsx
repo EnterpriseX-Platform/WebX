@@ -52,10 +52,11 @@ export default function JobsIndicator() {
   const label = s.waiting ? t("aj.indicatorWaiting") : s.failed ? t("aj.indicatorFailed") : fill(t("aj.indicator"), { n: s.active });
   const count = s.active + s.waiting || s.failed;
   return (
-    <Link href="/agent/jobs" className={"agj-ind" + tone} title={label} aria-label={label} data-testid="agent-jobs-indicator">
+    <Link href="/agent/jobs" className={"agj-ind" + tone} title={label} data-testid="agent-jobs-indicator">
       <i aria-hidden="true" />
       <b>{count}</b>
       <span>{t("aw.tabJobs")}</span>
+      <em className="sr-only">{": " + label}</em>
     </Link>
   );
 }

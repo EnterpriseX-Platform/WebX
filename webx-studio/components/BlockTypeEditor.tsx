@@ -3,8 +3,9 @@ import { useEffect, useState } from "react";
 import Icon from "./Icon";
 import { useLang } from "./LangProvider";
 import { cms, CmsError } from "@/lib/cms";
+import { publishIfKeptAsDraft } from "@/lib/cms/live-on-save";
 
-export type BlockType = { docId?: string; key: string; name: string; icon?: string; fieldsSchema?: Field[]; template?: string; tenantKey?: string; visualElements?: Elem[] | null };
+export type BlockType = { docId?: string; key: string; name: string; icon?: string; fieldsSchema?: Field[]; template?: string; tenantKey?: string; shared?: boolean; visualElements?: Elem[] | null };
 type Field = { key: string; label?: string; type: "text" | "textarea" | "richtext" | "image" };
 // Visual-mode composer's own data — a flat, ordered, non-nested list (see
 // the plan's Design section for why: interpolate() has no layout model, so
@@ -149,23 +150,30 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
   const [dragElemI, setDragElemI] = useState<number>(-1);
   const [dropElemAt, setDropElemAt] = useState<number>(-1);
 
-  const mapBt = (e: any): BlockType => ({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, icon: e.icon, fieldsSchema: e.fieldsSchema || [], template: e.template || "", tenantKey: e.tenant?.key, visualElements: e.visualElements || null });
-  // marketplace: every block type across tenants (+ global), to install into this workspace
-  // NOTE: needs populate=tenant to show provenance; CmsAdapter's EntryQuery has no populate
-  // support, so this stays a raw fetch.
+  // `tenant` is the row's workspace as the engine shows it to this person. Strapi's list fills the relation in at one level: with the
+  // workspace's key for someone who may read the workspaces (an operator), without it for a workspace's own people, and null for a row
+  // that belongs to no workspace. The Rust engine keeps every row to its token's workspace and sends no tenant at all.
+  const mapBt = (e: any): BlockType => ({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, icon: e.icon, fieldsSchema: e.fieldsSchema || [], template: e.template || "", tenantKey: e.tenant?.key, shared: e.tenant === null, visualElements: e.visualElements || null });
+  // The block types this person may read, through Studio's governed route (governed.list), which keeps them to the session's workspace
+  // on either engine: Strapi's tenant hook (strapi-cms/src/index.ts) adds the workspace to every read of a workspace's people, and the
+  // Rust engine keeps every row to its token's workspace. Not through Strapi's admin API (/api/strapi) with a filter of the screen's
+  // own: Strapi 5.68 narrows such a filter for a workspace member until it matches nothing, Strapi's admin second-factor gate (on by
+  // default) refuses the request, and a Rust workspace has no Strapi to ask. A block type that belongs to no workspace is not listed
+  // for a workspace's people: the tenant hook's own filter never lets one through to them.
+  const listTypes = async (): Promise<BlockType[]> => (await cms.entries.list<any>(BT_UID, { pageSize: 100, sort: "updatedAt:DESC" })).data.map(mapBt);
+  // marketplace: the block types this person may read, to install into this workspace. For a workspace's own people those are their
+  // workspace's (listTypes above); an operator, who is in no workspace, reads every workspace's.
   const loadMarket = async () => {
-    try {
-      const r = await fetch("/api/strapi/content-manager/collection-types/" + BT_UID + "?pageSize=100&sort=updatedAt:DESC&populate=tenant");
-      if (!r.ok) return;
-      const j = await r.json();
-      setMarket((j.results ?? j.data ?? []).map(mapBt));
-    } catch {}
+    try { setMarket(await listTypes()); } catch {}
   };
   async function install(bt: BlockType) {
     const key = (bt.key || "block").replace(/-[a-z0-9]{3,6}$/, "") + "-" + Math.random().toString(36).slice(2, 5);
     const body: any = { name: bt.name, key, icon: bt.icon || "grid", fieldsSchema: bt.fieldsSchema || [], template: bt.template || "", visualElements: bt.visualElements || null };
     if (tenantDoc) body.tenant = tenantDoc;
-    try { await cms.entries.create(BT_UID, body); setMsg({ t: t("bt.saved"), ok: true }); await load(); onSaved(); } catch {}
+    try {
+      const live = await publishIfKeptAsDraft(BT_UID, await cms.entries.create(BT_UID, body));
+      setMsg({ t: live ? t("bt.saved") : t("bt.saveddraft"), ok: true }); await load(); onSaved();
+    } catch {}
   }
   /** Removing a type does NOT touch pages that already placed it — those
    * blocks keep their stored props and simply render as "Unknown block"
@@ -181,18 +189,9 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
     try { await cms.entries.update(BT_UID, cur.docId, { tenant: null }); setMsg({ t: t("bt.shared"), ok: true }); await load(); onSaved(); } catch {}
   }
 
-  // NOTE: needs an OR filter (tenant.key = X OR tenant.id is null) which
-  // CmsAdapter's EntryQuery can't express (flat AND-only filters, no $null op),
-  // so this stays a raw fetch.
+  // read again when the workspace changes: the governed route reads the session's
   const load = async () => {
-    try {
-      let qs = "?pageSize=100&sort=updatedAt:DESC";
-      if (tenantKey) qs += "&filters[$or][0][tenant][key][$eq]=" + encodeURIComponent(tenantKey) + "&filters[$or][1][tenant][id][$null]=true";
-      const r = await fetch("/api/strapi/content-manager/collection-types/" + BT_UID + qs);
-      if (!r.ok) return;
-      const j = await r.json();
-      setList((j.results ?? j.data ?? []).map(mapBt));
-    } catch {}
+    try { setList(await listTypes()); } catch {}
   };
   useEffect(() => { load(); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantKey]);
@@ -252,7 +251,8 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
     if (tenantDoc && !cur.docId) body.tenant = tenantDoc;
     try {
       const e: any = cur.docId ? await cms.entries.update(BT_UID, cur.docId, body) : await cms.entries.create(BT_UID, body);
-      setMsg({ t: t("bt.saved"), ok: true }); await load(); onSaved();
+      const live = await publishIfKeptAsDraft(BT_UID, e);
+      setMsg({ t: live ? t("bt.saved") : t("bt.saveddraft"), ok: true }); await load(); onSaved();
       if (e) setCur({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, icon: e.icon, fieldsSchema: e.fieldsSchema || [], template: e.template || "", visualElements: e.visualElements || null });
     } catch (e) {
       if (e instanceof CmsError) setMsg({ t: "Save failed (HTTP " + e.status + ")", ok: false });
@@ -266,8 +266,8 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <div className="bt-modal">
-        <div className="ovhead"><h3 style={{ flex: 1 }}>{t("vb.manage")}</h3><button className="ic-btn" onClick={onClose}><Icon name="close" /></button></div>
+      <div className="bt-modal" role="dialog" aria-modal="true" aria-label={t("vb.manage")}>
+        <div className="ovhead"><h3 style={{ flex: 1 }}>{t("vb.manage")}</h3><button className="ic-btn" onClick={onClose} aria-label={t("a11y.close")}><Icon name="close" /></button></div>
         <div className={"bt-body" + (cur && mode === "visual" ? " with-pv" : "")}>
           <aside className="bt-list">
             <div className="seg" style={{ marginBottom: 10 }}>
@@ -294,7 +294,7 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
                       <Icon name={b.icon || "grid"} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <b>{b.name}</b>
-                        <div className="muted" style={{ fontSize: 10 }}>{b.tenantKey ? t("bt.from") + " " + b.tenantKey : t("bt.global")}</div>
+                        <div className="muted" style={{ fontSize: 10 }}>{b.tenantKey ? t("bt.from") + " " + b.tenantKey : b.shared ? t("bt.global") : ""}</div>
                       </div>
                       <button className="bt-install" disabled={have} onClick={() => install(b)}>{have ? t("bt.installed") : t("bt.install")}</button>
                     </div>

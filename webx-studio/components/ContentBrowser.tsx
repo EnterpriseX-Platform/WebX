@@ -10,7 +10,7 @@ import { useTenant } from "./TenantProvider";
 import { limitsFor } from "@/lib/plans";
 import { cms, CmsError } from "@/lib/cms";
 
-type CType = { uid: string; name: string; api: string };
+type CType = { uid: string; name: string; api: string; localized?: boolean };
 type Entry = Record<string, any>;
 type Status = "" | "draft" | "published";
 
@@ -54,7 +54,7 @@ export default function ContentBrowser() {
     (async () => {
       try {
         const raw = await cms.schema.listContentTypes();
-        const list: CType[] = raw.map((x) => ({ uid: x.uid, name: x.name, api: x.api }));
+        const list: CType[] = raw.map((x) => ({ uid: x.uid, name: x.name, api: x.api, localized: x.localized }));
         setTypes(list);
         const sch: Record<string, any> = {};
         raw.forEach((x) => { sch[x.uid] = x.attributes || {}; });
@@ -252,7 +252,7 @@ export default function ContentBrowser() {
                                 ? <span className="badge b-ok"><span className="dot" />{t("c.published")}</span>
                                 : <span className="badge b-mut"><span className="dot" />{t("c.draft")}</span>}</td>
                               <td className="mono" style={{ fontSize: 12 }}>{e.locale ?? "—"}</td>
-                              <td>{fmtDate(e.updatedAt)}</td>
+                              <td className="nowrap">{fmtDate(e.updatedAt)}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -280,6 +280,8 @@ export default function ContentBrowser() {
           uid={current.uid} docId={editing.docId} locale={editing.locale} typeName={current.name}
           mediaKeys={Object.entries(schemas[current.uid] || {}).filter(([, a]: any) => a?.type === "media" && a?.multiple !== true).map(([k]) => k)}
           declaresTenantKey={Boolean(schemas[current.uid]?.tenantKey)}
+          attributes={schemas[current.uid]}
+          localized={current.localized} onLocale={(l) => setEditing({ docId: editing.docId, locale: l })}
           onClose={() => setEditing(null)} onSaved={() => loadEntries(current.uid, opts)}
         />
       )}

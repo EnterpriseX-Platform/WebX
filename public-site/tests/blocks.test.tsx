@@ -27,6 +27,9 @@ test("score charts use a fixed 0–1.0 axis; rank charts keep their fitted axis"
   assert.ok(!ticks(rank).includes("1.0") && ticks(rank).length === 5, "rank axis is not capped");
   const bars = renderToStaticMarkup(<ChartBlock b={{ id: 4, datasetKey: "egdi", chartType: "bar", xField: "country", yField: "score", filter: "year=2026" }} dataset={egdi} locale="en" />);
   assert.ok(!bars.includes('width:100%'), "score bars are scaled to 1.0, not to the largest value");
+  // the focus country is marked on a bar chart too, where it is the x field, not a series
+  assert.equal((bars.match(/class="is-focus"/g) || []).length, 1, "one bar, the focus country's, is marked");
+  assert.match(bars, /<li class="is-focus"><span class="dh-bar-label">Thailand</);
   assert.equal(isScoreAxis({ key: "score", type: "number", unit: "score" } as any, "score", [0.4, 1.2], false), false, "values above 1 are not a 0–1 score");
 });
 

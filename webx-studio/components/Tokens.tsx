@@ -74,7 +74,7 @@ export default function Tokens() {
           {!loading && tokens.length === 0 && <div className="muted" style={{ padding: 20 }}>{t("tok.none")}</div>}
           {!loading && tokens.length > 0 && (
             <table className="tbl">
-              <thead><tr><th>{t("tok.colName")}</th><th>{t("tok.colType")}</th><th>{t("tok.colExpires")}</th><th>{t("tok.colLastUsed")}</th><th>{t("tok.colCreated")}</th><th /></tr></thead>
+              <thead><tr><th>{t("tok.colName")}</th><th>{t("tok.colType")}</th><th>{t("tok.colExpires")}</th><th>{t("tok.colLastUsed")}</th><th>{t("tok.colCreated")}</th><th><span className="sr-only">{t("u.colActions")}</span></th></tr></thead>
               <tbody>
                 {tokens.map((tk) => (
                   <tr key={tk.id}>

@@ -59,7 +59,7 @@ export default function JobsView({ onOpenSettings }: { onOpenSettings?: () => vo
         </section>
       ) : (
         <section className="panel">
-          <div className="panel-h"><h3>{t("aj.new")}</h3></div>
+          <div className="panel-h"><h2>{t("aj.new")}</h2></div>
           <p className="agj-note agj-lead">{t("aj.newHint")}</p>
           <TemplateLauncher />
         </section>
@@ -67,7 +67,7 @@ export default function JobsView({ onOpenSettings }: { onOpenSettings?: () => vo
 
       <section className="panel">
         <div className="panel-h">
-          <h3>{t("aj.list")}</h3>
+          <h2>{t("aj.list")}</h2>
           {jobs && jobs.length > 0 && <span className="sub">{jobs.length}</span>}
         </div>
         {err && <p className="agj-err" role="alert">{err}</p>}

@@ -14,7 +14,7 @@
 }
 html[data-theme="dark"]{
   --bg:#0F1117; --bg2:#141821; --panel:#161A23; --panel2:#1B202B; --sunk:#0B0D12;
-  --line:#242A38; --line2:#313848; --ink:#E6E9F0; --ink2:#B3B9C9; --mut:#7E869B;
+  --line:#242A38; --line2:#313848; --ink:#E6E9F0; --ink2:#B3B9C9; --mut:#8F97AB;
   --shadow:0 18px 50px -22px rgba(0,0,0,.8),0 2px 8px -4px rgba(0,0,0,.6);
   --accent:#7A96FF; --accent-soft:#7A96FF29; --on-accent:#0F1117;
   --ok:#5FC08F; --warn:#E5B567; --bad:#F2877F;
@@ -23,10 +23,11 @@ html[data-theme="dark"]{
 }
 html[data-theme="light"]{
   --bg:#F5F7FB; --bg2:#FFFFFF; --panel:#FFFFFF; --panel2:#F8FAFE; --sunk:#EEF2F9;
-  --line:#E4E8F1; --line2:#D4DAE7; --ink:#141826; --ink2:#4A5166; --mut:#7C849A;
+  --line:#E4E8F1; --line2:#D4DAE7; --ink:#141826; --ink2:#4A5166; --mut:#626B80;
+  --ok:#167039; --warn:#835508; --bad:#A8301F;
   --shadow:0 14px 34px -22px rgba(20,30,60,.30),0 1px 3px -1px rgba(20,30,60,.12);
   /* rail is white in light mode — the tool, not a dark app chrome */
-  --sb:#FFFFFF; --sb-ink:#242A3B; --sb-ink2:#4A5166; --sb-mut:#8A91A6; --sb-line:#E4E8F1; --sb-on:#EAEFFF;
+  --sb:#FFFFFF; --sb-ink:#242A3B; --sb-ink2:#4A5166; --sb-mut:#6B7389; --sb-line:#E4E8F1; --sb-on:#EAEFFF;
 }
 html[lang="th"] body{ line-height:1.6; }
 
@@ -75,7 +76,6 @@ svg{display:block;width:18px;height:18px;flex:none}
 .nav a.on{background:var(--sb-on);color:var(--sb-ink)}
 .nav a.on::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:3px;background:var(--accent)}
 .nav a svg{width:17px;height:17px;opacity:.9}
-.nav a .kn{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--sb-mut);border:1px solid var(--sb-line);border-radius:5px;padding:0 5px}
 
 .main{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--bg)}
 .tb{height:56px;flex:none;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 18px;background:var(--bg2)}
@@ -90,23 +90,31 @@ svg{display:block;width:18px;height:18px;flex:none}
 .lang-tg{display:flex;background:var(--sunk);border:1px solid var(--line);border-radius:9px;padding:2px}
 .lang-tg button{padding:4px 10px;border-radius:7px;font-size:12px;font-weight:600;color:var(--mut);transition:all var(--t);border:none;background:none}
 .lang-tg button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.2)}
-.demo-pill{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:700;letter-spacing:.05em;color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 40%,transparent);background:color-mix(in srgb,var(--ok) 12%,transparent);border-radius:999px;padding:4px 10px}
-.demo-pill i{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.demo-pill{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:500;color:var(--ink2);white-space:nowrap;border-radius:999px;padding:5px 11px;background:var(--sunk)}
+.demo-pill.off{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent)}
+.demo-pill.off i{background:var(--warn);box-shadow:none}
+.demo-pill i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 22%,transparent)}
 .avatar{width:34px;height:34px;border-radius:var(--r);background:var(--accent);display:grid;place-items:center;font-weight:700;font-size:13px;color:var(--on-accent)}
 
 /* .body is the flex row holding .page + the docked AgentPanel (.ag) side
    by side — the agent panel is a sibling column of its own next to .page,
    not stacked underneath it. */
 .body{flex:1;min-height:0;display:flex}
-.page{flex:1;min-width:0;overflow:auto;padding:26px 30px 60px}
+.page{flex:1;min-width:0;overflow:auto;padding:26px 30px 96px}
 .vh{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap}
 .vh h1{font-size:25px;font-weight:700;letter-spacing:-.03em;margin:0}
 .vh p{font-size:13.5px;color:var(--ink2);margin:3px 0 0}
+.vh p b{color:var(--ink);font-weight:600}
+/* words for screen readers only (a table's actions column, a field named by its place) */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 /* Wraps rather than overflowing: the Builder's own action row is the
    longest in the app (page picker, new page, panel + device + undo groups,
    A/B, Schedule, History, Preview, Save, Publish) and would clip Publish
    off the right edge if it did not wrap. */
 .vh-act{display:flex;gap:9px;flex-wrap:wrap;justify-content:flex-end}
+/* the builder's many controls: a toolbar row of its own under the title, Preview / Save / Publish at its right end */
+.vb-vh>.vh-act{flex:1 1 100%;justify-content:flex-start;align-items:center}
+.vb-go{display:flex;gap:inherit;flex-wrap:wrap;margin-left:auto}
 
 .btn{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;padding:9px 15px;border-radius:10px;transition:all var(--t);border:1px solid transparent;white-space:nowrap}
 .btn svg{width:15px;height:15px}
@@ -117,14 +125,14 @@ svg{display:block;width:18px;height:18px;flex:none}
 
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px}
 .panel-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
-.panel-h h3{font-size:14px;font-weight:700;margin:0}
+.panel-h :is(h2,h3){font-size:14px;font-weight:700;margin:0}
 .panel-h .sub{font-size:11.5px;color:var(--mut)}
 .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:18px}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:16px 18px;transition:border var(--t),transform var(--t)}
 .kpi:hover{border-color:var(--line2);transform:translateY(-2px)}
 .kpi .lab{font-size:11.5px;color:var(--mut);font-weight:500;display:flex;align-items:center;gap:7px}
 .kpi .lab svg{width:14px;height:14px;color:var(--accent)}
-.kpi .val{font-size:27px;font-weight:700;letter-spacing:-.03em;margin-top:9px}
+.kpi .val{font-size:27px;font-weight:700;letter-spacing:-.03em;margin-top:9px;font-variant-numeric:tabular-nums}
 .kpi .dl{font-size:11.5px;font-weight:600;margin-top:4px}
 .up{color:var(--ok)}.down{color:var(--bad)}
 .two{display:grid;grid-template-columns:1.5fr 1fr;gap:16px}
@@ -146,10 +154,23 @@ svg{display:block;width:18px;height:18px;flex:none}
 .tbl tr.row{transition:background var(--t);cursor:pointer}
 .tbl tr.row:hover{background:var(--panel2)}
 .tbl td b{color:var(--ink);font-weight:600}
-.badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px}
+.tbl td.nowrap,.tbl .nowrap{white-space:nowrap}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap}
+/* the title of a panel that sits under the page's own h1 */
+.panel-title{font-size:16px;font-weight:700;letter-spacing:-.01em;margin:0 0 10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+/* a screen with nothing in it yet says so, and offers the first step */
+.empty-state{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:44px 24px}
+.empty-state b{font-size:16px;color:var(--ink)}
+.empty-state p{margin:0 0 8px;max-width:480px;font-size:13.5px;line-height:1.6;color:var(--ink2)}
+.empty-mark{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);margin-bottom:4px}
+.empty-mark svg{width:22px;height:22px}
+.cl-cats{display:inline-flex;gap:4px;flex-wrap:wrap}
 .b-ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,transparent)}
 .b-warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent)}
 .b-mut{color:var(--mut);background:color-mix(in srgb,var(--mut) 16%,transparent)}
+html[data-theme="light"] .b-mut{color:#545C70}
+/* Community light: blue words on a blue tint, a shade darker so they read at 11px */
+html[data-theme="light"] .shell :is(.b-acc,.rl-itype){color:#2A4BD6}
 .b-acc{color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,transparent)}
 .dot{width:7px;height:7px;border-radius:50%;background:currentColor}
 .muted{color:var(--mut);font-size:12.5px}
@@ -192,10 +213,10 @@ svg{display:block;width:18px;height:18px;flex:none}
   mask-image:radial-gradient(65% 55% at 50% 38%,#000,transparent 72%);
   opacity:.5;
 }
-.auth-card{position:relative;width:min(400px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-xl);padding:34px 32px;box-shadow:var(--shadow)}
+.auth-card{position:relative;width:min(440px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-xl);padding:40px 38px 34px;box-shadow:var(--shadow)}
 .auth-logo{display:flex;align-items:center;gap:11px;margin-bottom:24px}
 .auth-logo .brand-mark{width:38px;height:38px;font-size:18px;box-shadow:0 6px 16px -8px var(--accent),inset 0 1px 0 rgba(255,255,255,.18)}
-.auth h1{font-size:20px;font-weight:700;margin:0;letter-spacing:-.02em}
+.auth h1{font-size:22px;font-weight:700;margin:0;letter-spacing:-.02em}
 .auth .sub{color:var(--ink2);font-size:13px;margin:3px 0 22px;line-height:1.5}
 .auth-seg{display:flex;gap:2px;padding:3px;background:var(--sunk);border:1px solid var(--line2);border-radius:11px;margin-bottom:18px}
 .auth-seg button{flex:1;padding:8px 0;border-radius:8px;border:none;background:none;font-size:12.5px;font-weight:600;color:var(--ink2);transition:background var(--t),color var(--t);cursor:pointer;font-family:inherit}
@@ -220,7 +241,7 @@ svg{display:block;width:18px;height:18px;flex:none}
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(580px,96vw);background:var(--bg2);border-left:1px solid var(--line2);z-index:61;display:flex;flex-direction:column;box-shadow:var(--shadow);animation:slidein-r .3s cubic-bezier(.2,.7,.2,1)}
 @keyframes slidein-r{from{transform:translateX(40px);opacity:.4}to{transform:none;opacity:1}}
 .ovhead{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
-.ovhead h3{font-size:15px;font-weight:700;flex:1;margin:0}
+.ovhead :is(h2,h3){font-size:15px;font-weight:700;flex:1;margin:0}
 .ovhead .meta{font-size:11px;color:var(--mut);font-family:var(--mono)}
 .ovbody{flex:1;overflow:auto;padding:20px}
 .ovbody .fld textarea{width:100%;background:var(--sunk);border:1px solid var(--line2);border-radius:10px;padding:11px 13px;font-size:13.5px;color:var(--ink);min-height:120px;resize:vertical;line-height:1.6;font-family:inherit}
@@ -267,7 +288,7 @@ svg{display:block;width:18px;height:18px;flex:none}
 /* branding */
 .brand-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .swatches{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.sw{width:40px;height:40px;border-radius:11px;cursor:pointer;border:2px solid transparent;transition:transform var(--t);position:relative}
+.sw{width:40px;height:40px;border-radius:11px;cursor:pointer;border:2px solid transparent;transition:transform var(--t);position:relative;padding:0}
 .sw:hover{transform:scale(1.08)}
 .sw.on{border-color:var(--ink)}
 .sw.on::after{content:"✓";position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-weight:700;font-size:14px}
@@ -288,9 +309,9 @@ svg{display:block;width:18px;height:18px;flex:none}
    the surrounding admin chrome as a side effect (see Branding.tsx). */
 .psite-nav{height:42px;background:var(--psite-accent,var(--accent));display:flex;align-items:center;padding:0 16px;gap:14px}
 .psite-nav b{color:#fff;font-weight:700;font-size:13px}
-.psite-nav span{color:rgba(255,255,255,.85);font-size:10.5px}
+.psite-nav span{color:#fff;font-size:10.5px}
 .psite-hero{padding:26px 18px;background:linear-gradient(135deg,color-mix(in srgb,var(--psite-accent,var(--accent)) 16%,var(--panel)),var(--panel));text-align:center;position:relative}
-.psite-hero h4{font-size:18px;font-weight:700;margin:0}
+.psite-hero .psite-h{font-size:18px;font-weight:700;margin:0}
 .psite-hero p{font-size:11.5px;color:var(--ink2);margin:6px 0 12px}
 .psite-hero .pbtn{display:inline-block;background:var(--psite-accent,var(--accent));color:#fff;font-size:11px;font-weight:700;padding:7px 16px;border-radius:8px}
 .wm.on .psite-hero::after{content:attr(data-wm);position:absolute;font-size:38px;font-weight:700;color:var(--psite-accent,var(--accent));opacity:.08;transform:rotate(-18deg);pointer-events:none;letter-spacing:.1em;top:30%;left:30%}
@@ -313,7 +334,7 @@ svg{display:block;width:18px;height:18px;flex:none}
    arrangement every visual editor this tool is measured against uses. The
    toolbox rail collapses, and both rails disappear in preview mode. */
 .vb2{display:grid;grid-template-columns:1fr 340px;gap:16px;align-items:start}
-.vb2.tbx-open{grid-template-columns:272px 1fr 340px}
+.vb2.tbx-open{grid-template-columns:300px minmax(0,1fr) 320px}
 /* Visual order is toolbox → canvas → inspector; DOM order keeps the
    inspector first, so keyboard and screen-reader order are not changed by
    the visual reordering. */
@@ -364,7 +385,7 @@ svg{display:block;width:18px;height:18px;flex:none}
 /* ---- Toolbox (components/Toolbox.tsx) ---- */
 .vb-tbpane{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px;max-height:calc(100vh - 190px);position:sticky;top:0;display:flex;flex-direction:column;overflow:hidden}
 .tbx{display:flex;flex-direction:column;flex:1;min-height:0}
-.tbx-tabs{margin-bottom:10px}
+.tbx-tabs{margin-bottom:10px;flex-shrink:0} /* a short panel squeezed it to 21px and clipped the labels */
 .tbx-tabs button{flex:1;justify-content:center;gap:5px;font-size:11.5px;padding:7px 6px}
 .tbx-tabs button svg{width:13px;height:13px}
 .tbx-search{margin-bottom:8px}
@@ -373,7 +394,7 @@ svg{display:block;width:18px;height:18px;flex:none}
 .tbx-tile{display:flex;flex-direction:column;padding:0;border-radius:10px;border:1px solid var(--line);background:var(--sunk);overflow:hidden;text-align:left;transition:border var(--t),box-shadow var(--t);cursor:grab}
 .tbx-tile:hover{border-color:var(--accent);box-shadow:0 3px 12px -4px rgba(0,0,0,.45)}
 .tbx-tile:active{cursor:grabbing}
-.tbx-tile-l{display:flex;align-items:center;gap:6px;padding:7px 8px;font-size:11px;font-weight:600;color:var(--ink2);border-top:1px solid var(--line);background:var(--panel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tbx-tile-l{display:flex;align-items:center;gap:6px;padding:7px 8px;font-size:11px;font-weight:600;line-height:1.3;color:var(--ink2);border-top:1px solid var(--line);background:var(--panel);min-width:0;min-height:36px;overflow-wrap:anywhere}
 .tbx-tile-l svg{width:12px;height:12px;color:var(--accent);flex:none}
 /* Schematic silhouettes — see Toolbox.tsx's header on why these aren't
    live renders. Primitives only: bar, box, pill, field, dot, band. */
@@ -401,6 +422,9 @@ svg{display:block;width:18px;height:18px;flex:none}
 .tbx-tpl-a button:hover{border-color:var(--accent)}
 .tbx-empty{font-size:11.5px;color:var(--mut);padding:16px 4px;text-align:center}
 .tbx-foot{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;display:flex;flex-direction:column;gap:8px}
+.tbx-foot .vb-ai{flex-wrap:wrap}
+.tbx-foot .vb-ai input{flex:1 1 150px}
+.tbx-foot .vb-ai-btn{margin-left:auto}
 .tbx-foot-b{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .tbx-foot-b .vb-add-btn{font-size:11px;padding:7px 8px}
 /* Compact = inside the canvas's insert-between popover */
@@ -591,7 +615,8 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
 /* version history drawer */
 .vb-drawer{position:fixed;top:0;right:0;bottom:0;width:min(420px,92vw);background:var(--panel);border-left:1px solid var(--line);box-shadow:-18px 0 50px rgba(0,0,0,.28);z-index:61;display:flex;flex-direction:column;animation:drwin .22s ease}
 .vb-drawer .ovhead{flex:none}
-@keyframes drwin{from{transform:translateX(20px);opacity:.6}to{transform:none;opacity:1}}
+/* translate, not transform: the builder's small dialogs (.vb-sched) centre themselves with a transform and slide in with this too */
+@keyframes drwin{from{translate:20px 0;opacity:.6}to{translate:none;opacity:1}}
 .vb-vers{padding:12px;overflow:auto}
 .vb-ver{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:11px;margin-bottom:8px;background:var(--sunk)}
 .vb-ver b{font-size:13px;display:block}
@@ -647,7 +672,8 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
 .rv-btn.acc{border-color:color-mix(in srgb,var(--accent) 40%,transparent);color:var(--accent);background:var(--accent-soft)}
 .rv-btn:disabled{opacity:.5}
 @media(max-width:1100px){.rv-board{grid-template-columns:repeat(2,1fr)}}
-.ed-review{display:flex;align-items:center;gap:9px;font-size:12.5px;padding:9px 11px;border:1px solid var(--line2);border-radius:10px;background:var(--sunk);margin-bottom:14px}
+.ed-review{display:flex;align-items:center;flex-wrap:wrap;gap:9px;font-size:12.5px;padding:10px 12px;border:1px solid var(--line2);border-radius:10px;background:var(--sunk);margin-bottom:14px}
+.ed-review>span{flex:1 1 180px;min-width:0}
 .ed-review>svg{width:15px;height:15px;color:var(--accent);flex:none}
 .ed-review .btn{flex:none}
 /* releases */
@@ -663,7 +689,9 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
 .rl-x{flex:none;width:20px;height:20px;border-radius:5px;border:none;background:none;color:var(--mut);font-size:16px;line-height:1;cursor:pointer}
 .rl-x:hover{color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent)}
 .rl-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.rl-dt{font:inherit;font-size:12px;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;background:var(--sunk);color:var(--ink)}
+.rl-when{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--mut)}
+.rl-dt{font:inherit;font-size:12.5px;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;background:var(--panel);color:var(--ink)}
+html[data-theme="dark"] input[type="datetime-local"],html[data-theme="dark"] input[type="month"],html[data-theme="dark"] input[type="date"]{color-scheme:dark}
 .rl-dt:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 /* field access */
 .fp-pick{display:flex;gap:14px;margin-bottom:6px}
@@ -777,11 +805,13 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
      into a wrapped, floating-looking box. Collapses to an icon-only
      square, matching every other topbar icon button's size. */
   .searchbtn{flex:none;width:36px;height:36px;padding:0;justify-content:center;max-width:none}
-  .searchbtn .ph,.searchbtn .kbd{display:none}
+  .searchbtn .kbd{display:none}
+  .searchbtn .ph{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
   /* same icon-only collapse as the search button — the agent toggle's own
      label + ⌘J hint have nowhere to go once the topbar is this narrow */
   .agent-tg{width:36px;height:36px;padding:0;justify-content:center;gap:0}
-  .agent-tg span{display:none}
+  .agent-tg .kbd{display:none}
+  .agent-tg span:not(.kbd){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
   /* below 720px the sidebar is display:none and the drawer (.sb.open)
      replaces it, so a phone-width admin keeps every nav link (the admin
      must stay usable on mobile) */
@@ -819,6 +849,14 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
      below. */
   .ss-box{flex-wrap:wrap}
   .ss-box input{flex:1 1 100%}
+  .tbl{min-width:620px}
+  .vh-act{justify-content:flex-start}
+  .ctypes{flex-direction:row;max-height:none;overflow-x:auto;padding:0 0 6px;gap:6px}
+  .ctype{flex:none;border-color:var(--line)}
+  .tbl .badge,.tbl td.mono,.tbl td>.mono{white-space:nowrap}
+  /* the floating Agent button shrinks to its icon so it covers less of the page */
+  .ag-fab{padding:13px}
+  .ag-fab span{display:none}
 }
 @media (max-width:480px){
   /* even with the search button collapsed, the tenant-status pill + avatar
@@ -827,8 +865,9 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
      purely informational: connection status is already shown in the sidebar
      and on Dashboard, and the avatar's only content is a hover tooltip,
      unreachable on touch — safe to drop first. */
-  .tb{gap:6px;padding:0 14px}
+  .tb{gap:4px;padding:0 10px}
   .demo-pill,.avatar{display:none}
+  .agj-ind{padding:0 9px}
 }
 
 /* ============================================================
@@ -950,6 +989,15 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
 .ag-send:disabled{opacity:.35;cursor:default}
 .ag-hint{padding:0 14px 12px;font-size:11px;color:var(--mut);display:flex;justify-content:space-between;flex:none}
 
+/* an empty conversation: what the agent is for, and three things to try */
+.ag-hello{margin:auto;max-width:440px;width:100%;display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:24px 8px;color:var(--ink2)}
+.ag-hello-mark{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);margin-bottom:6px}
+.ag-hello-mark svg{width:21px;height:21px}
+.ag-hello b{font-size:17px;color:var(--ink);letter-spacing:-.01em}
+.ag-hello p{margin:0 0 12px;font-size:13px;line-height:1.55}
+.ag-hello-tries{display:flex;flex-direction:column;gap:8px;width:100%}
+.ag-hello-tries button{font:inherit;font-size:13px;text-align:left;padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;transition:border-color var(--t),background var(--t)}
+.ag-hello-tries button:hover{border-color:var(--accent);background:var(--panel2)}
 .ag-fab{position:fixed;right:22px;bottom:22px;display:flex;align-items:center;gap:8px;background:var(--accent);color:var(--on-accent);font-weight:700;border-radius:999px;padding:11px 16px;box-shadow:0 18px 40px -14px var(--accent);z-index:30;border:none}
 
 @media (max-width:1280px){ .ag{flex-basis:360px;width:360px} }
@@ -970,7 +1018,8 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
 .agw-threads{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);display:flex;flex-direction:column;overflow:hidden;padding:10px}
 .agw-new{width:100%;justify-content:center;margin-bottom:8px}
 .agw-thread-list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:4px}
-.agw-thread{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;padding:8px 10px;border-radius:9px;background:none;border:1px solid transparent;position:relative;transition:background var(--t)}
+.agw-thread{border-radius:9px;border:1px solid transparent;position:relative;transition:background var(--t)}
+.agw-thread-open{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;padding:8px 10px;border-radius:9px;background:none;border:none;color:inherit;font:inherit;cursor:pointer}
 .agw-thread:hover{background:var(--panel2)}
 .agw-thread.on{background:var(--accent-soft);border-color:transparent}
 .agw-thread.on .agw-thread-t{color:var(--accent)}
@@ -978,7 +1027,7 @@ html[data-theme="dark"] .vbk-custom{color:#d6d8e0}
 .agw-thread-m{font-size:10.5px;color:var(--mut)}
 .agw-thread-del{position:absolute;right:6px;top:8px;width:20px;height:20px;border-radius:6px;display:grid;place-items:center;color:var(--mut);opacity:0;background:none;border:none;transition:opacity var(--t)}
 .agw-thread-del svg{width:12px;height:12px}
-.agw-thread:hover .agw-thread-del{opacity:1}
+.agw-thread:hover .agw-thread-del,.agw-thread:focus-within .agw-thread-del{opacity:1}
 .agw-thread-del:hover{background:var(--panel);color:var(--bad)}
 
 .agw-conv{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);display:flex;flex-direction:column;overflow:hidden}
@@ -1114,7 +1163,7 @@ textarea.agj-in{resize:vertical;line-height:1.5}
 
 @media (prefers-reduced-motion:reduce){ .agj-st.run i,.agj-ind i{animation:none} }
 @media (max-width:1180px){ .agj-tpls{grid-template-columns:repeat(2,minmax(0,1fr))} .agj-detail{grid-template-columns:1fr} .agj-side{position:static} }
-@media (max-width:720px){ .agj-tpls,.agj-form{grid-template-columns:1fr} .agj-ind span{display:none} .agj-ev{grid-template-columns:56px 10px minmax(0,1fr)} }
+@media (max-width:720px){ .agj-tpls,.agj-form{grid-template-columns:1fr} .agj-ind span{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0} .agj-ev{grid-template-columns:56px 10px minmax(0,1fr)} }
 
 /* Agent settings (AgentSettings.tsx) */
 .as-level{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer;transition:border-color var(--t)}

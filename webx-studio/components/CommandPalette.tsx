@@ -22,7 +22,7 @@ export default function CommandPalette({
 
   const all: Cmd[] = useMemo(() => {
     const nav: Cmd[] = navFor(planLimits).map((n) => ({
-      id: "nav-" + n.id, group: "nav", icon: n.icon, hint: "#" + n.k,
+      id: "nav-" + n.id, group: "nav", icon: n.icon, hint: t("group." + n.group),
       label: t("cmdk.goto") + " " + t("nav." + n.id),
       run: () => router.push("/" + n.id),
     }));

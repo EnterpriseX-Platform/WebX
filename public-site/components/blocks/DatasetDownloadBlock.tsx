@@ -17,10 +17,12 @@ export function toCsv(d: Dataset): string {
 }
 
 /** `links` lets a template serve the files itself (a static-site template: files written
- *  at export time) instead of a data: URL and the CMS's live REST API. */
-export default function DatasetDownloadBlock({ b, datasets, tenant, locale, links }: {
+ *  at export time) instead of a data: URL and the CMS's live REST API. `preview`, when a
+ *  template gives one, is drawn under each dataset's description (the hub: size and first rows). */
+export default function DatasetDownloadBlock({ b, datasets, tenant, locale, links, preview }: {
   b: any; datasets: Dataset[]; tenant: string; locale: Locale;
   links?: { csv: (d: Dataset) => string; json: (d: Dataset) => string };
+  preview?: (d: Dataset) => React.ReactNode;
 }) {
   const wanted = String(b.datasetKeys || "").split(",").map((s) => s.trim()).filter(Boolean);
   const list = wanted.length ? wanted.map((k) => datasets.find((d) => d.key === k)).filter(Boolean) as Dataset[] : datasets;
@@ -47,6 +49,7 @@ export default function DatasetDownloadBlock({ b, datasets, tenant, locale, link
               {d.updatedOn && <> · {t("updated", locale)} {fmtDate(d.updatedOn, locale)}</>}
               {d.updateCycle && <> ({d.updateCycle})</>}
             </p>
+            {preview?.(d)}
             {d.verified === false && <p className="dh-unverified">{t("unverified", locale)}</p>}
             <p className="dh-actions">
               <a className="btn btn--primary" href={links ? links.csv(d) : "data:text/csv;charset=utf-8," + encodeURIComponent(toCsv(d))} download={d.key + ".csv"}>

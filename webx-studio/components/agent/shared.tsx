@@ -209,6 +209,18 @@ export function MessageList({ t, className }: { t: (k: string) => string; classN
 
   return (
     <div className={className || "ag-body"} ref={bodyRef}>
+      {agent.messages.length === 0 && !agent.running && (
+        <div className="ag-hello" data-testid="agent-hello">
+          <div className="ag-hello-mark"><Icon name="spark" /></div>
+          <b>{t("ag.helloTitle")}</b>
+          <p>{t("ag.helloSub")}</p>
+          <div className="ag-hello-tries">
+            {["ag.try1", "ag.try2", "ag.try3"].map((k) => (
+              <button key={k} type="button" onClick={() => agent.setDraftPrompt(t(k))}>{t(k)}</button>
+            ))}
+          </div>
+        </div>
+      )}
       {agent.messages.map((m) => {
         if (m.kind === "user") return <div className="ag-msg user" key={m.id}><div className="ag-msg-tx">{m.text}</div></div>;
         if (m.kind === "assistant") return (

@@ -58,7 +58,7 @@ function ThreadList({ t, lang }: { t: (k: string) => string; lang: string }) {
   }
 
   return (
-    <aside className="agw-threads">
+    <aside className="agw-threads" aria-label={t("aw.threads")}>
       <button className="btn btn--p agw-new" onClick={agent.newThread} data-testid="agent-workspace-new">
         <Icon name="plus" />{t("ag.newChat")}
       </button>
@@ -69,11 +69,13 @@ function ThreadList({ t, lang }: { t: (k: string) => string; lang: string }) {
           const id = String(th.documentId ?? th.id);
           const on = agent.threadId === id;
           return (
-            <button key={id} className={"agw-thread" + (on ? " on" : "")} onClick={() => agent.loadThread(id)} data-testid={"agent-thread-" + id}>
-              <span className="agw-thread-t">{th.title || t("aw.untitled")}</span>
-              <span className="agw-thread-m mono">{fmt(th.updatedAt, lang)}</span>
-              <button className="agw-thread-del" title={t("aw.delete")} onClick={(e) => remove(id, e)}><Icon name="trash" /></button>
-            </button>
+            <div key={id} className={"agw-thread" + (on ? " on" : "")}>
+              <button type="button" className="agw-thread-open" onClick={() => agent.loadThread(id)} aria-current={on ? "true" : undefined} data-testid={"agent-thread-" + id}>
+                <span className="agw-thread-t">{th.title || t("aw.untitled")}</span>
+                <span className="agw-thread-m mono">{fmt(th.updatedAt, lang)}</span>
+              </button>
+              <button type="button" className="agw-thread-del" title={t("aw.delete")} aria-label={t("aw.delete")} onClick={(e) => remove(id, e)}><Icon name="trash" /></button>
+            </div>
           );
         })}
       </div>

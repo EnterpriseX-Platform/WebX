@@ -9,8 +9,9 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 RUN cargo build --release --locked
 
-FROM debian:bookworm-slim AS run
-RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/* \
+# Debian 13, the release rust:1-slim builds on, with its security updates: the binary runs on the C library it was built against
+FROM debian:trixie-slim AS run
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 1001 --home-dir /data webx && mkdir -p /data && chown webx /data
 COPY --from=build /src/target/release/webx-control /usr/local/bin/webx-control
 USER webx

@@ -12,7 +12,7 @@
 // should produce ONE rebuild, not N, and never two builds running at once.
 import "server-only";
 import { exec } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { controlAuditConfig } from "./cms/audit-store";
@@ -133,7 +133,18 @@ async function execBuild(): Promise<void> {
   });
 }
 
+// A site built by a builder of its own (the Rust engine's site-builder, for one) and not by this process: the builder writes
+// its state to PUBLIC_SITE_STATUS_FILE ({ building, lastBuiltAt, lastError }) and takes a rebuild asked for in
+// PUBLIC_SITE_REBUILD_FILE. Without them, Studio builds the site itself, as below.
+const STATUS_FILE = process.env.PUBLIC_SITE_STATUS_FILE || "", REBUILD_FILE = process.env.PUBLIC_SITE_REBUILD_FILE || "";
+
 export function getPublicSiteBuildStatus(): BuildStatus {
+  if (STATUS_FILE) {
+    try {
+      const s = JSON.parse(readFileSync(STATUS_FILE, "utf8"));
+      return { building: Boolean(s.building) || (REBUILD_FILE !== "" && existsSync(REBUILD_FILE)), lastBuiltAt: typeof s.lastBuiltAt === "string" ? s.lastBuiltAt : null, lastError: typeof s.lastError === "string" ? s.lastError : null };
+    } catch { return { building: false, lastBuiltAt: null, lastError: "the site builder has not reported yet" }; }
+  }
   return { building: state.building, lastBuiltAt: state.lastBuiltAt, lastError: state.lastError };
 }
 
@@ -145,6 +156,10 @@ export function getPublicSiteBuildStatus(): BuildStatus {
  * Still respects the single-flight guard: a build already running just gets
  * queued, same as a second automatic trigger would. */
 export function forceRebuildNow(): { started: boolean; reason?: string } {
+  if (REBUILD_FILE) {
+    try { writeFileSync(REBUILD_FILE, new Date().toISOString()); return { started: true }; }
+    catch (e: any) { return { started: false, reason: "the site builder cannot be asked: " + (e?.code || e?.message || e) }; }
+  }
   if (!existsSync(PUBLIC_SITE_DIR)) return { started: false, reason: "public-site directory not found" };
   if (state.building) { state.pendingRebuild = true; return { started: false, reason: "a build is already running — queued to run again after" }; }
   if (state.debounceTimer) { clearTimeout(state.debounceTimer); state.debounceTimer = null; }

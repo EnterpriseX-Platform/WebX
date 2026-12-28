@@ -222,6 +222,36 @@ pub fn safe(name: &str) -> String {
     if s.is_empty() { "file".into() } else { s.chars().take(100).collect() }
 }
 
+/// The kinds of file a library takes, by the name's ending, which is also what /uploads serves them as. A page or a script is
+/// none of them: kept here it would run at the address of whoever serves it.
+const KINDS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "svg", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+    "odt", "ods", "odp", "rtf", "txt", "csv", "json", "zip", "epub", "mp3", "m4a", "ogg", "wav", "mp4", "webm", "mov", "vtt", "srt"];
+
+pub fn accepted(name: &str) -> bool {
+    safe(name).rsplit_once('.').is_some_and(|(_, x)| KINDS.contains(&x.to_ascii_lowercase().as_str()))
+}
+
+/// The policy every file but a PDF, a sound or a video goes out of /uploads with (`served`): opened at that address on its
+/// own, a page or a drawing still shows, pictures kept inside it too, but runs no script, sends no form and loads nothing
+/// from elsewhere.
+pub const SANDBOX: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox";
+
+/// The headers /uploads (main.rs) adds to every file it serves, whatever its kind, a file moved in from Strapi too, which
+/// never passed `accepted`: `nosniff`, so a browser takes the type the name gives and never guesses another from the
+/// content, and `SANDBOX`. A picture, sound or video a page embeds is not affected by either. A PDF, a sound or a video goes
+/// without the sandbox, so the browser's own viewer or player opens it (one opened on its own would not load its own sound
+/// or video under `default-src 'none'`); none of them runs script. Studio's media route leaves a PDF out the same way
+/// (webx-studio/app/api/strapi/[...path]/route.ts).
+pub async fn served(mut res: axum::response::Response) -> axum::response::Response {
+    use axum::http::{header, HeaderValue};
+    let h = res.headers_mut();
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    let kind = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").trim_start().to_ascii_lowercase();
+    let viewer = kind.starts_with("application/pdf") || kind.starts_with("audio/") || kind.starts_with("video/");
+    if !viewer { h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(SANDBOX)); }
+    res
+}
+
 pub fn url_of(tenant: &str, file: &str) -> String {
     match file.strip_prefix('/') {
         Some(moved) => format!("/uploads/{moved}"),
@@ -428,6 +458,13 @@ mod tests {
         let wf = make_formats(&d, "acme", "v-e.webp", "e.webp", &webp).unwrap();
         assert_eq!((wf["small"]["mime"].as_str(), size_of(&wf, "small")), (Some("image/webp"), (500, 250)));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_page_or_a_script_is_not_taken() {
+        for n in ["a.PNG", "report.pdf", "data.csv", "logo.svg", "รูป.jpg"] { assert!(accepted(n), "{n}"); }
+        for n in ["x.html", "x.HTM", "x.svgz", "x.js", "x.xhtml", "x.xml", "x.png.html", "x.exe", "file", "x.", "x.png/", "x.html\0.exe"] { assert!(!accepted(n), "{n}"); }
+        assert!(!accepted(&format!("{}.png", "a".repeat(120))), "the ending is cut off, so it is not one");
     }
 
     #[test]

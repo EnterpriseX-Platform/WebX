@@ -284,7 +284,7 @@ export default function Toolbox({
           {ai && (
             <div className="vb-ai">
               <Icon name="spark" />
-              <input value={ai.prompt} placeholder={t("vb.aiph")} onChange={(e) => ai.setPrompt(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ai.run()} />
+              <input value={ai.prompt} placeholder={t("vb.aiph")} aria-label={t("vb.aiph")} onChange={(e) => ai.setPrompt(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ai.run()} />
               <button className="vb-ai-btn" onClick={ai.run} disabled={ai.busy || !ai.prompt.trim()}>{ai.busy ? t("vb.aigen") : t("vb.aibtn")}</button>
             </div>
           )}

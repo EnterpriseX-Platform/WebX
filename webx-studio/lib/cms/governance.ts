@@ -35,7 +35,7 @@ import { engineAuth, releaseToken } from "../engineAuth";
 import { CmsError } from "./types";
 import { controlAuditConfig, createControlAuditAdapter } from "./audit-store";
 import { CONTROL_READ_COLLECTIONS, createControlRecordsAdapter, fetchControlFile, heldCollections } from "./records-store";
-import { compare, controlConsentQuery, DEEPEST, firstRows, mergedList } from "./consent-merge";
+import { compare, controlConsentQuery, DEEPEST, engineCopiesOff, firstRows, mergedList } from "./consent-merge";
 import { queryRows } from "./rows-query";
 import { controlStatQuery, mergedStats, tenantKeyOf } from "./stat-merge";
 import { decorateFormRow, editableFormFields, FORM_UIDS, formInbox, formUidOf } from "./form-merge";
@@ -250,15 +250,43 @@ function heldByControl(uid: string): boolean {
 /** C3: the workspaces' own records (WEBX_CONTROL_HOLDS=tenant). Read from the control plane; written to Strapi first, which the engines
  * still scope their content by and Strapi's sign-in reads (until C6 turns their copy off), then copied whole to the control plane by
  * the same document id (with Strapi's id, which content relations name, as `strapiId`), so the two never differ by a field. Without
- * the switch this is Strapi. */
+ * the switch this is Strapi. Once Strapi's copies are switched off (C6, WEBX_CONTROL_OWNS=1: an install with no Strapi at all, such as
+ * one whose every workspace is on the Rust engine) the record is the control plane's alone and is written there: a write that went to
+ * Strapi first could only fail, and every screen that changes the record (Brand, Footer, the MFA requirement) with it. */
 let tenantStoreCache: { key: string; adapter: CmsAdapter } | null = null;
 export function tenantStore(): CmsAdapter {
   const cfg = controlAuditConfig();
   if (!cfg || !heldByControl(TENANT_UID)) return strapiAdapter;
-  const key = cfg.baseUrl + " " + cfg.token;
+  const owns = engineCopiesOff();
+  const key = cfg.baseUrl + " " + cfg.token + (owns ? " owns" : "");
   if (tenantStoreCache?.key === key) return tenantStoreCache.adapter;
   const ctl = createControlRecordsAdapter(cfg, { [TENANT_UID]: "tenant" });
   const fromControl = (row: any) => (row ? { ...row, id: row.strapiId ?? row.id } : row);
+  if (owns) {
+    const alone: CmsAdapter = {
+      ...strapiAdapter,
+      entries: {
+        async list<T = any>(uid: string, query?: EntryQuery): Promise<EntryList<T>> {
+          const r = await ctl.entries.list<any>(uid, query);
+          return { ...r, data: r.data.map(fromControl) as T[] };
+        },
+        async get<T = any>(uid: string, id: string): Promise<T | null> {
+          return fromControl(await ctl.entries.get<any>(uid, id)) as T | null;
+        },
+        async create<T = any>(uid: string, data: Record<string, any>, opts?: { locale?: string }): Promise<T> {
+          return fromControl(await ctl.entries.create<any>(uid, data, opts)) as T;
+        },
+        async update<T = any>(uid: string, id: string, data: Record<string, any>, opts?: { locale?: string }): Promise<T> {
+          return fromControl(await ctl.entries.update<any>(uid, id, data, opts)) as T;
+        },
+        async remove(uid: string, id: string): Promise<void> {
+          await ctl.entries.remove(uid, id);
+        },
+      },
+    };
+    tenantStoreCache = { key, adapter: alone };
+    return alone;
+  }
   /** The control plane's copy of one workspace's record, made the same as Strapi's. */
   async function copy(documentId: string): Promise<void> {
     const row: any = await strapiAdapter.entries.get<any>(TENANT_UID, documentId).catch((e) => (e instanceof CmsError && e.status === 404 ? null : Promise.reject(e)));
@@ -476,6 +504,10 @@ const RELATION_SCOPED_BOOKKEEPING_UIDS = new Set([RELEASE_UID, CONSENT_LOG_UID, 
  * `key eq "<caller's own key>"` returns BOTH tenants, not just the
  * caller's own. Here there is only ever one condition per field, ours,
  * never two to conflict. */
+/** A filter for a type the control plane holds: Strapi's `tenant.key` is the row's own `tenantKey` there. */
+export function heldTenantFilter(filter: NonNullable<EntryQuery["filter"]>): NonNullable<EntryQuery["filter"]> {
+  return filter.map((f) => (f.field === "tenant.key" ? { ...f, field: "tenantKey" } : f));
+}
 function withTenantFilter(existing: EntryQuery["filter"] | undefined, field: string, op: FilterOp, value: any): EntryQuery["filter"] {
   return [...(existing || []).filter((f) => f.field !== field), { field, op, value }];
 }
@@ -5001,6 +5033,9 @@ export const governed = {
     assertOperatorForSystemRecord(uid, eff);
     const crp = await resolveCustomRolePermissions(user, eff, uid);
     if (crp && !crp.view) throw new CmsError("Your role does not permit viewing this content", 403);
+    // a row the control plane holds names its workspace by key (`tenantKey`), not by Strapi's relation: a screen's own filter on
+    // the relation's key (the Menu screen's `tenant.key`) means that field there, where it would otherwise match no row
+    if (heldByControl(uid) && query?.filter?.length) query = { ...query, filter: heldTenantFilter(query.filter) };
     // the A/B counters name a page and no workspace: read for one page the caller can read (see AB_EVENT_UID)
     if (uid === AB_EVENT_UID && eff) await assertCanReadAbCounts(query?.filter);
     // the page a list of versions is of, when the caller can read it: asked here, as the caller, and not inside withContentAdapter's

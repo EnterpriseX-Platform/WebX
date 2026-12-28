@@ -74,6 +74,17 @@ async function get<T = any>(path: string, tenant: string, locale: "th" | "en" = 
   }
 }
 
+/** Every row of a list, a hundred at a time (the most an engine gives in one answer): `path` names no pagination. */
+async function getAll(path: string, tenant: string, locale: "th" | "en" = "th"): Promise<any[] | null> {
+  const all: any[] = [];
+  for (let page = 1; ; page++) {
+    const rows = await get<any[]>(`${path}&pagination[pageSize]=100${page > 1 ? `&pagination[page]=${page}` : ""}`, tenant, locale);
+    if (!rows) return page === 1 ? null : all;
+    all.push(...rows);
+    if (rows.length < 100) return all;
+  }
+}
+
 /** A public template's id: "gov-portal" (the built-in one) or the id of a template an edition adds. A workspace's `publicTemplate` holds it. */
 export type PublicTemplate = string;
 
@@ -445,7 +456,7 @@ export async function getHomeData(tenant: string, engine?: "strapi" | "wordpress
     get<any[]>("home-pages?populate[hero][populate]=*&populate[featuredPromo][populate]=*&populate[stats]=true&pagination[pageSize]=1", tenant, locale),
     get<any[]>("services?sort=order:asc&pagination[pageSize]=100", tenant, locale),
     get<any[]>("banners?sort=order:asc&populate=image&filters[active][$eq]=true&pagination[pageSize]=100", tenant, locale),
-    get<any[]>("articles?sort=publishDate:desc&populate=coverImage&pagination[pageSize]=100", tenant, locale),
+    getAll("articles?sort=publishDate:desc&populate=coverImage", tenant, locale),
     get<any[]>("videos?sort=date:desc&populate=thumbnail&populate=videoFile&pagination[pageSize]=100", tenant, locale),
     get<any[]>("awards?sort=order:asc&populate=image&pagination[pageSize]=100", tenant, locale),
     get<any[]>("faqs?sort=order:asc&pagination[pageSize]=100", tenant, locale),
@@ -478,7 +489,7 @@ export async function getPage(tenant: string, slug: string, locale: Locale = "th
 // requires every route enumerated at build time, so this has to be a real
 // list, not just an existence check per-slug the way getPage() is used.
 export async function listPageSlugs(tenant: string, locale: Locale = "th"): Promise<string[]> {
-  const rows = await get<any[]>("pages?fields[0]=slug&pagination[pageSize]=100", tenant, locale);
+  const rows = await getAll("pages?fields[0]=slug", tenant, locale);
   return (rows || []).map((r) => r.slug).filter(Boolean);
 }
 

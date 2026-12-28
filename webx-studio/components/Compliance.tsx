@@ -81,7 +81,7 @@ export default function Compliance() {
       {!err && (
         <>
           <div className="panel" style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 16 }}>
-            <div style={{ fontSize: 34, fontWeight: 800, color: pass === total ? "var(--ok)" : "var(--acc, #EE5020)" }}>{pass}/{total}</div>
+            <div style={{ fontSize: 34, fontWeight: 800, color: pass === total ? "var(--ok)" : "var(--warn)" }}>{pass}/{total}</div>
             <div>
               <b>{t("cp.score")}</b>
               <div className="muted" style={{ fontSize: 13 }}>{scanned != null ? t("cp.scanned").replace("{n}", String(scanned)) : t("cp.live")}</div>

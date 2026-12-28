@@ -35,7 +35,7 @@ function fmt(s?: string) { try { return s ? new Date(s).toLocaleString() : "—"
 
 export default function FormsInbox() {
   const { t } = useLang();
-  const { engine } = useTenant();
+  const { engine, onRust } = useTenant();
   const TABS = useMemo(() => tabsFor(engine), [engine]);
   const [tab, setTab] = useState(TABS[0].uid);
   const [rows, setRows] = useState<Row[]>([]);
@@ -81,7 +81,7 @@ export default function FormsInbox() {
       {err && <div className="panel"><span className="badge b-warn"><span className="dot" />!</span><span className="muted" style={{ marginLeft: 10 }}>{err}</span></div>}
 
       {!err && (
-        <div className="panel" style={{ padding: "8px 0", minHeight: 200 }}>
+        <div className="panel" style={{ padding: "8px 0", minHeight: 200 }} tabIndex={0} role="region" aria-label={t("nav.forms")}>
           {loading && <div className="muted" style={{ padding: 20 }}>{t("f.loading")}</div>}
           {!loading && rows.length === 0 && <div className="muted" style={{ padding: 24, textAlign: "center" }}>{t("f.empty")}</div>}
           {!loading && rows.length > 0 && (
@@ -107,7 +107,7 @@ export default function FormsInbox() {
         </div>
       )}
 
-      <div className="notice"><Icon name="shield" /> {t("c.bffnote")}</div>
+      <div className="notice"><Icon name="shield" /> {t(onRust ? "c.formsnoteRust" : "c.bffnote")}</div>
     </>
   );
 }

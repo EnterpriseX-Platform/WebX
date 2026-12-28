@@ -209,7 +209,7 @@ export default function Billing() {
     <div style={{ marginBottom: 10 }}>
       <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}><span className="muted">{label}</span><span className="mono">{used.toLocaleString()} / {lim(limit)}</span></div>
       <div style={{ height: 8, background: "var(--line)", borderRadius: 6, overflow: "hidden", marginTop: 4 }}>
-        <div style={{ height: "100%", width: pct(used, limit) + "%", background: pct(used, limit) >= 90 ? "var(--bad)" : "var(--acc, #EE5020)" }} />
+        <div style={{ height: "100%", width: pct(used, limit) + "%", background: pct(used, limit) >= 90 ? "var(--bad)" : "var(--accent)" }} />
       </div>
     </div>
   );
@@ -232,7 +232,7 @@ export default function Billing() {
       <div style={{ marginBottom: 10 }}>
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}><span className="muted">{t("b.usageAI")}</span><span className="mono">{percent}%</span></div>
         <div style={{ height: 8, background: "var(--line)", borderRadius: 6, overflow: "hidden", marginTop: 4 }}>
-          <div style={{ height: "100%", width: percent + "%", background: percent >= 90 ? "var(--bad)" : "var(--acc, #EE5020)" }} />
+          <div style={{ height: "100%", width: percent + "%", background: percent >= 90 ? "var(--bad)" : "var(--accent)" }} />
         </div>
       </div>
     );
@@ -253,7 +253,7 @@ export default function Billing() {
           {!offer.shown && <div className="notice" data-testid="billing-admin-only" style={{ marginBottom: 16 }}><Icon name="shield" /> {t(why === "sign-in" ? "b.signInControl" : "b.adminOnly")}</div>}
           <div className="panel" style={{ marginBottom: 16 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <h3 style={{ margin: 0 }}>{t("b.current")}: <span style={{ color: "var(--acc, #EE5020)" }}>{plan.name}</span></h3>
+              <h2 style={{ margin: 0, fontSize: 16 }}>{t("b.current")}: <span style={{ color: "var(--accent)" }}>{plan.name}</span></h2>
               <span className={"badge " + (tenant?.subscriptionStatus === "past_due" ? "b-warn" : "b-ok")}><span className="dot" />{tenant?.subscriptionStatus || "active"}</span>
               <span className="muted" style={{ marginLeft: "auto", fontSize: 13 }}>{plan.price}</span>
             </div>
@@ -287,7 +287,7 @@ export default function Billing() {
               const order = ["free", "pro", "enterprise"];
               const isUpgrade = order.indexOf(p.id) > order.indexOf(planId);
               return (
-                <div key={p.id} className="panel" style={{ flex: "1 1 240px", minWidth: 240, border: isCurrent ? "2px solid var(--acc, #EE5020)" : undefined }}>
+                <div key={p.id} className="panel" style={{ flex: "1 1 240px", minWidth: 240, border: isCurrent ? "2px solid var(--accent)" : undefined }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
                     <b style={{ fontSize: 18 }}>{p.name}</b>
                     {isCurrent && <span className="badge b-acc">{t("b.current")}</span>}

@@ -523,13 +523,12 @@ describe("the Strapi proxy, for a session made by webx-control", () => {
       }
     };
     // every kind of path the proxy passes on: a gated admin route (the internal secret goes with it), a write, a route pinned to the
-    // workspace, a plain one, and an uploaded file
+    // workspace, and an uploaded file (the block type and icon lists go through the governed route, not this proxy)
     extra = summaryOf("acme");
     await sends("GET", ["api", "analytics", "summary"]);
     extra = null;
     await sends("PUT", ["api", "console", "branding"], JSON.stringify({ data: { primaryColor: "#123456" } }), { "content-type": "application/json" });
     await sends("GET", ["api", "search"]);
-    await sends("GET", ["content-manager", "collection-types", "api::icon.icon"]);
     await sends("GET", ["uploads", "a.png"]);
   });
 
@@ -640,8 +639,7 @@ describe("the Strapi proxy, for a session made by webx-control", () => {
 
   it("sends it on no other path of the proxy, and never the one the browser sent", async () => {
     live("S36");
-    const others = [["api", "search"], ["api", "ai", "answer"], ["sitemap.xml"], ["robots.txt"], ["llms.txt"], ["uploads", "a.png"],
-      ["content-manager", "collection-types", "api::block-type.block-type"], ["content-manager", "collection-types", "api::icon.icon"]];
+    const others = [["api", "search"], ["api", "ai", "answer"], ["sitemap.xml"], ["robots.txt"], ["llms.txt"], ["uploads", "a.png"]];
     for (const path of others) {
       calls = [];
       await call(`webx_cs=${mint(claims({ sid: "S36" }))}`, "GET", path, "", undefined, THE_BROWSERS);
@@ -649,6 +647,18 @@ describe("the Strapi proxy, for a session made by webx-control", () => {
       assert.ok(sent, path.join("/"));
       assert.equal(sent!.headers["X-Internal-Secret"], undefined, path.join("/"));
       assert.ok(!Object.keys(sent!.headers).some((k) => k.toLowerCase() === "x-internal-secret"), `${path.join("/")}: no header of the secret at all`);
+    }
+  });
+
+  // The block type editor, the page builder and the icon manager read their lists through the governed route
+  // (BlockTypeEditor.tsx's listTypes): this proxy refuses the content-manager lists of block types and icons like the rest of it.
+  it("passes on no path of the engine's content-manager, the block type and icon lists included", async () => {
+    live("S44");
+    for (const uid of ["api::block-type.block-type", "api::icon.icon", "api::page.page"]) {
+      calls = [];
+      const r = await call(`webx_cs=${mint(claims({ sid: "S44" }))}`, "GET", ["content-manager", "collection-types", uid], "?pageSize=100");
+      assert.equal(r.status, 403, uid);
+      assert.equal(calls.filter((c) => c.url.startsWith(STRAPI)).length, 0, `${uid}: nothing went to the engine`);
     }
   });
 

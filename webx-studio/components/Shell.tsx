@@ -5,7 +5,8 @@ import Link from "next/link";
 import Icon from "./Icon";
 import CommandPalette from "./CommandPalette";
 import NewWorkspace from "./NewWorkspace";
-import { navFor } from "@/lib/nav";
+import { isOpenSection, navFor } from "@/lib/nav";
+import { rememberCommunityTheme, savedCommunityTheme } from "@/lib/communityTheme";
 import { useLang } from "./LangProvider";
 import { useTenant } from "./TenantProvider";
 import { useAgent } from "./agent/AgentProvider";
@@ -38,6 +39,13 @@ export default function Shell({
   const [tenOpen, setTenOpen] = useState(false);
   const [nwOpen, setNwOpen] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
+  // the remembered theme (app/layout.tsx sets it before the first paint; this keeps the button in step, and puts it back after the
+  // Enterprise frame, which keeps its own)
+  useEffect(() => {
+    const saved = savedCommunityTheme();
+    setTheme(saved);
+    document.documentElement.setAttribute("data-theme", saved);
+  }, []);
   const [cmdk, setCmdk] = useState(false);
   // Mobile nav drawer (<720px, see globals.css's .sb.open) — below that
   // width the sidebar is display:none, so the drawer is what keeps every
@@ -58,6 +66,7 @@ export default function Shell({
   function toggleTheme() {
     const next = theme === "dark" ? "light" : "dark";
     setTheme(next); document.documentElement.setAttribute("data-theme", next);
+    rememberCommunityTheme(next);
   }
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -71,7 +80,7 @@ export default function Shell({
   return (
     <div className="shell">
       <div className={sbOpen ? "sb-backdrop show" : "sb-backdrop"} onClick={() => setSbOpen(false)} />
-      <aside className={sbOpen ? "sb open" : "sb"}>
+      <aside className={sbOpen ? "sb open" : "sb"} aria-label={t("sb.label")}>
         <div className="sb-top">
           <div className="ten">
             <div className="ten-row">
@@ -90,7 +99,7 @@ export default function Shell({
                     <b>{tn.name}</b><span className="ten-check">{tn.key === currentKey ? "●" : ""}</span>
                   </button>
                 ))}
-                <button className="ten-item" style={{ borderTop: "1px solid var(--line)", color: "var(--acc, #EE5020)" }} onClick={() => { setNwOpen(true); setTenOpen(false); }}>
+                <button className="ten-item" style={{ borderTop: "1px solid var(--line)", color: "var(--accent)" }} onClick={() => { setNwOpen(true); setTenOpen(false); }}>
                   <span className="ten-dot"><Icon name="plus" /></span><b>{t("nw.title")}</b>
                 </button>
               </div>
@@ -98,15 +107,15 @@ export default function Shell({
           </div>
         </div>
 
-        <nav className="nav">
+        <nav className="nav" aria-label={t("sb.nav")}>
           {groups.map((g) => (
             <div key={g}>
               <div className="nav-h">{t("group." + g)}</div>
               {nav.filter((n) => n.group === g).map((n) => {
-                const active = pathname.startsWith("/" + n.id);
+                const active = isOpenSection(pathname, n.id);
                 return (
-                  <Link key={n.id} href={"/" + n.id} className={active ? "on" : ""}>
-                    <Icon name={n.icon} /><span>{t("nav." + n.id)}</span><span className="kn">{n.k}</span>
+                  <Link key={n.id} href={"/" + n.id} className={active ? "on" : ""} aria-current={active ? "page" : undefined}>
+                    <Icon name={n.icon} /><span>{t("nav." + n.id)}</span>
                   </Link>
                 );
               })}
@@ -118,26 +127,25 @@ export default function Shell({
 
       <div className="main">
         <header className="tb">
-          <button className="ic-btn tb-hamburger" title="Menu" onClick={() => setSbOpen(true)}><Icon name="menu" /></button>
+          <button className="ic-btn tb-hamburger" title={t("tb.menu")} aria-label={t("tb.menu")} onClick={() => setSbOpen(true)}><Icon name="menu" /></button>
           <button className="searchbtn" onClick={() => setCmdk(true)}>
-            <Icon name="search" /><span className="ph">{t("tb.search")}</span><span className="kbd">⌘K</span>
+            <Icon name="search" /><span className="ph">{t("tb.search")}</span><span className="kbd" aria-hidden="true">⌘K</span>
           </button>
           <div className="tb-sp" />
           <JobsIndicator />
           {agent.policy && agent.policy.level !== "off" && (
-            <button className={"agent-tg" + (agent.open ? " on" : "")} onClick={agent.toggle} data-testid="agent-toggle">
-              <Icon name="spark" /><span>{t("ag.toggleTitle")}</span><span className="kbd">⌘J</span>
+            <button className={"agent-tg" + (agent.open ? " on" : "")} aria-pressed={agent.open} onClick={agent.toggle} data-testid="agent-toggle">
+              <Icon name="spark" /><span>{t("ag.toggleTitle")}</span><span className="kbd" aria-hidden="true">⌘J</span>
             </button>
           )}
-          <button className="ic-btn" title="Notifications"><Icon name="bell" /></button>
-          <button className="ic-btn" title="Theme" onClick={toggleTheme}><Icon name="moon" /></button>
+          <button className="ic-btn" title={t(theme === "dark" ? "tb.toLight" : "tb.toDark")} aria-label={t(theme === "dark" ? "tb.toLight" : "tb.toDark")} onClick={toggleTheme}><Icon name={theme === "dark" ? "sun" : "moon"} /></button>
           <div className="lang-tg">
-            <button className={lang === "en" ? "on" : ""} onClick={() => setLang("en")}>EN</button>
-            <button className={lang === "th" ? "on" : ""} onClick={() => setLang("th")}>ไทย</button>
+            <button className={lang === "en" ? "on" : ""} aria-pressed={lang === "en"} onClick={() => setLang("en")}>EN</button>
+            <button className={lang === "th" ? "on" : ""} aria-pressed={lang === "th"} onClick={() => setLang("th")}>ไทย</button>
           </div>
-          <div className="demo-pill"><i /> {connected ? (engine === "wordpress" ? (lang === "th" ? "WORDPRESS · เชื่อมต่อแล้ว" : "WORDPRESS · CONNECTED") : t(onRust ? "tb.connectedRust" : "tb.connected")) : t("tb.offline")}</div>
-          <button className="ic-btn" title="Security" onClick={() => router.push("/account/security")}><Icon name="lock" /></button>
-          <button className="ic-btn" title="Sign out" onClick={logout}><Icon name="logout" /></button>
+          <div className={"demo-pill" + (connected ? "" : " off")}><i aria-hidden="true" /> {connected ? t(engine === "wordpress" ? "tb.connectedWp" : onRust ? "tb.connectedRust" : "tb.connected") : t("tb.offline")}</div>
+          <button className="ic-btn" title={t("tb.security")} aria-label={t("tb.security")} onClick={() => router.push("/account/security")}><Icon name="lock" /></button>
+          <button className="ic-btn" title={t("tb.signOut")} aria-label={t("tb.signOut")} onClick={logout}><Icon name="logout" /></button>
           <div className="avatar" title={user.email}>{initials}</div>
         </header>
         {mfa?.required && !mfa.enrolled && !mfa.overdue && (
@@ -151,15 +159,15 @@ export default function Shell({
         )}
         <div className="body">
           {mfaBlocked ? (
-            <div className="page mfa-block" data-testid="mfa-block">
+            <main className="page mfa-block" data-testid="mfa-block">
               <div className="mfa-block-inner">
                 <div className="mfa-block-h"><Icon name="shield" /><h2>{t("sec.req.blockTitle")}</h2></div>
                 <p className="lead">{t("sec.req.blockDesc")}</p>
                 <Security onEnabled={() => setMfa((m) => (m ? { ...m, overdue: false, enrolled: true } : m))} />
               </div>
-            </div>
+            </main>
           ) : (
-            <div className="page">{children}</div>
+            <main className="page">{children}</main>
           )}
           <AgentPanel />
         </div>

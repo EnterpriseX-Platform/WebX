@@ -18,6 +18,7 @@ export default function ReviewBoard() {
   const [me, setMe] = useState("admin");
   const [busy, setBusy] = useState<number | null>(null);
   const [flash, setFlash] = useState("");
+  const [moveErr, setMoveErr] = useState("");
 
   // Read-only context — lets the panel show "Reviews board" as a context
   // chip while this page is open. No write handlers: submit_for_review
@@ -43,13 +44,19 @@ export default function ReviewBoard() {
   }, [load]);
 
   async function move(rv: Review, to: string) {
-    setBusy(rv.id);
+    setBusy(rv.id); setMoveErr("");
     const hist = Array.isArray(rv.history) ? rv.history : [];
     const entry = { from: rv.stage, to, by: me, at: new Date().toISOString() };
     const id = String(rv.documentId ?? rv.id);
     try {
+      // the card moves to Published only once the entry is: a refused publish (a required field left empty) leaves it where it is, and says why
       if (to === "published" && rv.contentType && rv.documentRef) {
-        await cms.publish.publish(rv.contentType, rv.documentRef).catch(() => {});
+        try { await cms.publish.publish(rv.contentType, rv.documentRef); }
+        catch (e) {
+          const why = e instanceof Error ? e.message.replace(/^.*\bfailed: /, "") : "";
+          setMoveErr(t("rv.pubFailed").replace("{title}", String(rv.title || rv.documentRef)) + (why ? " (" + why + ")" : ""));
+          return;
+        }
       }
       await cms.entries.update(RV_UID, id, { stage: to, history: [...hist, entry] });
       await load();
@@ -99,6 +106,7 @@ export default function ReviewBoard() {
       </div>
 
       {err && <div className="panel"><span className="badge b-warn"><span className="dot" />!</span><span className="muted" style={{ marginLeft: 10 }}>{err}</span></div>}
+      {moveErr && <div className="panel" role="alert"><span className="badge b-warn"><span className="dot" />!</span><span style={{ marginLeft: 10 }}>{moveErr}</span></div>}
       {flash && <div className="panel"><span className="badge b-ok"><Icon name="check" /></span><span style={{ marginLeft: 10 }}>{flash}</span></div>}
 
       {!err && (

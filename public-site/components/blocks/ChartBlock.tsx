@@ -3,6 +3,7 @@
 // description, colour is never the only cue (the focus series is thicker, the
 // others dashed, and every point has a label in the table), and the full
 // numbers are always available in a real <table> below the chart.
+import { useId } from "react";
 import type { Dataset, DatasetField } from "@/lib/cms";
 import { fmtNumber, t, type Locale } from "@/lib/i18n";
 
@@ -47,7 +48,10 @@ function niceRange(vals: number[], invert: boolean): [number, number] {
 }
 
 export default function ChartBlock({ b, dataset, locale }: { b: any; dataset?: Dataset; locale: Locale }) {
-  const id = "dh-chart-" + String(b.id ?? b.datasetKey ?? "x").replace(/\W+/g, "-");
+  // a block from the CMS has its own id; a chart a template adds by dataset key can appear twice on a page (Nu Html Checker,
+  // duplicate ids), so it takes React's id for its place in the page as well
+  const uid = useId().replace(/\W+/g, "");
+  const id = "dh-chart-" + (b.id != null ? String(b.id) : String(b.datasetKey ?? "x") + "-" + uid).replace(/\W+/g, "-");
   const head = (b.eyebrow || b.title || b.intro) && (
     <div className="block__head">
       <div>
@@ -81,7 +85,10 @@ export default function ChartBlock({ b, dataset, locale }: { b: any; dataset?: D
     if (!seriesKeys.includes(k)) seriesKeys.push(k);
   }
   // The dataset's own "focus" value (e.g. the home country) is drawn first and emphasised.
-  const focus = sF?.valueLabels ? Object.keys(sF.valueLabels).find((k) => (sF.valueLabels as any)[k]?.focus) : undefined;
+  // Lines take it from the series field; bars are labelled by the x field, so a bar
+  // chart without a series field takes it from there.
+  const focusF = sF || (b.chartType === "bar" ? xF : undefined);
+  const focus = focusF?.valueLabels ? Object.keys(focusF.valueLabels).find((k) => (focusF.valueLabels as any)[k]?.focus) : undefined;
   if (focus && seriesKeys.includes(focus)) seriesKeys.splice(seriesKeys.indexOf(focus), 1), seriesKeys.unshift(focus);
   const seriesName = (k: string) => (k === "_" ? yLabel : cellText(sF, k, locale));
 
