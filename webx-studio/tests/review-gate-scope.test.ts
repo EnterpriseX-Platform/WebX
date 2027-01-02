@@ -47,6 +47,7 @@ describe("the review that holds an entry back from publishing is the publisher's
     assert.equal(held.status, 409, show(held.json));
     assert.match(held.json.error, HELD);
     assert.deepEqual(published(), [], "the engine was asked to publish what a review holds back");
+    reviews()[0].requestedBy = "someone@globex.test"; // a review is approved by someone other than its filer (review-own-approval.test.ts)
     const approved = await api.put("nan", REVIEW, String(reviews()[0].documentId), { stage: "approved" });
     assert.ok(approved.status < 300, show(approved.json));
     const done = await api.publish("nan", ARTICLE, "art-globex-1");
@@ -204,11 +205,12 @@ describe("a review is filed only on an entry its writer can read", () => {
       assert.equal(reviews()[0].contentType, ARTICLE);
     });
 
-    it("lets a review be changed to name another entry of the writer's own workspace", async () => {
+    it("does not let a review be changed to name another entry, even one of the writer's own workspace (review-own-approval.test.ts)", async () => {
+      // pointed elsewhere, an approved review would let that entry out unreviewed, and an open one would let its own entry out
       own();
       const r = await api.put("ann", REVIEW, "rv-own", { documentRef: "art-abe-1" });
-      assert.ok(r.status < 300, show(r.json));
-      assert.equal(reviews()[0].documentRef, "art-abe-1");
+      assert.equal(r.status, 403, show(r.json));
+      assert.equal(reviews()[0].documentRef, "art-acme-1");
     });
 
     it("lets the stage, the assignee and the notes change without asking about the entry again", async () => {

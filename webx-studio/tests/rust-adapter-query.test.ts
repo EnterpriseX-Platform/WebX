@@ -45,8 +45,8 @@ async function addressOf(query?: EntryQuery): Promise<string> {
 }
 const refused = (e: any) => e instanceof CmsError && e.status === 400;
 
-/** The query string a good query comes to: page, pageSize, sort, status, _q (trimmed), locale, then the filters in the order given, with the
- * values percent-encoded (the workspace's own filter is left out). */
+/** The query string a good query comes to: page, pageSize, sort, status, _q (trimmed), locale, access, then the filters in the order given,
+ * with the values percent-encoded (the workspace's own filter is left out). */
 function before(q?: EntryQuery): string {
   if (!q) return "";
   const parts: string[] = [];
@@ -56,6 +56,7 @@ function before(q?: EntryQuery): string {
   if (q.status) parts.push("status=" + q.status);
   if (q.q && q.q.trim()) parts.push("_q=" + encodeURIComponent(q.q.trim()));
   if (q.locale) parts.push("locale=" + encodeURIComponent(q.locale));
+  if (q.access) parts.push("access=1");
   for (const f of (q.filter || []).filter((f) => f.field !== "tenant" && !f.field.startsWith("tenant."))) {
     const p = f.field.split(".").map((seg) => "[" + seg + "]").join("");
     parts.push("filters" + p + "[$" + f.op + "]=" + encodeURIComponent(String(f.value)));
@@ -81,6 +82,8 @@ const GOOD: [string, EntryQuery | undefined][] = [
   ["a page and a page size of nothing and of the most", { page: 0, pageSize: 100_000 }],
   ["a value with every awkward character", { filter: [{ field: "title", op: "eq", value: "x]&filters[tenant][key][$eq]=other" }], q: "a&b=c#d" }],
   ["a locale is escaped", { locale: "th&status=draft" }],
+  ["a screen that asks which of the entries the person may change", { access: true, sort: "updatedAt:DESC", filter: [{ field: "key", op: "eq", value: "x" }] }],
+  ["and one that does not", { access: false }],
   ["a value that is not text", { filter: [{ field: "n", op: "eq", value: 3 }, { field: "flag", op: "eq", value: true }, { field: "gone", op: "eq", value: null }] }],
 ];
 
@@ -179,6 +182,41 @@ describe("anything else a query names is a 400, and the engine is asked nothing"
   }
 });
 
+describe("which of the listed entries the engine says the person may not change or delete", () => {
+  /** The engine answers the list with two entries and `meta` besides its pagination. */
+  const answering = (meta: Record<string, unknown>) => {
+    globalThis.fetch = (async (input: any) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const body = url.endsWith("/write/_types")
+        ? { data: [{ uid: UID, name: "faq", api: "faq", pluralName: "faqs", attributes: [], localized: true }] }
+        : { data: [{ documentId: "a1" }, { documentId: "b2" }], meta: { pagination: { total: 2, pageCount: 1 }, ...meta } };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+  };
+
+  it("is passed on to a screen that asked", async () => {
+    answering({ cannot: { update: ["a1"], delete: [] } });
+    const listed = await list({ access: true });
+    assert.deepEqual(listed.cannot, { update: ["a1"], delete: [] });
+    assert.deepEqual(listed.data, [{ documentId: "a1" }, { documentId: "b2" }]);
+  });
+
+  it("is not, to one that did not ask", async () => {
+    answering({ cannot: { update: ["a1"], delete: ["a1"] } });
+    assert.ok(!("cannot" in (await list({}))));
+  });
+
+  it("is no answer unless it is two lists of ids, and none at all from an engine that gives none", async () => {
+    const odd: unknown[] = [null, "a1", ["a1"], { update: ["a1"] }, { delete: [] }, { update: "a1", delete: [] }, { update: [1], delete: [] }, { update: ["a1"], delete: [null] }];
+    for (const cannot of odd) {
+      answering({ cannot });
+      assert.ok(!("cannot" in (await list({ access: true }))), show(cannot));
+    }
+    answering({});
+    assert.ok(!("cannot" in (await list({ access: true }))));
+  });
+});
+
 describe("what the engine's list route takes, read from its source where this checkout has it", () => {
   // an export that carries Studio alone has no rust-engine folder
   const src = (file: string) => path.join(__dirname, "..", "..", "rust-engine", "src", file);
@@ -197,5 +235,13 @@ describe("what the engine's list route takes, read from its source where this ch
   it("names a row draft, published or modified, which is what a status may be", { skip }, () => {
     const write = read("write.rs");
     for (const status of ["draft", "published", "modified"]) assert.match(write, new RegExp(`=> "${status}",`), `the engine has no status ${status}`);
+  });
+
+  it("keeps access=1 out of the filters it reads off the query, and answers it on a list with what its check refuses", { skip }, () => {
+    const main = read("main.rs");
+    assert.match(main, /let rest_query = [^\n]*"locale=", "access="\]/, "the list's own parameters");
+    assert.match(main, /q\.get\("access"\) == Some\(&"1"\)/);
+    assert.match(main, /if let Some\(cannot\) = cannot_of\(&ids, \|m, id\| police\(/);
+    assert.match(main, /out\["meta"\]\["cannot"\] = cannot;/);
   });
 });

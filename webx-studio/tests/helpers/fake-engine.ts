@@ -84,6 +84,17 @@ export function engineScopedFromSource(): string[] | null {
   return [...set.matchAll(/'(api::[a-z-]+\.[a-z-]+)'/g)].map((m) => m[1]);
 }
 export const ENGINE_SCOPED = new Set(engineScopedFromSource() ?? ENGINE_SCOPED_COPY);
+/** The types an Author reads every entry of in their workspace, changing only those they made (strapi-cms/src/utils/acting-rules.ts,
+ * READ_WHOLE_WORKSPACE), read from there when this checkout has it and from the copy below when it does not; tests/entry-access.test.ts
+ * keeps the copy equal to the file. */
+export const AUTHOR_READS_WHOLE_COPY = ["api::block-type.block-type", "api::icon.icon"];
+export function authorReadsWholeFromSource(): string[] | null {
+  const file = path.join(PRODUCT, "strapi-cms", "src", "utils", "acting-rules.ts");
+  if (!fs.existsSync(file)) return null;
+  const set = /export const READ_WHOLE_WORKSPACE[^=]*= new Set\(\[([\s\S]*?)\]\);/.exec(fs.readFileSync(file, "utf8"))?.[1] ?? "";
+  return [...set.matchAll(/'(api::[a-z-]+\.[a-z-]+)'/g)].map((m) => m[1]);
+}
+export const AUTHOR_READS_WHOLE = new Set(authorReadsWholeFromSource() ?? AUTHOR_READS_WHOLE_COPY);
 /** The types that have a draft and a published version, read from the content model (which every checkout and export has). The engine
  * answers a publish or an unpublish of any other type with a 500, whoever asks and whichever workspace the row is in (measured). */
 export const PUBLISHABLE = new Set<string>((() => {
@@ -214,10 +225,11 @@ function engine(url: string, init?: RequestInit): Response {
   // engine's default roles hold no content-manager action on them, so a person's own call is refused whatever it asks (a custom role that
   // an operator gave one reads the own workspace's rows of the types that hold no secret, which the engine's own tests ask, not this fake)
   if (PLATFORM.has(uid) && carrier?.email !== ACCOUNTS.scheduler.email && !isSuper) return refuse(403, "ForbiddenError", "Policy Failed");
-  // what the caller's engine role lets them see of a table: an Author, only what they made; an Editor, all, narrowed by the hook where it applies
+  // what the caller's engine role lets them see of a table: an Author, only what they made, besides a read of every entry of their workspace
+  // of the types a page is built from; an Editor, all, narrowed by the hook where it applies
   const reaches = (r: Row): boolean => {
     if (isSuper) return true;
-    if (isAuthor) return r.createdBy === account.id;
+    if (isAuthor) return r.createdBy === account.id || (method === "GET" && AUTHOR_READS_WHOLE.has(uid) && mine !== null && keyOfTenant(r.tenant) === mine);
     return !(ENGINE_SCOPED.has(uid) && mine && keyOfTenant(r.tenant) !== mine);
   };
   // an engine that does not have the attribute: the key is refused, or dropped from what is kept (the call that was recorded above keeps what was sent)
@@ -389,9 +401,10 @@ async function call(who: string, make: (cookie: string) => Promise<Response>): P
   const res = await asMember(who, () => make(cookieFor(who)));
   return { status: res.status, json: await res.json().catch(() => null) };
 }
-type Query = { page?: number; pageSize?: number; sort?: string; filter?: { field: string; op: "eq" | "ne" | "contains" | "gte" | "lte"; value: string }[] };
+type Query = { page?: number; pageSize?: number; sort?: string; filter?: { field: string; op: "eq" | "ne" | "contains" | "gte" | "lte"; value: string }[]; access?: boolean };
 const search = (q?: Query) => {
   const p = new URLSearchParams();
+  if (q?.access) p.set("access", "1");
   if (q?.page) p.set("page", String(q.page));
   if (q?.pageSize) p.set("pageSize", String(q.pageSize));
   if (q?.sort) p.set("sort", q.sort);

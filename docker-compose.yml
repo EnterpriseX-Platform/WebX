@@ -185,6 +185,8 @@ services:
       WEBX_TRUSTED_PROXIES: ${WEBX_TRUSTED_PROXIES:-1}
       # Other origins whose pages may post to Studio's API from a browser (the rest are refused as cross-site; webx-studio/.env.example)
       WEBX_TRUSTED_ORIGINS: ${WEBX_TRUSTED_ORIGINS:-}
+      # "1" lets the person who submitted a review approve it: for a team with a single editor (webx-studio/.env.example)
+      WEBX_ALLOW_SELF_APPROVAL: ${WEBX_ALLOW_SELF_APPROVAL:-}
       # Release scheduler (see the release-scheduler service below): the
       # secret protects POST /api/internal/releases/process-due itself; the
       # STRAPI_SCHEDULER_* pair is the account this process logs in as to

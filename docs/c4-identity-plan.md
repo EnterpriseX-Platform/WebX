@@ -743,7 +743,9 @@ workspace is still `legacy`.** What was built, and where it differs from the lis
 - The base role's content actions (`src/utils/acting-rules.ts`, webx-control's catalogue): admin and editor everything; author reads,
   changes and deletes only what they made (Strapi's Author: the entry's `createdBy`) and does not publish, but reads every block type and
   icon of the workspace, which they place in the pages they build (`READ_WHOLE_WORKSPACE`; the Author role's own read of them carries no
-  is-creator condition, `src/setup.ts`); viewer reads only; a super
+  is-creator condition, `src/setup.ts`; Studio's block type editor and icon manager show those someone else made to use, not to change,
+  as a list asked with `access=1` names them in `EntryList.cannot`, from `governed.entryAccess`, which a Rust workspace's engine answers
+  from its own check); viewer reads only; a super
   admin acting in a workspace everything there; a role the catalogue does not know nothing. An entry made for someone is recorded as
   theirs (`createdBy`, `updatedBy`) where they have a Strapi account. Field policies match the Strapi role the base role stands for
   (admin and editor: Editor; author: Author; viewer: Viewer): the mapping section 5 names.

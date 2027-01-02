@@ -276,7 +276,7 @@ async fn write_api(State(app): State<Shared>, method: Method, headers: HeaderMap
     let owner = who.as_ref().map(|(c, _)| c.uid.clone());
     if parts[0] == "_media" { return media_api(&app, conn, &method, &tenant, &parts[1..], &q, &headers, &body, owner.as_deref()); }
     // what is not a plain parameter (filters[...], sort) goes through the read API's query parser
-    let rest_query = raw.as_deref().unwrap_or("").split('&').filter(|p| !["page=", "pageSize=", "status=", "_q=", "locale="].iter().any(|k| p.starts_with(k))).collect::<Vec<_>>().join("&");
+    let rest_query = raw.as_deref().unwrap_or("").split('&').filter(|p| !["page=", "pageSize=", "status=", "_q=", "locale=", "access="].iter().any(|k| p.starts_with(k))).collect::<Vec<_>>().join("&");
     let parsed = match query::parse(&rest_query) { Ok(p) => p, Err(m) => return error(StatusCode::BAD_REQUEST, "ValidationError", &format!("webx-read-engine: {m}")) };
     let search = q.get("_q").map(|v| query::percent_decode(v));
     let locale = q.get("locale").copied().unwrap_or("th");
@@ -312,7 +312,7 @@ async fn write_api(State(app): State<Shared>, method: Method, headers: HeaderMap
         ("POST", [p, id, "unpublish"]) => eng.unpublish(p, &tenant, locale, id),
         _ => return error(StatusCode::NOT_FOUND, "NotFoundError", "Not Found"),
     };
-    let (out, persist) = match result { Ok(x) => x, Err(e) => return werr(e) };
+    let (mut out, persist) = match result { Ok(x) => x, Err(e) => return werr(e) };
     let mut c = conn.lock().unwrap();
     for op in persist {
         let r = match op {
@@ -328,7 +328,39 @@ async fn write_api(State(app): State<Shared>, method: Method, headers: HeaderMap
             if let Err(m) = store::set_owner(&c, p, &tenant, id, o) { return error(StatusCode::INTERNAL_SERVER_ERROR, "InternalServerError", &m); }
         }
     }
+    // a list asked with access=1, for a screen that offers changing its entries: which of them this person's change, and which their
+    // delete, would be refused, as `police` answers each (Studio reads it: webx-studio lib/cms/governance.ts, entryAccess). Without
+    // webx-control's link the write token alone decides, and nothing is refused
+    if let (Some(a), Some((cl, now)), "GET", [p]) = (&app.acting, &who, method.as_str(), parts.as_slice()) {
+        if q.get("access") == Some(&"1") {
+            drop(c);
+            drop(eng);
+            let ids: Vec<String> = out["data"].as_array().map(|rows| rows.iter().filter_map(|r| r["documentId"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+            if let Some(cannot) = cannot_of(&ids, |m, id| police(&app, a, conn, cl, *now, m, &tenant, &[*p, id])) {
+                out["meta"]["cannot"] = cannot;
+            }
+        }
+    }
     Json(out).into_response()
+}
+
+/// For EntryList.cannot (webx-studio lib/cms/types.ts): the documentIds among `ids` whose change, and those whose delete, `check` refuses
+/// the person (403). A check that cannot be answered now (any other answer: webx-control not reached for a custom role) is asked no
+/// more, and then there is no answer, as Studio gives none.
+fn cannot_of(ids: &[String], check: impl Fn(&Method, &str) -> Option<Response>) -> Option<Value> {
+    let mut answer = Map::new();
+    for (key, method) in [("update", Method::PUT), ("delete", Method::DELETE)] {
+        let mut refused = Vec::new();
+        for id in ids {
+            match check(&method, id) {
+                None => {}
+                Some(r) if r.status() == StatusCode::FORBIDDEN => refused.push(Value::String(id.clone())),
+                Some(_) => return None,
+            }
+        }
+        answer.insert(key.into(), Value::Array(refused));
+    }
+    Some(Value::Object(answer))
 }
 
 /// R4, /write/_media: upload (raw body, ?name=), library list, edit, delete. Tenant-scoped.
@@ -659,5 +691,41 @@ mod tests {
         assert_eq!(get("/uploads/acme/a-drawing.svg").into_string().unwrap(), svg, "the file itself is served unchanged");
         drop(rt);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_list_asked_for_access_names_the_entries_whose_change_or_delete_the_person_is_refused() {
+        let conn = db::Connection::open_in_memory().unwrap();
+        store::create_tables(&conn).unwrap();
+        for (id, owner) in [("ann-1", "u-ann"), ("ava-1", "u-ava")] {
+            store::set_owner(&conn, "block-types", "acme", id, owner).unwrap();
+        }
+        let app = App { eng: RwLock::new(write::Engine::new(snap())), conn: Some(Mutex::new(conn)), uploads: String::new(), acting: None };
+        // no webx-control is reached: only a custom role is read there, and these people have none
+        let a = acting::Acting::new(acting::Config::for_tests("http://127.0.0.1:9"));
+        let conn = app.conn.as_ref().unwrap();
+        let who = |role: &str, uid: &str| acting::Claims {
+            email: format!("{uid}@acme.test"), uid: uid.into(), tenant: "acme".into(), role: Some(role.into()), custom_role: None, super_admin: false,
+        };
+        let ids: Vec<String> = ["ann-1", "ava-1", "nobodys-1"].iter().map(|s| s.to_string()).collect();
+        let asked = std::cell::Cell::new(0);
+        let cannot = |c: &acting::Claims| cannot_of(&ids, |m, id| { asked.set(asked.get() + 1); police(&app, &a, conn, c, 0, m, "acme", &["block-types", id]) });
+        // an author changes and deletes only what was made for them: not another's entry, nor one made for no one
+        assert_eq!(cannot(&who("author", "u-ava")), Some(json!({"update": ["ann-1", "nobodys-1"], "delete": ["ann-1", "nobodys-1"]})));
+        // an editor and an admin change them all, a viewer none of them, and a super admin acting in the workspace all of them
+        for role in ["editor", "admin"] {
+            assert_eq!(cannot(&who(role, "u-ed")), Some(json!({"update": [], "delete": []})), "{role}");
+        }
+        assert_eq!(cannot(&who("viewer", "u-vi")), Some(json!({"update": ids.clone(), "delete": ids.clone()})));
+        let mut operator = who("viewer", "u-op");
+        operator.super_admin = true;
+        assert_eq!(cannot(&operator), Some(json!({"update": [], "delete": []})));
+        // a custom role is read from webx-control, which is not reached here: the check cannot be answered, is asked once, and there is
+        // no answer
+        let mut looker = who("editor", "u-lo");
+        looker.custom_role = Some("looker".into());
+        asked.set(0);
+        assert_eq!(cannot(&looker), None);
+        assert_eq!(asked.get(), 1);
     }
 }

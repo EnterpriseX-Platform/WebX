@@ -46,9 +46,14 @@ export default function AssistantBlock({ b, tenant, locale }: { b: any; tenant: 
     }
   }
   const submit = (e: FormEvent) => { e.preventDefault(); ask(q); };
+  // what a page served without React needs to answer the same way (scripts/static-pages.mjs)
+  const stand = JSON.stringify({ tenant, locale, t: {
+    asking: t("asking", locale), askError: t("askError", locale), noAnswer: t("noAnswer", locale), quoted: t("quoted", locale),
+    sources: t("sources", locale), aiNote: b.disclaimer || t("aiNote", locale),
+  } });
 
   return (
-    <section className="block dh-block dh-ask" aria-labelledby={hid}>
+    <section className="block dh-block dh-ask" aria-labelledby={hid} data-wx-assist={stand}>
       <div className="block__head"><div>
         <span className="eyebrow">{b.eyebrow || "AI · BETA"}</span>
         <h2 id={hid}>{b.title || t("askLabel", locale)}</h2>

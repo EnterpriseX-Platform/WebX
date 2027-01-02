@@ -723,8 +723,8 @@ async fn assist_ask(State(app): State<Shared>, headers: HeaderMap, RawQuery(raw)
     }
     let en = v.get("locale").and_then(Value::as_str) == Some("en");
     let (key, engine, url) = match engine_of(&app, raw.as_deref()) { Ok(x) => x, Err(r) => return r };
-    // the default workspace's pages are at the root of the site, the others' under their key
-    let root = registry::default_key(&app.conn.lock().unwrap()).unwrap_or_default();
+    // the root workspace's pages are at the root of the site, the others' under their key (WEBX_SITE_ROOT, else the default)
+    let root = registry::site_root_key(&app.conn.lock().unwrap());
     let settings = app.assist.clone();
     let answer = tokio::task::spawn_blocking(move || {
         let docs = settings.corpus_of(&engine, url.as_deref(), &key, en, &root);

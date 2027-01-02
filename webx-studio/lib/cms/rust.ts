@@ -41,6 +41,16 @@ const NAME = /^[A-Za-z0-9_]{1,64}$/;
 const SORT = /^[A-Za-z0-9_]{1,64}(:(asc|desc))?(,[A-Za-z0-9_]{1,64}(:(asc|desc))?){0,4}$/i;
 const STATUSES = new Set(["draft", "published", "modified"]);
 
+/** The engine's answer to `access=1` (rust-engine src/main.rs, cannot_of): which listed entries it would refuse this person a change and
+ * a delete of. Anything else (an engine that does not answer it, or a malformed answer) is no answer. */
+function refusedIds(v: unknown): { update: string[]; delete: string[] } | undefined {
+  const ids = (x: unknown) => (Array.isArray(x) && x.every((id) => typeof id === "string") ? (x as string[]) : null);
+  const o = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+  const update = o ? ids(o.update) : null;
+  const remove = o ? ids(o.delete) : null;
+  return update && remove ? { update, delete: remove } : undefined;
+}
+
 export function createRustAdapter(cfg: RustAdapterConfig): CmsAdapter {
   const base = cfg.baseUrl.replace(/\/$/, "");
   let types: Promise<ContentTypeInfo[]> | undefined;
@@ -88,6 +98,8 @@ export function createRustAdapter(cfg: RustAdapterConfig): CmsAdapter {
     }
     if (q.q && q.q.trim()) parts.push("_q=" + encodeURIComponent(q.q.trim()));
     if (q.locale) parts.push("locale=" + encodeURIComponent(q.locale));
+    // the engine answers, for each listed entry, whether its check would refuse this person a change or a delete (EntryList.cannot)
+    if (q.access) parts.push("access=1");
     for (const f of q.filter || []) {
       const segs = typeof f?.field === "string" ? f.field.split(".") : [];
       if (!segs.length || segs.length > 4 || !segs.every((s) => NAME.test(s))) throw new CmsError("A filter names a field by letters, digits and dots", 400);
@@ -117,7 +129,8 @@ export function createRustAdapter(cfg: RustAdapterConfig): CmsAdapter {
         const qs = queryString(query);
         const j = await call("GET", (await plural(uid)) + qs);
         const rows: T[] = j.data ?? [];
-        return { data: rows, total: j.meta?.pagination?.total ?? rows.length, pageCount: j.meta?.pagination?.pageCount ?? 1 };
+        const cannot = query?.access ? refusedIds(j.meta?.cannot) : undefined;
+        return { data: rows, total: j.meta?.pagination?.total ?? rows.length, pageCount: j.meta?.pagination?.pageCount ?? 1, ...(cannot ? { cannot } : {}) };
       },
       async get<T = any>(uid: string, id: string, opts?: { locale?: string }): Promise<T | null> {
         const seg = pathSegment(id);

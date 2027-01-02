@@ -18,6 +18,7 @@ function buildListQuery(q?: EntryQuery): string {
   if (q.status) parts.push("status=" + q.status);
   if (q.q && q.q.trim()) parts.push("q=" + encodeURIComponent(q.q.trim()));
   if (q.filter && q.filter.length) parts.push("filter=" + encodeURIComponent(JSON.stringify(q.filter)));
+  if (q.access) parts.push("access=1");
   return parts.length ? "?" + parts.join("&") : "";
 }
 

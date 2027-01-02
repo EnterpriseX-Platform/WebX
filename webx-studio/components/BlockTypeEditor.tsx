@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import Icon from "./Icon";
 import { useLang } from "./LangProvider";
 import { cms, CmsError } from "@/lib/cms";
@@ -158,6 +158,9 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
   const [showMarket, setShowMarket] = useState(false);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ t: string; ok: boolean } | null>(null);
+  // the listed types this person may not change, and those they may not delete (EntryList.cannot): an Author's view of the types
+  // someone else made
+  const [cannot, setCannot] = useState<{ update: string[]; delete: string[] }>({ update: [], delete: [] });
   const [mode, setMode] = useState<"visual" | "advanced">("visual");
   const [elems, setElems] = useState<Elem[]>([]);
   const [dragNewElem, setDragNewElem] = useState<ElemKind | null>(null);
@@ -176,8 +179,12 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
   // for a workspace's people: the tenant hook's own filter never lets one through to them. An Author reads every block type of the
   // workspace, as the other roles do, and changes only those they made (strapi-cms src/utils/acting-rules.ts, READ_WHOLE_WORKSPACE, and
   // src/setup.ts, ensureAuthorsReadWholeWorkspace; the Rust engine lets an author read every entry of the workspace).
-  // The shared library's entries are such types; the Marketplace lists them (the library, below).
-  const listTypes = async (): Promise<BlockType[]> => (await cms.entries.list<any>(BT_UID, { pageSize: 100, sort: "updatedAt:DESC" })).data.map(mapBt);
+  // The shared library's entries are such types; the Marketplace lists them (the library, below). The list also says which of the types
+  // this person may not change or delete (`access`), so that the editor shows those as they are, to use and not to change.
+  const listTypes = async (): Promise<{ types: BlockType[]; cannot: { update: string[]; delete: string[] } }> => {
+    const listed = await cms.entries.list<any>(BT_UID, { pageSize: 100, sort: "updatedAt:DESC", access: true });
+    return { types: listed.data.map(mapBt), cannot: listed.cannot ?? { update: [], delete: [] } };
+  };
   // The Marketplace is the shared block library: the block types workspaces shared, each with the name of the workspace that shared it,
   // which Studio reads for every workspace on the platform's own account (lib/cms/governance.ts, blockLibrary). An installation that has
   // no library (no Strapi, as on a Rust-only one) has no Marketplace and no Share button.
@@ -244,7 +251,7 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
 
   // read again when the workspace changes: the governed route reads the session's
   const load = async () => {
-    try { setList(await listTypes()); } catch {}
+    try { const listed = await listTypes(); setList(listed.types); setCannot(listed.cannot); } catch {}
   };
   useEffect(() => { load(); loadLibrary(); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantKey]);
@@ -272,6 +279,10 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
     }
     setMode("visual");
   }
+  // a type this person may not change is shown as it is: its controls take no input and look it (a disabled fieldset, dimmed, with no
+  // frame of its own), the layout's elements are not dragged, which a disabled fieldset does not stop, and no Save is offered
+  const readOnly = Boolean(cur?.docId && cannot.update.includes(cur.docId));
+  const lockStyle: CSSProperties = { border: 0, padding: 0, margin: 0, minWidth: 0, ...(readOnly ? { opacity: 0.72 } : {}) };
   const setF = (patch: Partial<BlockType>) => setCur((c) => ({ ...(c as BlockType), ...patch }));
   const setField = (i: number, patch: Partial<Field>) => setCur((c) => ({ ...(c as BlockType), fieldsSchema: (c!.fieldsSchema || []).map((f, j) => (j === i ? { ...f, ...patch } : f)) }));
   const addField = () => setCur((c) => ({ ...(c as BlockType), fieldsSchema: [...(c!.fieldsSchema || []), { key: "field" + ((c!.fieldsSchema || []).length + 1), label: "", type: "text" }] }));
@@ -340,6 +351,7 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
                 {list.map((b) => (
                   <button key={b.docId} className={"ctype" + (cur?.docId === b.docId ? " on" : "")} onClick={() => openType(b)}>
                     <Icon name={b.icon || "grid"} /><span>{b.name}</span>
+                    {b.docId && cannot.update.includes(b.docId) && <span role="img" aria-label={t("bt.readonly")} title={t("bt.readonly")} style={{ marginLeft: "auto", display: "inline-flex", opacity: 0.55 }}><Icon name="lock" /></span>}
                   </button>
                 ))}
               </>
@@ -370,19 +382,23 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
           <div className="bt-form">
             {!cur ? <div className="muted" style={{ padding: 30, textAlign: "center" }}>{t("bt.empty")}</div> : (
               <>
-                <div className="fld"><label>{t("bt.name")}</label><input value={cur.name} onChange={(e) => setF({ name: e.target.value })} placeholder="Pricing, Testimonial…" /></div>
-                <div className="fld">
-                  <label>{t("bt.icon")}</label>
-                  <div className="bt-icons">{ICONS.map((ic) => <button key={ic} className={cur.icon === ic ? "on" : ""} onClick={() => setF({ icon: ic })}><Icon name={ic} /></button>)}</div>
-                </div>
+                {readOnly && <div className="muted" role="note" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, marginBottom: 10 }}><Icon name="lock" />{t("bt.readonly")}</div>}
+                <fieldset disabled={readOnly} style={lockStyle}>
+                  <div className="fld"><label>{t("bt.name")}</label><input value={cur.name} onChange={(e) => setF({ name: e.target.value })} placeholder="Pricing, Testimonial…" /></div>
+                  <div className="fld">
+                    <label>{t("bt.icon")}</label>
+                    <div className="bt-icons">{ICONS.map((ic) => <button key={ic} className={cur.icon === ic ? "on" : ""} onClick={() => setF({ icon: ic })}><Icon name={ic} /></button>)}</div>
+                  </div>
+                </fieldset>
 
                 <div className="seg" style={{ marginBottom: 10 }}>
                   <button className={mode === "visual" ? "on" : ""} onClick={switchToVisual}>{t("bt.modevisual")}</button>
                   <button className={mode === "advanced" ? "on" : ""} onClick={() => setMode("advanced")}>{t("bt.modeadvanced")}</button>
                 </div>
 
+                <fieldset disabled={readOnly} style={lockStyle}>
                 {mode === "visual" ? (
-                  <div className="fld">
+                  <div className="fld" style={readOnly ? { pointerEvents: "none" } : undefined}>
                     <label>{t("bt.layout")}</label>
                     <div className="vb-add-grid" style={{ marginBottom: 10 }}>
                       {PREFABS.map((p) => (
@@ -459,14 +475,15 @@ export default function BlockTypeEditor({ tenantKey, onClose, onSaved }: { tenan
                     </div>
                   </>
                 )}
+                </fieldset>
 
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6, flexWrap: "wrap" }}>
-                  <button className="btn btn--p" onClick={save} disabled={saving || !cur.name.trim()}>{saving ? t("bt.saving") : t("bt.save")}</button>
+                  {!readOnly && <button className="btn btn--p" onClick={save} disabled={saving || !cur.name.trim()}>{saving ? t("bt.saving") : t("bt.save")}</button>}
                   {cur.docId && library?.available && library.mayShare && (
                     <button className="btn btn--g" onClick={shareToLibrary} disabled={saving || !cur.name.trim()}><Icon name="users" />{sharedEntry ? t("bt.updateshared") : t("bt.shareglobal")}</button>
                   )}
                   {sharedEntry?.mayWithdraw && <button className="btn btn--g" onClick={() => withdraw(sharedEntry)}>{t("bt.unshare")}</button>}
-                  {cur.docId && <button className="btn btn--g" onClick={removeType}><Icon name="trash" />{t("bt.delete")}</button>}
+                  {cur.docId && !cannot.delete.includes(cur.docId) && <button className="btn btn--g" onClick={removeType}><Icon name="trash" />{t("bt.delete")}</button>}
                   {msg && !(showMarket && library?.available) && <span className={"toast-in " + (msg.ok ? "ok" : "bad")}>{msg.t}</span>}
                 </div>
               </>

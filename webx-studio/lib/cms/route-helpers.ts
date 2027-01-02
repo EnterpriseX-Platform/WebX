@@ -52,6 +52,7 @@ export function parseQuery(search: URLSearchParams) {
     status: (search.get("status") as "draft" | "published" | "") || undefined,
     q: search.get("q") || undefined,
     filter,
+    access: search.get("access") === "1" || undefined,
   };
 }
 

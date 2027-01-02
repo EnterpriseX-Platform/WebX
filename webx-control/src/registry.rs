@@ -125,6 +125,22 @@ pub fn default_key_named(conn: &Connection, named: Option<&str>) -> Option<Strin
     conn.query_row("SELECT key FROM tenants ORDER BY seq LIMIT 1", [], |r| r.get(0)).ok()
 }
 
+/// The tenant whose pages are at the root of the public site, which the assistant's links follow (assist.rs): WEBX_SITE_ROOT
+/// (read once) when it is set, where empty means none, every workspace's pages being under its own key;
+/// else the default tenant.
+pub fn site_root_key(conn: &Connection) -> String {
+    static SET: OnceLock<Option<String>> = OnceLock::new();
+    site_root_from(SET.get_or_init(|| std::env::var("WEBX_SITE_ROOT").ok()).as_deref(), || default_key(conn))
+}
+
+/// `set` (trimmed, in lower case, "" for none) when there is one, else the default tenant.
+pub fn site_root_from(set: Option<&str>, default: impl FnOnce() -> Option<String>) -> String {
+    match set {
+        Some(k) => k.trim().to_lowercase(),
+        None => default().unwrap_or_default(),
+    }
+}
+
 pub fn get(conn: &Connection, key: &str) -> Result<Option<Tenant>, String> {
     let row = conn
         .query_row("SELECT key, engine, public_template, engine_url, resolve FROM tenants WHERE key=?1", params![key], |r| {
@@ -204,6 +220,14 @@ pub fn import(conn: &Connection, snapshot: &Value, now: &str) -> Result<usize, S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_site_root_is_the_setting_when_there_is_one() {
+        assert_eq!(super::site_root_from(None, || Some("acme".into())), "acme", "unset: the default tenant");
+        assert_eq!(super::site_root_from(Some(""), || Some("acme".into())), "", "empty: no workspace at the root");
+        assert_eq!(super::site_root_from(Some(" Initech "), || Some("acme".into())), "initech");
+        assert_eq!(super::site_root_from(None, || None), "");
+    }
+
     #[test]
     fn held_record_fields_win_and_the_registry_keeps_its_own() {
         let stored = json!({"key": "acme", "name": "Old", "engine": "rust", "brand": {"primaryColor": "#000000"}, "footerColumns": []});

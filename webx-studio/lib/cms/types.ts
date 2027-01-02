@@ -23,12 +23,18 @@ export type EntryQuery = {
    * (see @strapi/content-manager's collection-types controller). Omitted
    * entirely for non-localized types. */
   locale?: string;
+  /** For a screen that offers changing what it lists: also answer which of the listed entries this person may not change or delete
+   * (EntryList.cannot). */
+  access?: boolean;
 };
 
 export type EntryList<T = any> = {
   data: T[];
   total: number;
   pageCount: number;
+  /** Answered when EntryQuery.access asks it: the documentIds of the listed entries this person may not change, and of those they may
+   * not delete, as a change and a delete of each are answered (lib/cms/governance.ts, entryAccess). Left out, nothing is known of it. */
+  cannot?: { update: string[]; delete: string[] };
 };
 
 export type ContentTypeInfo = {

@@ -87,6 +87,50 @@ describe("the block type editor's and the icon manager's save and delete", () =>
   });
 });
 
+describe("the block type editor and the icon manager, for an entry the person may not change", () => {
+  // the governed list says which of the listed entries the person may not change or delete (lib/cms/governance.ts, entryAccess;
+  // tests/entry-access.test.ts): the two screens show those entries to use, with the form closed to input and the reason given, and
+  // offer no Save or Delete of them
+  const SCREENS = [["components/BlockTypeEditor.tsx", "BT_UID", "bt\\.readonly"], ["components/IconManager.tsx", "ICON_UID", "ic\\.readonly"]] as const;
+
+  it("ask the list for it, and keep what it says", () => {
+    for (const [file, uid] of SCREENS) {
+      const src = read(file);
+      assert.match(src, new RegExp(`cms\\.entries\\.list<any>\\(${uid}, \\{ pageSize: 100, sort: "updatedAt:DESC", access: true \\}\\)`), file);
+      assert.match(src, /listed\.cannot \?\? \{ update: \[\], delete: \[\] \}/, file);
+    }
+  });
+
+  it("close the open entry's form to input, say why, and offer no Save or Delete the person may not make", () => {
+    for (const [file, , note] of SCREENS) {
+      const src = read(file);
+      assert.match(src, /const readOnly = Boolean\(cur\?\.docId && cannot\.update\.includes\(cur\.docId\)\);/, file);
+      const opened = src.match(/<fieldset disabled=\{readOnly\} style=\{lockStyle\}>/g) ?? [];
+      assert.ok(opened.length >= 1, file);
+      assert.equal((src.match(/<\/fieldset>/g) ?? []).length, opened.length, file + ": each is closed");
+      assert.match(src, new RegExp(`\\{readOnly && <div className="muted" role="note"[^\\n]*\\{t\\("${note}"\\)\\}`), file);
+      assert.match(src, /\{!readOnly && <button className="btn btn--p" onClick=\{save\}/, file + ": Save");
+      assert.equal((src.match(/onClick=\{save\}/g) ?? []).length, 1, file + ": no other Save");
+      assert.match(src, /\{cur\.docId && !cannot\.delete\.includes\(cur\.docId\) && <button/, file + ": Delete");
+      assert.match(read("lib/i18n.ts"), new RegExp(`"${note}": \\{ en: "[^"]+", th: "[^"]+" \\}`));
+    }
+  });
+
+  it("close the whole of a block type: its name and icon, its layout, which is not dragged either, and its fields and template", () => {
+    const editor = read("components/BlockTypeEditor.tsx");
+    const form = editor.slice(editor.indexOf('<div className="bt-form">'), editor.indexOf('{cur && mode === "visual" && ('));
+    const closed = form.split(/<fieldset disabled=\{readOnly\} style=\{lockStyle\}>/).slice(1).map((part) => part.slice(0, part.indexOf("</fieldset>"))).join("\n");
+    for (const control of ['placeholder="Pricing, Testimonial…"', 'className="bt-icons"', "{PREFABS.map(", "onClick={addField}", "onChange={(e) => setF({ template: e.target.value })}"]) {
+      assert.ok(closed.includes(control), control);
+    }
+    assert.match(form, /\{mode === "visual" \? \(\s*<div className="fld" style=\{readOnly \? \{ pointerEvents: "none" \} : undefined\}>/);
+  });
+
+  it("offer no other picture for an icon the person may not change", () => {
+    assert.match(read("components/IconManager.tsx"), /\{!readOnly && \(\s*<label className="btn btn--g" style=\{\{ cursor: "pointer" \}\}>\s*<Icon name="img" \/>/);
+  });
+});
+
 describe("publishIfKeptAsDraft", () => {
   let calls: { url: string; method: string }[] = [];
   let status = 200;

@@ -36,6 +36,14 @@ pub struct Config {
     engine_token: String,
 }
 
+#[cfg(test)]
+impl Config {
+    /// A link to a webx-control at `base`, for a test that reads nothing from it (only a custom role is read there).
+    pub fn for_tests(base: &str) -> Config {
+        Config { base: base.into(), engine_token: "test".into() }
+    }
+}
+
 /// The engine's link to webx-control, or None when this check is off.
 pub fn config_from_env() -> Option<Config> {
     let base = std::env::var("WEBX_CONTROL_URL").unwrap_or_default().trim().trim_end_matches('/').to_string();

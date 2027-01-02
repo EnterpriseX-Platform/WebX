@@ -71,6 +71,7 @@ Everything else is an environment variable:
 | `WEBX_SMTP_URL`, `WEBX_MAIL_FROM` | the mail server and sender for the forms' mail | mail is queued and kept, not sent |
 | `WEBX_COMPLAINT_NOTIFY_EMAIL` | where a new complaint is reported | staff are not mailed |
 | `WEBX_DEFAULT_TENANT` | the key of the default workspace: the one a request that names no workspace is answered for | the first workspace registered |
+| `WEBX_SITE_ROOT` | the workspace whose pages are at the root of the public site, which the assistant's source links follow; empty for none, every workspace under its own key | the default workspace |
 | `WEBX_REF_PREFIX` | what a form's reference number begins with, for a workspace that has set none of its own: a capital letter followed by 1 to 11 capitals or digits | `REF` |
 | `WEBX_ENGINE_URL` | where the site assistant reads a Strapi workspace's content (a workspace's own `engineUrl` wins) | `http://localhost:1337` |
 | `LITELLM_URL`, `LITELLM_KEY`, `LITELLM_MODEL`, `LITELLM_ASK_MODEL`, `LITELLM_TIMEOUT_MS` | the model behind the site assistant | the assistant quotes the best passage |

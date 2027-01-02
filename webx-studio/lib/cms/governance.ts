@@ -33,6 +33,7 @@ import { wordpressAdapter, ensureWtenantTerm, wordpressFieldNames } from "./word
 import { createRustAdapter } from "./rust";
 import { engineAuth, releaseToken } from "../engineAuth";
 import { CmsError } from "./types";
+import { APPROVING_STAGES, CREATED_APPROVED_MESSAGE, OWN_APPROVAL_MESSAGE, TARGET_CHANGE_MESSAGE, createdApprovedRefused, ownApprovalRefused, targetChanged } from "../reviewRules";
 import { controlAuditConfig, createControlAuditAdapter } from "./audit-store";
 import { CONTROL_READ_COLLECTIONS, createControlRecordsAdapter, fetchControlFile, heldCollections } from "./records-store";
 import { compare, controlConsentQuery, DEEPEST, engineCopiesOff, firstRows, mergedList } from "./consent-merge";
@@ -2926,6 +2927,27 @@ async function assertReleaseItemsReadable(id: string | null, data: Record<string
     }
   }
 }
+/** Who submitted a review's round: the person signed in, never a name the request carries, so the approval rule compares real people.
+ * Studio's own server code may name the machine that drafted it (AI translate), which a person then approves like anyone's request. */
+function reviewRequester(user: { email?: string | null }, requester?: string): string {
+  if (typeof requester === "string" && requester.trim()) return requester.trim();
+  return String(user?.email || "").trim() || "unknown";
+}
+/** A review's update, against the stored review (lib/reviewRules.ts): the entry it names is kept, whoever moves it into "in_review" becomes
+ * the submitter of the round, and that person does not approve it. The stored review is read on the scheduler's credential, like
+ * assertReviewTargetReadable; a failure to read it refuses the write (the engine's error), and one that is not there is left to
+ * tenantGuard's answer. Returns the update with requestedBy set or dropped. */
+async function reviewUpdate(id: string, data: Record<string, any>, user: { email?: string | null }): Promise<Record<string, any>> {
+  const d: Record<string, any> = { ...data };
+  delete d.requestedBy; // never from the request
+  if (d.stage === "in_review") d.requestedBy = reviewRequester(user);
+  const asks = "contentType" in d || "documentRef" in d || (typeof d.stage === "string" && APPROVING_STAGES.has(d.stage));
+  if (!asks) return d;
+  const stored: any = await strapiBookkeeping(() => bookkeepingAdapter(REVIEW_UID).entries.get(REVIEW_UID, id));
+  if (targetChanged(stored, d)) throw new CmsError(TARGET_CHANGE_MESSAGE, 403);
+  if (ownApprovalRefused(stored, d, user?.email)) throw new CmsError(OWN_APPROVAL_MESSAGE, 403);
+  return d;
+}
 /** What a review may name: an entry its writer can read, the question a release's items are asked, for the same reason. `documentRef` is
  * a plain string that anyone who writes reviews can fill with the id of any entry of any workspace, and a review in progress holds that
  * entry back from publishing: filed on another workspace's entry it would stop that workspace publishing it, and its editors could neither
@@ -3246,6 +3268,47 @@ export async function assertControlContentWrite(uid: string | null, what: string
   const strapiMay = checked || Boolean(user?.roles.some((r) => r === "Editor" || r === "Super Admin"));
   if (controlMay && strapiMay) return;
   throw new CmsError(`Your role cannot ${what} with this sign-in yet.`, 403);
+}
+
+/** Whether this person changes and deletes only what their engine account made, in a Strapi workspace (governed.entryAccess): an
+ * Author. Through a session webx-control made, by the role there, where Strapi holds the call to it (strapiChecksActing; where it does
+ * not, an Author writes nothing: assertControlContentWrite); through the engine's own sign-in, by the account's Strapi roles (the Author
+ * role's change and delete carry Strapi's is-creator condition). */
+async function changesOnlyOwnOnStrapi(user: CurrentUser, eff: Tenant | null): Promise<boolean> {
+  if (user.isSuperAdmin || !eff || (eff.engine && eff.engine !== "strapi")) return false;
+  const cs = await controlSessionOrRefuse();
+  if (cs) return cs.role === "author" && engineChecksRole("strapi");
+  return user.roles.includes("Author") && !user.roles.some((r) => r === "Editor" || r === "Super Admin");
+}
+
+/** governed.entryAccess's answer: the listed entries this person may not change, and those they may not delete, answered as update and
+ * remove answer a change and a delete, so that no change is offered that would only answer 403. Studio's own checks hold for every
+ * entry: what the sign-in may write (assertControlContentWrite) and a custom role. Who made an entry is the engine's to say. The Rust
+ * engine answers for each entry itself (rust-engine src/main.rs, police). Strapi names each entry's maker (createdBy: the account, or its
+ * id), and an Author there changes and deletes only what their engine account made (changesOnlyOwnOnStrapi), the account currentUser's
+ * id is: an entry Strapi names no maker for (null) is no one's, so not theirs. An entry that comes with no word of its maker at all is
+ * the engine's to answer, and is not listed. */
+async function refusedOf(uid: string, listed: EntryList): Promise<{ update: string[]; delete: string[] }> {
+  const user = await requireUser();
+  const eff = await resolveEffectiveTenant(user.email);
+  const ids = (listed.data as any[]).map((e) => (e?.documentId != null ? String(e.documentId) : null)).filter((id): id is string => id !== null);
+  const writes = await lets(() => assertControlContentWrite(uid, "change content"));
+  const crp = await resolveCustomRolePermissions(user, eff, uid);
+  const update = new Set<string>(writes && (!crp || crp.update) ? [] : ids);
+  const remove = new Set<string>(writes && (!crp || crp.delete) ? [] : ids);
+  for (const id of listed.cannot?.update ?? []) update.add(id);
+  for (const id of listed.cannot?.delete ?? []) remove.add(id);
+  if (await changesOnlyOwnOnStrapi(user, eff)) {
+    for (const e of listed.data as any[]) {
+      if (!e || typeof e !== "object" || e.documentId == null || !("createdBy" in e)) continue;
+      const maker = e.createdBy !== null && typeof e.createdBy === "object" ? e.createdBy.id : e.createdBy;
+      if (maker == null || String(maker) !== String(user.id)) {
+        update.add(String(e.documentId));
+        remove.add(String(e.documentId));
+      }
+    }
+  }
+  return { update: ids.filter((id) => update.has(id)), delete: ids.filter((id) => remove.has(id)) };
 }
 
 const MANAGED_UIDS = new Set([TENANT_UID, FIELD_POLICY_UID, CUSTOM_ROLE_UID]);
@@ -5200,6 +5263,19 @@ export const governed = {
       return cms.entries.list<T>(uid, query);
     });
   },
+  /** For a screen that offers changing what it lists: which of the listed entries this person may not change, and which they may not
+   * delete (EntryList.cannot; refusedOf). Where a check cannot be answered now (webx-control not reached, say), the list goes without
+   * it, and each change is answered when it is made. */
+  async entryAccess<T = any>(uid: string, listed: EntryList<T>): Promise<EntryList<T>> {
+    // a background job's owner: no screen asks for them
+    if (actingSession()) return listed;
+    try {
+      return { ...listed, cannot: await refusedOf(uid, listed) };
+    } catch (e) {
+      if (e instanceof CmsError) return listed;
+      throw e;
+    }
+  },
   async get<T = any>(uid: string, id: string, opts?: { locale?: string }): Promise<T | null> {
     assertEntryRef(uid, id);
     await assertControlReachable(uid, "read");
@@ -5313,7 +5389,9 @@ export const governed = {
     headers.set("cache-control", "private, no-store");
     return new Response(r.body, { status: 200, headers });
   },
-  async create<T = any>(uid: string, data: Record<string, any>): Promise<T> {
+  /** `opts.requester` is for Studio's own server code only (AI translate files its draft as "AI translate"): the browser's route and
+   *  the agent's tools call this with two arguments, so a review they file is always the signed-in person's (reviewRequester). */
+  async create<T = any>(uid: string, data: Record<string, any>, opts?: { requester?: string }): Promise<T> {
     assertContentType(uid);
     await assertControlReachable(uid);
     assertActingUid(uid);
@@ -5334,7 +5412,11 @@ export const governed = {
       d = canonicalReleaseTime(d);
       await assertReleaseItemsReadable(null, d);
     }
-    if (uid === REVIEW_UID) await assertReviewTargetReadable(null, d);
+    if (uid === REVIEW_UID) {
+      if (createdApprovedRefused(d)) throw new CmsError(CREATED_APPROVED_MESSAGE, 403);
+      d = { ...d, requestedBy: reviewRequester(user, opts?.requester) };
+      await assertReviewTargetReadable(null, d);
+    }
     // a release scheduled on a Rust workspace publishes as the person who scheduled it, which they vouch for with the release's own id
     // (vouchForRelease): so it is made first, and scheduled after
     if (uid === RELEASE_UID && eff?.engine === "rust" && d.state === "scheduled") {
@@ -5384,7 +5466,10 @@ export const governed = {
       d = canonicalReleaseTime(d);
       await assertReleaseItemsReadable(id, d);
     }
-    if (uid === REVIEW_UID) await assertReviewTargetReadable(id, d);
+    if (uid === REVIEW_UID) {
+      await assertReviewTargetReadable(id, d);
+      d = await reviewUpdate(id, d, user);
+    }
     const result = await withContentAdapter(uid, async (cms) => {
       await tenantGuard(uid, id, eff, cms);
       // before the release changes, so that a refusal leaves it as it was (see vouchForRelease)

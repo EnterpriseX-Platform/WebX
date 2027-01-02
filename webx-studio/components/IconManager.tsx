@@ -3,7 +3,7 @@
 // session's workspace on either engine (that file's listTypes says why it is not a raw read of Strapi's admin API), and published
 // straight after a save that the engine kept as a draft (lib/cms/live-on-save.ts). Deliberately simpler than BlockTypeEditor: one
 // upload field, no fieldsSchema/template builder.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import Icon from "./Icon";
 import { useLang } from "./LangProvider";
 import { cms, CmsError } from "@/lib/cms";
@@ -23,14 +23,21 @@ export default function IconManager({ tenantKey, onClose, onSaved }: { tenantKey
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [msg, setMsg] = useState<{ t: string; ok: boolean } | null>(null);
+  // the listed icons this person may not change, and those they may not delete (EntryList.cannot): an Author's view of the icons
+  // someone else made, shown as they are, to use and not to change
+  const [cannot, setCannot] = useState<{ update: string[]; delete: string[] }>({ update: [], delete: [] });
 
   const mapIcon = (e: any): CustomIcon => ({ docId: String(e.documentId ?? e.id), key: e.key, name: e.name, imageUrl: e.image?.url, tenantKey: e.tenant?.key });
 
   // the image comes filled in: Strapi's list fills a media field in at one level, and the Rust engine holds the whole file in it. An
   // Author reads every icon of the workspace, as the other roles do, and changes only those they made (strapi-cms
-  // src/utils/acting-rules.ts, READ_WHOLE_WORKSPACE)
+  // src/utils/acting-rules.ts, READ_WHOLE_WORKSPACE); the list also says which of them this person may not change or delete (`access`)
   const load = async () => {
-    try { setList((await cms.entries.list<any>(ICON_UID, { pageSize: 100, sort: "updatedAt:DESC" })).data.map(mapIcon)); } catch {}
+    try {
+      const listed = await cms.entries.list<any>(ICON_UID, { pageSize: 100, sort: "updatedAt:DESC", access: true });
+      setList(listed.data.map(mapIcon));
+      setCannot(listed.cannot ?? { update: [], delete: [] });
+    } catch {}
   };
   useEffect(() => { load(); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantKey]);
@@ -79,6 +86,11 @@ export default function IconManager({ tenantKey, onClose, onSaved }: { tenantKey
     catch (e) { setMsg({ t: e instanceof CmsError && e.status === 403 ? t("ic.notyours") : "Could not delete this icon.", ok: false }); }
   }
 
+  // an icon this person may not change is shown as it is: its name takes no input and looks it (a disabled fieldset, dimmed, with no
+  // frame of its own), no other picture is offered, and no Save
+  const readOnly = Boolean(cur?.docId && cannot.update.includes(cur.docId));
+  const lockStyle: CSSProperties = { border: 0, padding: 0, margin: 0, minWidth: 0, ...(readOnly ? { opacity: 0.72 } : {}) };
+
   return (
     <>
       <div className="scrim" onClick={onClose} />
@@ -92,6 +104,7 @@ export default function IconManager({ tenantKey, onClose, onSaved }: { tenantKey
               <button key={ic.docId} className={"ctype" + (cur?.docId === ic.docId ? " on" : "")} onClick={() => setCur({ docId: ic.docId, key: ic.key, name: ic.name, imageUrl: ic.imageUrl })}>
                 {ic.imageUrl ? <img src={mediaSrc(ic.imageUrl)} alt="" style={{ width: 16, height: 16, objectFit: "contain" }} /> : <Icon name="img" />}
                 <span>{ic.name}</span>
+                {cannot.update.includes(ic.docId) && <span role="img" aria-label={t("ic.readonly")} title={t("ic.readonly")} style={{ marginLeft: "auto", display: "inline-flex", opacity: 0.55 }}><Icon name="lock" /></span>}
               </button>
             ))}
           </aside>
@@ -99,20 +112,25 @@ export default function IconManager({ tenantKey, onClose, onSaved }: { tenantKey
           <div className="bt-form">
             {!cur ? <div className="muted" style={{ padding: 30, textAlign: "center" }}>{t("ic.empty")}</div> : (
               <>
+                {readOnly && <div className="muted" role="note" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, marginBottom: 10 }}><Icon name="lock" />{t("ic.readonly")}</div>}
+                <fieldset disabled={readOnly} style={lockStyle}>
                 <div className="fld"><label>{t("bt.name")}</label><input value={cur.name} onChange={(e) => setCur((c) => ({ ...(c as any), name: e.target.value }))} placeholder="Handshake, Ambulance…" /></div>
                 <div className="fld">
                   <label>{t("ic.image")}</label>
                   <div className="ed-media">
                     {cur.imageUrl ? <img className="ed-img" src={mediaSrc(cur.imageUrl)} alt="" /> : <div className="ed-img ed-img--none">{t("m.none")}</div>}
-                    <label className="btn btn--g" style={{ cursor: "pointer" }}>
-                      <Icon name="img" />{uploading ? t("m.uploading") : t("m.change")}
-                      <input type="file" accept="image/*" hidden disabled={uploading} onChange={(ev) => ev.target.files?.[0] && uploadImage(ev.target.files[0])} />
-                    </label>
+                    {!readOnly && (
+                      <label className="btn btn--g" style={{ cursor: "pointer" }}>
+                        <Icon name="img" />{uploading ? t("m.uploading") : t("m.change")}
+                        <input type="file" accept="image/*" hidden disabled={uploading} onChange={(ev) => ev.target.files?.[0] && uploadImage(ev.target.files[0])} />
+                      </label>
+                    )}
                   </div>
                 </div>
+                </fieldset>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6, flexWrap: "wrap" }}>
-                  <button className="btn btn--p" onClick={save} disabled={saving || !cur.name.trim()}>{saving ? t("bt.saving") : t("bt.save")}</button>
-                  {cur.docId && <button className="btn btn--g" style={{ color: "var(--bad)", borderColor: "var(--bad)" }} onClick={() => remove(list.find((x) => x.docId === cur.docId)!)}><Icon name="trash" />{t("e.delete")}</button>}
+                  {!readOnly && <button className="btn btn--p" onClick={save} disabled={saving || !cur.name.trim()}>{saving ? t("bt.saving") : t("bt.save")}</button>}
+                  {cur.docId && !cannot.delete.includes(cur.docId) && <button className="btn btn--g" style={{ color: "var(--bad)", borderColor: "var(--bad)" }} onClick={() => remove(list.find((x) => x.docId === cur.docId)!)}><Icon name="trash" />{t("e.delete")}</button>}
                   {msg && <span className={"toast-in " + (msg.ok ? "ok" : "bad")}>{msg.t}</span>}
                 </div>
               </>

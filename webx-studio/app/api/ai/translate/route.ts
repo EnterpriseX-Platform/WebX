@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
   // control plane once it has them), stamped with the caller's workspace, and writes the audit row.
   let rv: any;
   try {
-    rv = await governed.create<any>("api::review.review", body);
+    rv = await governed.create<any>("api::review.review", body, { requester: "AI translate" });
   } catch (e: any) {
     if (e instanceof CmsError && e.status && e.status < 500) return NextResponse.json({ error: e.message }, { status: e.status });
     return NextResponse.json({ error: "Could not create review" + (e instanceof CmsError && e.status ? " (HTTP " + e.status + ")" : "") }, { status: 502 });
